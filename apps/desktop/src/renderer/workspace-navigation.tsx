@@ -70,6 +70,8 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
   const [legacy, setLegacy] = useState<LegacyConversationReading>(ABSENT);
   const [creationFailureCode, setCreationFailureCode] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteFailed, setDeleteFailed] = useState(false);
   const agentStore = useRef<ReturnType<typeof createAgentSelectionStore> | null>(null);
   const sessionStore = useRef<ReturnType<typeof createWorkspaceConversationListStore> | null>(null);
   const selectionEpoch = useRef(0);
@@ -118,6 +120,7 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
       selection.current = result.currentAgentId;
       selectionEpoch.current += 1;
       setCreationFailureCode(null);
+      setDeleteFailed(false);
       sessions.watch(result.currentAgentId);
     });
     const offGeneration = subscribeSettingsGeneration(shellBridge, agents.refresh);
@@ -191,6 +194,7 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
     }
 
     setCreationFailureCode(null);
+    setDeleteFailed(false);
 
     const outcome = await action.create(agentId);
 
@@ -208,6 +212,47 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
     setCreationFailureCode(createFailureCode(outcome));
 
     return outcome;
+  }
+
+  async function deleteConversation(
+    target: ConversationOpenChoice,
+    onClosed?: (scope: ConversationOpenTarget) => void,
+  ): Promise<boolean> {
+    if (
+      target.conversationId === DEFAULT_CONVERSATION_ID ||
+      shellBridge === undefined ||
+      deletingId !== null
+    ) {
+      return false;
+    }
+
+    const title = target.title?.trim() || t("page.workspace.untitled");
+    if (
+      typeof globalThis.confirm === "function" &&
+      !globalThis.confirm(t("page.workspace.deleteConversationConfirm", { title }))
+    ) {
+      return false;
+    }
+
+    setDeleteFailed(false);
+    setDeletingId(target.conversationId);
+    try {
+      const reply = (await shellBridge.invoke(BRIDGE_CHANNEL_NAMES.conversationDelete, {
+        conversationId: target.conversationId,
+      })) as { readonly ok?: boolean } | null | undefined;
+      if (reply?.ok === true) {
+        onClosed?.({ agentId: target.agentId, conversationId: target.conversationId });
+        sessionStore.current?.refresh();
+        return true;
+      }
+      setDeleteFailed(true);
+      return false;
+    } catch {
+      setDeleteFailed(true);
+      return false;
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   /**
@@ -355,6 +400,11 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
             create: t("page.workspace.newConversation"),
             legacy: t("page.workspace.legacy"),
             legacyRetry: t("page.frame.conversations.retry"),
+            deleteAction: t("page.workspace.deleteConversation"),
+          }}
+          deletingConversationId={deletingId}
+          onDelete={(choice) => {
+            void deleteConversation(choice, actions.closeConversation);
           }}
           onOpen={(choice) => openRailConversation(actions, choice)}
           onOpenLegacy={() => {
@@ -379,6 +429,9 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
         {creationFailureCode === null ? null : (
           <Alert tone="warning" title={createFailureMessage(t, creationFailureCode)} />
         )}
+        {deleteFailed ? (
+          <Alert tone="warning" title={t("page.workspace.deleteConversationFailed")} />
+        ) : null}
       </>
     );
   }
@@ -388,6 +441,7 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
     snapshot: directory,
     creating,
     create,
+    deleteConversation,
     /** Resolve a resume argument against the listing this rail already reads. */
     resume,
     render,

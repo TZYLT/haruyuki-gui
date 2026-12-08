@@ -12,7 +12,11 @@
  */
 
 import type { BrowserWindow, IpcMain } from "electron";
-import type { ConversationTarget, MessageAttachments } from "@haruyuki/core";
+import {
+  deleteConversationCall,
+  type ConversationTarget,
+  type MessageAttachments,
+} from "@haruyuki/core";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
 import type { FirstConversationResult } from "./first-conversation.js";
@@ -129,6 +133,38 @@ export function registerPageIpc(deps: PageIpcDeps): void {
     );
 
     return ready.ok ? created : { ok: false, code: "failed", detail: ready.detail };
+  });
+
+  deps.ipc.handle(BRIDGE_CHANNEL_NAMES.conversationDelete, async (event, request: unknown) => {
+    if (
+      event.sender !== deps.window.webContents ||
+      typeof request !== "object" ||
+      request === null ||
+      !("conversationId" in request) ||
+      typeof request.conversationId !== "string" ||
+      request.conversationId.trim() === ""
+    ) {
+      return { ok: false, code: "failed", detail: "The conversation delete request is invalid." };
+    }
+    const conversationId = request.conversationId.trim();
+    if (conversationId === "default") {
+      return { ok: false, code: "failed", detail: "The default conversation cannot be deleted." };
+    }
+    if (deps.commands === undefined) {
+      return { ok: false, code: "failed", detail: "The engine is unavailable." };
+    }
+    try {
+      const reply = await deps.commands(deleteConversationCall(conversationId));
+      return reply.ok
+        ? { ok: true, conversationId }
+        : {
+            ok: false,
+            code: "failed",
+            detail: reply.detail ?? "The engine refused to delete the conversation.",
+          };
+    } catch {
+      return { ok: false, code: "failed", detail: "The engine could not be reached." };
+    }
   });
 
   registerDiagIpc({ ipc: deps.ipc, log: deps.log });

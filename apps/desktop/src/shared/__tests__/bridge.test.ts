@@ -231,6 +231,7 @@ describe("allowlist", () => {
       "bridge:control.conversation.send",
       "bridge:control.conversation.list",
       "bridge:control.conversation.create",
+      "bridge:control.conversation.delete",
       "bridge:control.conversation.update",
       "bridge:control.conversation.fork",
       "bridge:control.conversation.model",

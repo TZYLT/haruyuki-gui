@@ -16,3 +16,10 @@ export function forkConversationCall(conversationId: string, agentId: string): C
     },
   };
 }
+
+export function deleteConversationCall(conversationId: string): CommandCall {
+  return {
+    capability: "conversation.delete",
+    body: { conversation_id: conversationId },
+  };
+}

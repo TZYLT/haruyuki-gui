@@ -95,6 +95,7 @@ describe("bridge channel names", () => {
         BRIDGE_CHANNEL_NAMES.conversationHistory,
         BRIDGE_CHANNEL_NAMES.conversationList,
         BRIDGE_CHANNEL_NAMES.conversationCreate,
+        BRIDGE_CHANNEL_NAMES.conversationDelete,
         BRIDGE_CHANNEL_NAMES.conversationUpdate,
         BRIDGE_CHANNEL_NAMES.conversationFork,
         BRIDGE_CHANNEL_NAMES.conversationModel,

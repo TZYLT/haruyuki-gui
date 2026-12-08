@@ -23,6 +23,7 @@ export interface ConversationOpenScope extends ConversationScope {
 
 interface WorkspaceActions {
   openConversation(scope: ConversationOpenScope): void;
+  closeConversation?(scope: ConversationScope): void;
   isConversationOpen(scope: ConversationScope): boolean;
   openPage(pageId: string): void;
 }
@@ -134,4 +135,39 @@ export function openWorkspaceConversation(
           },
       false,
     );
+}
+
+export function closeWorkspaceConversation(
+  api: DockviewApi | null,
+  scope: ConversationScope,
+): void {
+  if (api === null) return;
+  for (const panel of [...api.panels]) {
+    if (pageIdOfPanel(panel) !== "conversation") continue;
+    const params = pageParamsOf(panel.params);
+    if (params["agentId"] === scope.agentId && params["conversationId"] === scope.conversationId) {
+      panel.api.close();
+    }
+  }
+}
+
+export function createWorkspaceActions(
+  apiRef: { readonly current: DockviewApi | null },
+  groupIdRef: { readonly current: string | null },
+  openConversations: ReadonlySet<string>,
+  add: (
+    pageId: string,
+    params: Record<string, unknown>,
+    target: OpenTarget,
+    findExisting: boolean,
+  ) => string,
+  openPage: (pageId: string) => void,
+): WorkspaceActions {
+  return {
+    openConversation: (scope) =>
+      openWorkspaceConversation(apiRef.current, groupIdRef.current, scope, add),
+    closeConversation: (scope) => closeWorkspaceConversation(apiRef.current, scope),
+    isConversationOpen: (scope) => openConversations.has(conversationKey(scope)),
+    openPage,
+  };
 }

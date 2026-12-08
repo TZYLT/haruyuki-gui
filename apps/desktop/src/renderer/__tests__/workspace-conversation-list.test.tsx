@@ -783,4 +783,79 @@ describe("the open marker", () => {
       expect(button).toHaveProperty("disabled", false);
     }
   });
+
+  it("opens the delete context menu on right-click and invokes onDelete", async () => {
+    const deleted: Array<{ agentId: string; conversationId: string; title: string | null }> = [];
+
+    render(
+      <WorkspaceConversationList
+        reading={{
+          status: "ready",
+          rows: [
+            {
+              agentId: AGENT,
+              conversationId: "c-1",
+              title: "First",
+              open: false,
+              streaming: false,
+              badge: 0,
+              badgeCapped: false,
+            },
+          ],
+          hasMore: false,
+          loadingMore: false,
+        }}
+        onDelete={(target) => {
+          deleted.push(target);
+        }}
+        copy={{ deleteAction: "Remove chat" }}
+      />,
+    );
+
+    const rowButton = screen.getByRole("button", { name: "First" });
+    fireEvent.contextMenu(rowButton, { clientX: 40, clientY: 60 });
+
+    const menuItem = screen.getByRole("menuitem", { name: "Remove chat" });
+    fireEvent.click(menuItem);
+
+    expect(deleted).toEqual([{ agentId: AGENT, conversationId: "c-1", title: "First" }]);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("closes the context menu on Escape or outside pointerdown", () => {
+    render(
+      <WorkspaceConversationList
+        reading={{
+          status: "ready",
+          rows: [
+            {
+              agentId: AGENT,
+              conversationId: "c-1",
+              title: "First",
+              open: false,
+              streaming: false,
+              badge: 0,
+              badgeCapped: false,
+            },
+          ],
+          hasMore: false,
+          loadingMore: false,
+        }}
+        onDelete={() => undefined}
+      />,
+    );
+
+    const rowButton = screen.getByRole("button", { name: "First" });
+    fireEvent.contextMenu(rowButton, { clientX: 20, clientY: 20 });
+    expect(screen.getByRole("menu")).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    fireEvent.contextMenu(rowButton, { clientX: 20, clientY: 20 });
+    expect(screen.getByRole("menu")).toBeTruthy();
+
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
 });

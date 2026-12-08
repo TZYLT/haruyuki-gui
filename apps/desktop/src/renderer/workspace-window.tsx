@@ -480,9 +480,33 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
     return () => document.removeEventListener("keydown", keyDown);
   }, [prefs.toggle]);
 
+  const closeConversationRef = useRef<
+    ((scope: { agentId: string; conversationId: string }) => void) | undefined
+  >(undefined);
+  const activePair = resolveActiveConversationPair(doc);
+
   const commands = [
     { id: "settings", label: t("page.topbar.settings"), run: openSettings },
     { id: "search", label: t("page.workspace.searchConversations"), run: openSearch },
+    ...(activePair !== null && activePair.conversationId !== "default"
+      ? [
+          {
+            id: "delete-conversation",
+            label: t("page.workspace.deleteConversation"),
+            run: () => {
+              setOverlay("none");
+              void nav.deleteConversation(
+                {
+                  agentId: activePair.agentId,
+                  conversationId: activePair.conversationId,
+                  title: null,
+                },
+                (scope) => closeConversationRef.current?.(scope),
+              );
+            },
+          },
+        ]
+      : []),
     { id: "schedule", label: t("page.schedule.title"), run: () => openDomain("schedule") },
     { id: "memory", label: t("page.memory.title"), run: () => openDomain("memory") },
     { id: "topics", label: t("page.topic.title"), run: () => openDomain("topics") },
@@ -570,7 +594,6 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
   const rails = readWorkspaceRailLayout(doc.extras, RAIL_INFO_CARD_IDS);
   const railLayout =
     rails.status === "ok" ? rails.layout : defaultWorkspaceRailLayout(RAIL_INFO_CARD_IDS);
-  const activePair = resolveActiveConversationPair(doc);
   const railAgentId = activePair?.agentId ?? fence.agentId ?? agentId;
   const railConversationId = activePair?.conversationId ?? null;
   const visible = { left: !prefs.visibility.leftHidden, right: !prefs.visibility.rightHidden };
@@ -685,87 +708,90 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
                   }}
                 />
               ),
-              renderRail: (side, actions) => (
-                <WorkspaceRail
-                  side={side}
-                  visible={visible[side]}
-                  layout={railLayout}
-                  dragChannel={dragChannel}
-                  {...(typeof railLayout.extras[side + "Width"] === "number"
-                    ? { width: railLayout.extras[side + "Width"] as number }
-                    : {})}
-                  {...(rails.status === "read-only"
-                    ? {}
-                    : {
-                        onResize: (width: number) => {
-                          const next = {
-                            ...railLayout,
-                            extras: { ...railLayout.extras, [side + "Width"]: width },
-                          };
-                          const result = writeWorkspaceRailLayout(doc.extras, next);
-                          if (result.status === "written")
-                            void saveLayout({ ...doc, extras: result.extras });
+              renderRail: (side, actions) => {
+                closeConversationRef.current = actions.closeConversation;
+                return (
+                  <WorkspaceRail
+                    side={side}
+                    visible={visible[side]}
+                    layout={railLayout}
+                    dragChannel={dragChannel}
+                    {...(typeof railLayout.extras[side + "Width"] === "number"
+                      ? { width: railLayout.extras[side + "Width"] as number }
+                      : {})}
+                    {...(rails.status === "read-only"
+                      ? {}
+                      : {
+                          onResize: (width: number) => {
+                            const next = {
+                              ...railLayout,
+                              extras: { ...railLayout.extras, [side + "Width"]: width },
+                            };
+                            const result = writeWorkspaceRailLayout(doc.extras, next);
+                            if (result.status === "written")
+                              void saveLayout({ ...doc, extras: result.extras });
+                          },
+                        })}
+                    labels={railLabels}
+                    content={{
+                      structure: {
+                        title: t("page.workspace.navigate"),
+                        header: nav.render(actions),
+                        body: null,
+                      },
+                      infoCards: [
+                        {
+                          id: "context",
+                          title: t("page.workspace.rail.contextTurn"),
+                          content: (
+                            <WorkspaceContextTurnCard
+                              agentId={railAgentId}
+                              conversationId={railConversationId}
+                              onTurnFinished={() => setMemfsRefresh((n) => n + 1)}
+                            />
+                          ),
                         },
-                      })}
-                  labels={railLabels}
-                  content={{
-                    structure: {
-                      title: t("page.workspace.navigate"),
-                      header: nav.render(actions),
-                      body: null,
-                    },
-                    infoCards: [
-                      {
-                        id: "context",
-                        title: t("page.workspace.rail.contextTurn"),
-                        content: (
-                          <WorkspaceContextTurnCard
-                            agentId={railAgentId}
-                            conversationId={railConversationId}
-                            onTurnFinished={() => setMemfsRefresh((n) => n + 1)}
-                          />
-                        ),
-                      },
-                      {
-                        id: "memory",
-                        title: t("page.workspace.rail.memfs"),
-                        content: (
-                          <WorkspaceMemfsCard
-                            agentId={railAgentId}
-                            conversationId={railConversationId}
-                            refreshSignal={memfsRefresh}
-                          />
-                        ),
-                      },
-                    ],
-                  }}
-                  onVisibilityChange={(requestedSide, next) => {
-                    if (visible[requestedSide] !== next) void prefs.toggle(requestedSide);
-                  }}
-                  onCardToPage={actions.openPage}
-                  onLayoutChange={(next) => {
-                    const result = writeWorkspaceRailLayout(doc.extras, next);
-                    if (result.status !== "written") return;
-                    void saveLayout({ ...doc, extras: result.extras });
-                    // Moving the structure group into a hidden rail reveals that
-                    // rail: the whole navigation would otherwise disappear with
-                    // the card. This is the preference owner's existing rule and
-                    // the only reason a card move reaches it; an info card landing
-                    // on a hidden rail leaves the visibility alone.
-                    for (const destination of ["left", "right"] as const) {
-                      const hasStructure = (layout: typeof railLayout) =>
-                        layout[destination].some((card) => card.id === STRUCTURE_CARD_ID);
-                      if (
-                        !visible[destination] &&
-                        hasStructure(next) &&
-                        !hasStructure(railLayout)
-                      ) {
-                        void prefs.toggle(destination);
+                        {
+                          id: "memory",
+                          title: t("page.workspace.rail.memfs"),
+                          content: (
+                            <WorkspaceMemfsCard
+                              agentId={railAgentId}
+                              conversationId={railConversationId}
+                              refreshSignal={memfsRefresh}
+                            />
+                          ),
+                        },
+                      ],
+                    }}
+                    onVisibilityChange={(requestedSide, next) => {
+                      if (visible[requestedSide] !== next) void prefs.toggle(requestedSide);
+                    }}
+                    onCardToPage={actions.openPage}
+                    onLayoutChange={(next) => {
+                      const result = writeWorkspaceRailLayout(doc.extras, next);
+                      if (result.status !== "written") return;
+                      void saveLayout({ ...doc, extras: result.extras });
+                      // Moving the structure group into a hidden rail reveals that
+                      // rail: the whole navigation would otherwise disappear with
+                      // the card. This is the preference owner's existing rule and
+                      // the only reason a card move reaches it; an info card landing
+                      // on a hidden rail leaves the visibility alone.
+                      for (const destination of ["left", "right"] as const) {
+                        const hasStructure = (layout: typeof railLayout) =>
+                          layout[destination].some((card) => card.id === STRUCTURE_CARD_ID);
+                        if (
+                          !visible[destination] &&
+                          hasStructure(next) &&
+                          !hasStructure(railLayout)
+                        ) {
+                          void prefs.toggle(destination);
+                        }
                       }
-                    }
-                  }}
-                />
-              ),
+                    }}
+                  />
+                );
+              },
               renderEmpty: (actions) => (
                 <div className="hz-frame__empty">
                   <EmptyState

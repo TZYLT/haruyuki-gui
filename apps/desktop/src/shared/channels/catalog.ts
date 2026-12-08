@@ -119,6 +119,7 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   BRIDGE_CHANNEL_NAMES.conversationSend,
   BRIDGE_CHANNEL_NAMES.conversationList,
   BRIDGE_CHANNEL_NAMES.conversationCreate,
+  BRIDGE_CHANNEL_NAMES.conversationDelete,
   BRIDGE_CHANNEL_NAMES.conversationUpdate,
   BRIDGE_CHANNEL_NAMES.conversationFork,
   BRIDGE_CHANNEL_NAMES.conversationModel,

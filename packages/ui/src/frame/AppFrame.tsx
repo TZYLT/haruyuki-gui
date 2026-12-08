@@ -54,13 +54,7 @@ import { ConversationPicker, type ConversationColumn } from "./ConversationPicke
 import { FallbackFrame } from "./FallbackFrame.js";
 import { FrameBoundary } from "./FrameBoundary.js";
 import { FrameControls } from "./FrameControls.js";
-import {
-  conversationKey,
-  openConversationKeys,
-  withoutLayoutExtras,
-  openWorkspaceConversation,
-  type WorkspaceSlots,
-} from "./workspace-slots.js";
+import * as workspaceSlots from "./workspace-slots.js";
 import { FrameHostProvider, type FrameHost } from "./host-context.js";
 import { firstInstanceOf, instanceOf, pageIdOfPanel, pageParamsOf } from "./instance.js";
 import { hiddenTabCount, hideTab as hideTabInDoc } from "./layout/hidden.js";
@@ -86,7 +80,7 @@ export interface AppFrameProps {
   readonly onLayoutChange: (doc: LayoutDoc) => void;
   readonly pageScope?: FrameHost["pageScope"];
   readonly loadConversations?: (after: string | null) => Promise<ConversationListPage>;
-  readonly workspace?: WorkspaceSlots;
+  readonly workspace?: workspaceSlots.WorkspaceSlots;
   /**
    * A notice pushed by the shell, for a layout that could not be read or came
    * from a newer version, and for a disconnected engine. The frame does not read
@@ -547,7 +541,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
     setActivePageId(pageIdOfPanel(event.api.activePanel));
     const publishOpenConversations = () => {
       if (props.workspace === undefined) return;
-      const next = openConversationKeys(event.api.panels);
+      const next = workspaceSlots.openConversationKeys(event.api.panels);
       setOpenConversations((current) =>
         current.size === next.size && [...next].every((key) => current.has(key)) ? current : next,
       );
@@ -683,9 +677,12 @@ export function AppFrame(props: AppFrameProps): ReactElement {
 
     if (api === null) return;
 
-    const displayed = props.workspace === undefined ? props.doc : withoutLayoutExtras(props.doc);
+    const displayed =
+      props.workspace === undefined ? props.doc : workspaceSlots.withoutLayoutExtras(props.doc);
     const live =
-      props.workspace === undefined ? latest.current : withoutLayoutExtras(latest.current);
+      props.workspace === undefined
+        ? latest.current
+        : workspaceSlots.withoutLayoutExtras(latest.current);
     if (layoutMap.docEquals(displayed, live)) {
       latest.current = props.doc;
       applied.current = props.doc;
@@ -698,7 +695,9 @@ export function AppFrame(props: AppFrameProps): ReactElement {
     // too, because `latest` is the frame's grid and can hold a prop the caller
     // strips from the save it echoes back.
     const previous =
-      props.workspace === undefined ? applied.current : withoutLayoutExtras(applied.current);
+      props.workspace === undefined
+        ? applied.current
+        : workspaceSlots.withoutLayoutExtras(applied.current);
     if (layoutMap.sameSelection(displayed, live) || layoutMap.sameSelection(displayed, previous)) {
       applying.current = true;
 
@@ -852,13 +851,13 @@ export function AppFrame(props: AppFrameProps): ReactElement {
     applyCompact(api);
   };
 
-  const workspaceActions = {
-    openConversation: (scope: { agentId: string; conversationId: string }) =>
-      openWorkspaceConversation(apiRef.current, lastMainGroup.current, scope, openPage),
-    isConversationOpen: (scope: { agentId: string; conversationId: string }) =>
-      openConversations.has(conversationKey(scope)),
-    openPage: openFromTray,
-  };
+  const workspaceActions = workspaceSlots.createWorkspaceActions(
+    apiRef,
+    lastMainGroup,
+    openConversations,
+    openPage,
+    openFromTray,
+  );
   const banners: ReactElement[] = [];
 
   if (props.banner !== undefined) {

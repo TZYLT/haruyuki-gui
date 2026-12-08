@@ -27,7 +27,7 @@
  *   its accessible name, because a number alone is not a sentence.
  */
 
-import type { ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 
 import type {
   ConversationListItem,
@@ -79,6 +79,8 @@ export interface ConversationListCopy {
   readonly legacy: string;
   /** The action that re-reads a refused legacy conversation. */
   readonly legacyRetry: string;
+  /** The context-menu action label to delete a conversation. */
+  readonly deleteAction?: string;
 }
 
 /** The English a bare mount draws; every field is overridable by `props.copy`. */
@@ -95,6 +97,7 @@ export const DEFAULT_CONVERSATION_LIST_COPY: ConversationListCopy = Object.freez
   activity: "Active",
   legacy: "Legacy conversation",
   legacyRetry: "Check the legacy conversation again",
+  deleteAction: "Delete conversation",
 });
 
 /** Props of {@link WorkspaceConversationList}. */
@@ -120,6 +123,10 @@ export interface WorkspaceConversationListProps {
   readonly onOpenLegacy?: () => void;
   /** Re-read a refused legacy conversation. */
   readonly onRetryLegacy?: () => void;
+  /** Ask to delete a listed conversation from the context menu. */
+  readonly onDelete?: (target: ConversationOpenChoice) => void;
+  /** Id of the conversation currently being deleted, if any. */
+  readonly deletingConversationId?: string | null;
   /** Extra class names for the rail's box. */
   readonly className?: string;
 }
@@ -144,11 +151,13 @@ function Row({
   copy,
   cap,
   onOpen,
+  onOpenMenu,
 }: {
   readonly item: ConversationListItem;
   readonly copy: ConversationListCopy;
   readonly cap: number;
   readonly onOpen: ((target: ConversationOpenChoice) => void) | undefined;
+  readonly onOpenMenu: ((target: ConversationOpenChoice, x: number, y: number) => void) | undefined;
 }): ReactElement {
   const text = item.badge > 0 ? badgeText(item, cap) : null;
 
@@ -165,8 +174,26 @@ function Row({
             title: item.title,
           });
         }}
+        onContextMenu={
+          onOpenMenu === undefined
+            ? undefined
+            : (event) => {
+                event.preventDefault();
+                onOpenMenu(
+                  {
+                    agentId: item.agentId,
+                    conversationId: item.conversationId,
+                    title: item.title,
+                  },
+                  event.clientX,
+                  event.clientY,
+                );
+              }
+        }
       >
-        <span className="hz-workspace-conversation-list__title">{item.title ?? copy.untitled}</span>
+        <span className="hz-workspace-conversation-list__title" title={item.title ?? copy.untitled}>
+          {item.title ?? copy.untitled}
+        </span>
         {item.open ? (
           <span className="hz-workspace-conversation-list__marker">{copy.open}</span>
         ) : null}
@@ -210,10 +237,40 @@ function Skeleton({ copy }: { readonly copy: ConversationListCopy }): ReactEleme
  * @param props the reading, the legacy reading, the sentences and the callbacks
  * @returns the rail, or `null` while no scope is being followed
  */
+interface RowContextMenuState {
+  readonly target: ConversationOpenChoice;
+  readonly x: number;
+  readonly y: number;
+}
+
 export function WorkspaceConversationList(
   props: WorkspaceConversationListProps,
 ): ReactElement | null {
+  const [menu, setMenu] = useState<RowContextMenuState | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const reading = props.reading;
+
+  useEffect(() => {
+    if (menu === null) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
+      setMenu(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenu(null);
+    };
+    const close = () => setMenu(null);
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [menu]);
 
   // No scope is followed yet: there is nothing to say about a list nobody
   // asked for, and a skeleton would claim a request that was never made.
@@ -222,6 +279,20 @@ export function WorkspaceConversationList(
   const copy: ConversationListCopy = { ...DEFAULT_CONVERSATION_LIST_COPY, ...props.copy };
   const legacy = props.legacy ?? { status: "absent" };
   const cap = props.badgeCap ?? DEFAULT_BADGE_CAP;
+  const openMenu =
+    props.onDelete === undefined
+      ? undefined
+      : (target: ConversationOpenChoice, clientX: number, clientY: number) => {
+          const maxX =
+            typeof window !== "undefined" ? Math.max(0, window.innerWidth - 180) : clientX;
+          const maxY =
+            typeof window !== "undefined" ? Math.max(0, window.innerHeight - 60) : clientY;
+          setMenu({
+            target,
+            x: Math.max(0, Math.min(clientX, maxX)),
+            y: Math.max(0, Math.min(clientY, maxY)),
+          });
+        };
 
   return (
     <section
@@ -273,6 +344,7 @@ export function WorkspaceConversationList(
                 copy={copy}
                 cap={cap}
                 onOpen={props.onOpen}
+                onOpenMenu={openMenu}
               />
             ))}
           </ul>
@@ -312,6 +384,29 @@ export function WorkspaceConversationList(
               {copy.legacyRetry}
             </button>
           )}
+        </div>
+      ) : null}
+
+      {menu !== null && props.onDelete !== undefined ? (
+        <div
+          ref={menuRef}
+          className="hz-workspace-context-menu"
+          role="menu"
+          style={{ left: menu.x, top: menu.y }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="hz-workspace-context-menu__item hz-workspace-context-menu__item--danger"
+            disabled={props.deletingConversationId === menu.target.conversationId}
+            onClick={() => {
+              const target = menu.target;
+              setMenu(null);
+              props.onDelete?.(target);
+            }}
+          >
+            {copy.deleteAction ?? DEFAULT_CONVERSATION_LIST_COPY.deleteAction}
+          </button>
         </div>
       ) : null}
     </section>

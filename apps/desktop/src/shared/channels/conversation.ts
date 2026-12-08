@@ -19,6 +19,7 @@ export const CONVERSATION_CHANNEL_NAMES = Object.freeze({
   conversationHistory: "bridge:control.conversation.history",
   conversationList: "bridge:control.conversation.list",
   conversationCreate: "bridge:control.conversation.create",
+  conversationDelete: "bridge:control.conversation.delete",
   conversationUpdate: "bridge:control.conversation.update",
   conversationFork: "bridge:control.conversation.fork",
   conversationSend: "bridge:control.conversation.send",

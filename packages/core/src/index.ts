@@ -134,6 +134,7 @@ export * from "./conversation/model.js";
 export * from "./conversation/send.js";
 export * from "./conversation/start.js";
 export {
+  deleteConversationCall,
   forkConversationCall,
   renameConversationCall,
 } from "./conversation/session-write-calls.js";
