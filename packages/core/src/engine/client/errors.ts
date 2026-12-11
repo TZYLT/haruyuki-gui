@@ -85,11 +85,24 @@ export type EngineClientErrorCode = (typeof ENGINE_CLIENT_ERROR_CODES)[number];
  * `engineText` is optional-but-not-undefined by construction of the callers:
  * under `exactOptionalPropertyTypes` the key is either present with a string or
  * absent, never present with `undefined`.
+ *
+ * `engineCode` is the engine's **own** refusal code, carried verbatim when the
+ * reply stated one (`not_connected`, `unsupported_target`, ...). It is not a
+ * second branch key for this package: {@link code} stays the closed client code
+ * every caller switches on, and `engineCode` only lets a product layer that
+ * knows the engine's vocabulary recover the specific reason a refusal stated -
+ * `chatgpt-usage.ts` is the one consumer today. A value outside that layer's
+ * known set must be handled exactly like an absent one (fall back to `code`), so
+ * an engine addition can never become a promise of this module. Like
+ * `engineText` it is untrusted output: quote or map it, never parse it for
+ * control flow.
  */
 export type EngineClientError = {
   readonly code: EngineClientErrorCode;
   readonly detail: string;
   readonly engineText?: string;
+  /** The engine's own refusal code, verbatim, when the reply carried one. */
+  readonly engineCode?: string;
 };
 
 /**

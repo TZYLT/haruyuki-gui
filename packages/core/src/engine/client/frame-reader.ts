@@ -37,6 +37,14 @@
  * payload untouched. `output` is read for display (`detail` / `engineText`), not
  * decoded as a payload.
  *
+ * Scope note (added with the refusal code): a refusal also carries the engine's
+ * own code (`error.code`, or a flat `code`) onto `EngineClientError.engineCode`,
+ * and the sentence from a service refusal's error object (`error.message`) onto
+ * `engineText`, because a service-layer refusal names its reason there while the
+ * client's own code is `REJECTED` for every refusal alike. The reader still does
+ * not know the code set and still resolves no command name: it copies two fields,
+ * and the layer that maps codes owns the vocabulary (`chatgpt-usage.ts`).
+ *
  * ## 字段名的依据（不是猜的）
  *
  * 两个字段来自 `fixtures/engine/recordings/*.jsonl` 的**全部**回复帧实测：7 种
@@ -154,8 +162,8 @@ export function createFrameReader(): EngineFrameReader {
       }
 
       const type = stringField(record, "type");
-      const base = refusedByEngineError(requestId, detailOf(record, type));
-      const engineText = commandOutputOf(record, type);
+      const base = refusedByEngineError(requestId, detailOf(record, type), refusalCodeOf(record));
+      const engineText = engineTextOf(record, type);
 
       // `detail` keeps its one spelling - "the engine refused request X: ..." -
       // for every capability. The engine's own words travel beside it on
@@ -256,6 +264,62 @@ function commandOutputOf(
   const value = record["output"];
 
   return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/**
+ * The engine's own words about the refusal, when the frame carried them.
+ *
+ * Two sources, in precedence order: the sentence inside the error object a
+ * service refusal answers with (`{ error: { code, message } }`), and the command
+ * dispatcher's own result text, which is the one field a refused slash command
+ * carries its reason in. Both are display strings - `detail` already quotes the
+ * same sentence for a human - so `engineText` is what a product surface draws
+ * when it wants the engine's words without the client's own prefix.
+ *
+ * A top-level string (`error: "agent not found"`) is not read here: it is already
+ * quoted in `detail`, and promoting every top-level refusal field to an engine
+ * sentence would turn an ordinary result value into a message the engine never
+ * meant as a message.
+ *
+ * @param record the decoded frame
+ * @param type the frame's own type, when it has one
+ * @returns the engine's sentence, or `undefined` when it wrote none
+ */
+function engineTextOf(
+  record: Record<string, unknown>,
+  type: string | undefined,
+): string | undefined {
+  const error = asRecord(record["error"]);
+  const message = error === undefined ? undefined : stringField(error, "message");
+
+  return message ?? commandOutputOf(record, type);
+}
+
+/**
+ * The engine's own refusal code, when the reply states one.
+ *
+ * Two spellings are read, both field names rather than vocabulary: `error.code`
+ * inside the object that already carries the engine's sentence (the service
+ * layer answers a refused read with `{ error: { code, message } }`), and a
+ * top-level `code` for a reply that states it flat. Nothing else is read - a
+ * reply without either simply has no specific reason and the client error's
+ * `engineCode` stays absent.
+ *
+ * The value is carried verbatim and untrusted. This module does not know which
+ * codes exist and must not learn: a consumer that maps them owns the set and
+ * treats an unknown word exactly like an absent one (see
+ * {@link EngineClientError.engineCode}). Folding it into `detail` instead would
+ * make the reason prose a caller has to match, which is the defect this reading
+ * exists to prevent.
+ *
+ * @param record the decoded frame
+ * @returns the engine's code, or `undefined` when it did not state one
+ */
+function refusalCodeOf(record: Record<string, unknown>): string | undefined {
+  const error = asRecord(record["error"]);
+  const nested = error === undefined ? undefined : stringField(error, "code");
+
+  return nested ?? stringField(record, "code");
 }
 
 /**

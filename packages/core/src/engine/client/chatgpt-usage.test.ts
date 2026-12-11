@@ -97,13 +97,18 @@ function reply(overrides: Record<string, unknown> = {}): Record<string, unknown>
 }
 
 /** An answer that asked for one thing and was given another. */
-function refused(codes: { readonly code: string; readonly message?: string }): CommandResult {
+function refused(codes: {
+  readonly code: string;
+  readonly message?: string;
+  readonly engineCode?: string;
+}): CommandResult {
   return {
     ok: false,
     error: {
       code: "REJECTED",
       detail: `the engine refused request req-1: ${codes.code}`,
       engineText: codes.message ?? codes.code,
+      ...(codes.engineCode === undefined ? {} : { engineCode: codes.engineCode }),
     },
   };
 }
@@ -554,6 +559,55 @@ describe("createChatGPTUsageReader", () => {
 
     expect(failure.code).toBe("REJECTED");
     expect(failure.message).toBe("not_connected");
+  });
+
+  it("classifies the engine's own code from the transport path", async () => {
+    // Red when: `engineFailure` ignores `error.engineCode` and returns the
+    // client's REJECTED. The page then draws a generic refusal where the engine
+    // said exactly why, which is the defect the code field exists to fix.
+    const { settled } = await readOnce(
+      [
+        refused({
+          code: "not_connected",
+          engineCode: "not_connected",
+          message: "No local ChatGPT OAuth provider is connected.",
+        }),
+      ],
+      { target: "local" },
+    );
+    const failure = failureOf(settled);
+
+    expect(failure.code).toBe("not-connected");
+    expect(failure.message).toBe("No local ChatGPT OAuth provider is connected.");
+  });
+
+  it("classifies an unsupported target from the transport path", async () => {
+    const { settled } = await readOnce(
+      [refused({ code: "unsupported_target", engineCode: "unsupported_target" })],
+      { target: "api" },
+    );
+
+    expect(failureOf(settled).code).toBe("unsupported-target");
+  });
+
+  it("keeps the old answer for an engine code this build does not know", async () => {
+    // Red when: an unrecognised engine word is published as itself, inventing a
+    // branch the contract's code set never declared. The client's REJECTED is
+    // the fallback, exactly as before the code was carried.
+    const { settled } = await readOnce(
+      [refused({ code: "brand_new_reason", engineCode: "brand_new_reason" })],
+      { target: "local" },
+    );
+    const failure = failureOf(settled);
+
+    expect(failure.code).toBe("REJECTED");
+    expect(failure.message).toBe("brand_new_reason");
+  });
+
+  it("keeps the old answer when the transport refusal carried no code", async () => {
+    const { settled } = await readOnce([refused({ code: "something" })], { target: "local" });
+
+    expect(failureOf(settled).code).toBe("REJECTED");
   });
 
   it("answers an unreadable successful reply as unreadable", async () => {

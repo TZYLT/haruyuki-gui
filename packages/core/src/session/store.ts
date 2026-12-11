@@ -341,8 +341,22 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
     if (reading.modTarget !== null) noteDerived("devices", reading.modTarget.agentId);
     if (reading.skillTarget !== null) noteDerived("devices", reading.skillTarget.agentId);
 
-    if (queues.apply(change).effect === "applied") {
+    const queueSignal = queues.apply(change);
+
+    if (queueSignal.effect === "applied") {
       markDirty("queues");
+
+      if (queueSignal.conversationId !== null && queueSignal.departures.length > 0) {
+        try {
+          deps.onQueueDepartures?.({
+            conversationId: queueSignal.conversationId,
+            departures: queueSignal.departures,
+          });
+        } catch {
+          // A shell sink that throws costs that shell the reason a row left,
+          // not the frame that applied it.
+        }
+      }
     }
 
     const runs = subagents.apply(change);

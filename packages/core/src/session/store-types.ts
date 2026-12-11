@@ -14,6 +14,7 @@ import type { UsageAggregatePorts } from "../engine/client/usage-aggregate.js";
 import { asRecord } from "../merge/envelope.js";
 import { readLoop, type ReloadAdvertisement } from "./device.js";
 import type { ModCatalog } from "./mod-commands.js";
+import type { QueueDeparturesReading } from "./queue.js";
 import type { UsageAggregateContact } from "./usage-aggregate.js";
 
 /**
@@ -120,6 +121,26 @@ export type SessionStoreDeps = {
    * mounted.
    */
   readonly onUsageAggregate?: (usage: UsageAggregateContact) => void;
+
+  /**
+   * Receives one queue's departures whenever a frame states any.
+   *
+   * The reading is the engine's own reason for a row that left the queue -
+   * `dequeued` when its turn started, `cancelled` when the reader withdrew it -
+   * and the session snapshot has no slot for it: {@link QueueEntity} is the
+   * contract's list of what is still queued, and a departure is a transition that
+   * already happened. Opening a snapshot slot or a view selector for it would be
+   * a contract change, so the store reports the reading here instead, the same
+   * way it hands out the reload advertisement and the usage aggregate contact.
+   *
+   * Called only for an applied queue change that named at least one departure;
+   * a frame with no departures says nothing happened and is not reported. The
+   * call is synchronous and made before the store publishes, so a shell that
+   * forwards it (to a renderer, or to its own log) sees the reason beside the
+   * change that applied it. A sink that throws costs that shell the reading, not
+   * the frame.
+   */
+  readonly onQueueDepartures?: (reading: QueueDeparturesReading) => void;
 };
 
 /**

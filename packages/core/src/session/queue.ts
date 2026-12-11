@@ -42,6 +42,19 @@
  * de-duplicates it, and every field of an entry is kept untouched - `paused:
  * true` in particular, which marks an entry parked by an interrupt.
  *
+ * ### A departure's reason is published, not only applied
+ *
+ * The fold needs the ids: an entry that is already gone is not there to leave
+ * twice. But `dequeued` and `cancelled` are different facts to a reader - one
+ * says the entry's turn started, the other says it was withdrawn - and the
+ * entity cannot carry them: `QueueEntity` is the contract's snapshot of what is
+ * still queued, and a departure is a transition that already happened. The
+ * reason therefore travels as a read-only reading beside the entity
+ * ({@link QueueDeparture} / {@link queueDeparturesOf}), and the signal an
+ * applying consumer receives ({@link QueueSignal}) carries the same records.
+ * Nothing is retained across frames: the reading describes one payload, because
+ * a departure nobody can see any more is history, not state.
+ *
  * ### The subagent frame is a snapshot only
  *
  * `update_subagent_state` carries `subagents`, the full list of runs for a
@@ -107,6 +120,49 @@ export type SubagentsReading = {
 /** What applying one state change did. */
 export type StateEffect = "applied" | "ignored";
 
+/**
+ * The two dispositions a departure record may carry.
+ *
+ * The engine says why an entry left the queue: `dequeued` when its turn started,
+ * `cancelled` when the reader withdrew it. The words are the payload's own, and
+ * they live here as a closed tuple so a caller can iterate them and an exhaustive
+ * record can fail to compile when the contract adds one.
+ */
+export const QUEUE_DEPARTURE_DISPOSITIONS = ["dequeued", "cancelled"] as const;
+
+/** Why one queue entry left the queue. */
+export type QueueDepartureDisposition = (typeof QUEUE_DEPARTURE_DISPOSITIONS)[number];
+
+/**
+ * One entry that left the queue, with the engine's reason.
+ *
+ * `disposition` is `null` when the record named a word outside the contract - or
+ * named none at all. The id is still a fact (the entry did leave), but the reason
+ * is not one this build can state, and guessing would put a word on a transition
+ * nobody described.
+ */
+export type QueueDeparture = {
+  /** The entry that left, by its `client_message_id` (or `id`). */
+  readonly itemId: string;
+  /** The engine's stated reason, or `null` when it stated none this build knows. */
+  readonly disposition: QueueDepartureDisposition | null;
+};
+
+/**
+ * The departures one queue payload stated, filed under its conversation.
+ *
+ * A read-only reading rather than part of {@link QueueEntity}: the renderer's
+ * entity is a snapshot of what is still queued, and a departure is a transition
+ * that already happened. Keeping it beside the entity means a consumer that only
+ * draws the list pays nothing for it, and a consumer that wants the reason a row
+ * vanished can ask for exactly that.
+ */
+export type QueueDeparturesReading = {
+  readonly conversationId: string;
+  /** In the engine's order; empty when the frame stated no departure. */
+  readonly departures: readonly QueueDeparture[];
+};
+
 /** What one applied queue change did, and to which conversation. */
 export type QueueSignal = {
   readonly kind: string;
@@ -114,6 +170,8 @@ export type QueueSignal = {
   readonly conversationId: string | null;
   /** The entries this frame said have left, by `client_message_id`. */
   readonly removed: readonly string[];
+  /** The same entries, with the engine's stated reason, in the same order. */
+  readonly departures: readonly QueueDeparture[];
 };
 
 /** What one applied subagent change did, and to which conversation. */
@@ -174,6 +232,23 @@ function readId(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
+/**
+ * The departure reason a payload states, when it is one this build knows.
+ *
+ * Only a real member of {@link QUEUE_DEPARTURE_DISPOSITIONS} counts. A missing
+ * field, a number and an unknown word are all `null` - the departure still
+ * happened, but the reason is not one the contract lets this module state.
+ *
+ * @param value the record's `disposition` member
+ * @returns the disposition, or `null`
+ */
+function dispositionOf(value: unknown): QueueDepartureDisposition | null {
+  return typeof value === "string" &&
+    (QUEUE_DEPARTURE_DISPOSITIONS as readonly string[]).includes(value)
+    ? (value as QueueDepartureDisposition)
+    : null;
+}
+
 /** A finite number, or `null`; a numeric string is not a number here. */
 function readNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -225,24 +300,30 @@ function itemIdOf(item: Readonly<Record<string, unknown>>): string | null {
 }
 
 /**
- * The entries a departure list names.
+ * The entries a departure list names, with the reason each one stated.
  *
  * Each record is `{ client_message_id, disposition }`, but a bare id string is
- * accepted too: the field is read for what it says rather than for its type, so
- * a caller that summarised the departures does not have to rebuild the records.
+ * accepted too (with no reason): the field is read for what it says rather than
+ * for its type, so a caller that summarised the departures does not have to
+ * rebuild the records.
  *
  * @param value the payload's `removed` field, whatever it is
- * @returns the ids, and how many records named none
+ * @returns the departures, their ids, and how many records named none
  */
-function removalsOf(value: unknown): { readonly ids: readonly string[]; readonly bad: number } {
+function removalsOf(value: unknown): {
+  readonly departures: readonly QueueDeparture[];
+  readonly ids: readonly string[];
+  readonly bad: number;
+} {
   if (value === undefined) {
-    return { ids: [], bad: 0 };
+    return { departures: [], ids: [], bad: 0 };
   }
 
   if (!Array.isArray(value)) {
-    return { ids: [], bad: 1 };
+    return { departures: [], ids: [], bad: 1 };
   }
 
+  const departures: QueueDeparture[] = [];
   const ids: string[] = [];
   let bad = 0;
 
@@ -260,15 +341,17 @@ function removalsOf(value: unknown): { readonly ids: readonly string[]; readonly
     }
 
     ids.push(id);
+    departures.push({ itemId: id, disposition: dispositionOf(record?.["disposition"]) });
   }
 
-  return { ids, bad };
+  return { departures, ids, bad };
 }
 
 /** One queue payload, folded. */
 type QueueFold = {
   readonly entity: QueueEntity;
   readonly removed: readonly string[];
+  readonly departures: readonly QueueDeparture[];
   readonly misses: number;
   readonly badRemovals: number;
   readonly untracked: number;
@@ -345,6 +428,7 @@ function foldQueue(
   return {
     entity: Object.freeze({ conversationId, items, count: items.length }),
     removed: departures.ids,
+    departures: departures.departures,
     misses,
     badRemovals: departures.bad,
     untracked,
@@ -403,6 +487,49 @@ export function projectQueue(
   const { entity, problem } = foldChange(change, previous);
 
   return { entity, problem };
+}
+
+/**
+ * The departures one merged change states, as a read-only reading.
+ *
+ * The independent selector for a caller that holds the change rather than the
+ * store - a shell's frame pipeline, or a diagnostics reader - and the reading a
+ * store owner forwards to its page surface (see `SessionStoreDeps.onQueueDepartures`).
+ * It decodes the same departure records the fold applies,
+ * so the reason a row vanished is the engine's own word rather than a guess.
+ *
+ * Three answers, deliberately distinct:
+ *
+ * - `null` - this change is not a queue payload, or it names no conversation to
+ *   file a reading under. Nothing was stated about departures.
+ * - a reading with `departures: []` - the payload said no entry left. That is an
+ *   answer ("the queue still holds everyone"), not the absence of one.
+ * - a reading with entries - one record per departure, in the payload's order.
+ *
+ * It never throws: a hostile payload costs the reading, not the socket callback.
+ *
+ * @param change the merged change to read
+ * @returns the reading, or `null` when the change states no queue departures
+ */
+export function queueDeparturesOf(change: MergerChange): QueueDeparturesReading | null {
+  if (change.kind !== "state.queue" || change.conversationId === "") {
+    return null;
+  }
+
+  try {
+    const payload = payloadOf(change.value);
+
+    if (payload === null) {
+      return null;
+    }
+
+    return {
+      conversationId: change.conversationId,
+      departures: removalsOf(payload["removed"]).departures,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -614,7 +741,13 @@ export function createQueueTable(): QueueTable {
       if (reading.entity === null || reading.fold === null) {
         counts.refused += 1;
 
-        return { kind: change.kind, effect: "ignored", conversationId, removed: [] };
+        return {
+          kind: change.kind,
+          effect: "ignored",
+          conversationId,
+          removed: [],
+          departures: [],
+        };
       }
 
       const { fold } = reading;
@@ -638,6 +771,7 @@ export function createQueueTable(): QueueTable {
         effect: "applied",
         conversationId: reading.entity.conversationId,
         removed: fold.removed,
+        departures: fold.departures,
       };
     },
 

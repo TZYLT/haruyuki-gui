@@ -102,6 +102,88 @@ describe("recognising a reply", () => {
   });
 });
 
+describe("the engine's own refusal code", () => {
+  it("carries a known code beside the engine's sentence", () => {
+    // Red when: the reader folds every refusal into REJECTED and drops
+    // `error.code`. The product layer that knows the service vocabulary
+    // (`chatgpt-usage.ts`) then cannot tell "no account connected" apart from a
+    // generic refusal, and the page it feeds claims less than the engine said.
+    const decoded = reader.responseOf(
+      reply({
+        [CORRELATION_KEY]: "req-5",
+        [SUCCESS_KEY]: false,
+        error: {
+          code: "not_connected",
+          message: "No local ChatGPT OAuth provider is connected.",
+        },
+      }),
+    );
+
+    expect(decoded?.ok).toBe(false);
+    if (decoded !== undefined && !decoded.ok) {
+      expect(decoded.error.code).toBe("REJECTED");
+      expect(decoded.error.engineText).toBe("No local ChatGPT OAuth provider is connected.");
+      expect(decoded.error.engineCode).toBe("not_connected");
+    }
+  });
+
+  it("carries an unknown code verbatim rather than guessing a client code", () => {
+    // Red when: the reader maps the code through a table it does not own, or
+    // drops a word it does not recognise. `REJECTED` stays the client's only
+    // verdict; classifying the word is the consumer's decision.
+    const decoded = reader.responseOf(
+      reply({ [CORRELATION_KEY]: "req-6", [SUCCESS_KEY]: false, error: { code: "brand_new" } }),
+    );
+
+    if (decoded !== undefined && !decoded.ok) {
+      expect(decoded.error.code).toBe("REJECTED");
+      expect(decoded.error.engineCode).toBe("brand_new");
+    }
+  });
+
+  it("reads a flat code as well as a nested one", () => {
+    // Red when: only the nested spelling is read, and a reply that states the
+    // reason flat reaches the product layer with no code at all.
+    const decoded = reader.responseOf(
+      reply({ [CORRELATION_KEY]: "req-7", [SUCCESS_KEY]: false, code: "unsupported_target" }),
+    );
+
+    if (decoded !== undefined && !decoded.ok) {
+      expect(decoded.error.engineCode).toBe("unsupported_target");
+    }
+  });
+
+  it("leaves the field absent when the refusal carried no code", () => {
+    // Red when: an absent reason is invented as an empty string or a guessed
+    // code, which would reach a consumer as a reason the engine never stated.
+    const decoded = reader.responseOf(
+      reply({ [CORRELATION_KEY]: "req-8", [SUCCESS_KEY]: false, output: "no such item" }),
+    );
+
+    if (decoded !== undefined && !decoded.ok) {
+      expect(decoded.error).not.toHaveProperty("engineCode");
+      expect(decoded.error.detail).toContain("the engine refused request req-8");
+    }
+  });
+
+  it("does not treat a successful reply as a refusal that carries a code", () => {
+    // Red when: a payload member named like a refusal code is read from a reply
+    // the engine accepted, which would report a failure that did not happen.
+    const decoded = reader.responseOf(
+      reply({
+        [CORRELATION_KEY]: "req-9",
+        [SUCCESS_KEY]: true,
+        error: { code: "not_connected" },
+      }),
+    );
+
+    expect(decoded?.ok).toBe(true);
+    if (decoded !== undefined && decoded.ok) {
+      expect(decoded.data).toEqual({ error: { code: "not_connected" } });
+    }
+  });
+});
+
 describe("frames that are not replies", () => {
   it("answers undefined for an event that carries no correlation id", () => {
     // Red when: every object with a type is treated as a reply. An event would

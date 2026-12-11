@@ -283,6 +283,29 @@ describe("the entry leaves the table on every settle path", () => {
     expect(h.clock.pending()).toBe(0);
   });
 
+  it("keeps the engine's own refusal reason on the settled result", async () => {
+    // Red when: the settle path rebuilds the error and drops the fields the
+    // reader added. `CommandResult` is the only shape a caller sees, so a reason
+    // lost here is a reason lost to the product - which is the defect the
+    // reader's `engineCode` / `engineText` reading exists to fix.
+    const h = makeHarness();
+    const pending = h.channel.send({ capability: TRACKED, body: {}, requestId: "code" });
+    const error: EngineClientError = {
+      code: "REJECTED",
+      detail: "the engine refused request code: No local ChatGPT OAuth provider is connected.",
+      engineText: "No local ChatGPT OAuth provider is connected.",
+      engineCode: "not_connected",
+    };
+    h.channel.ingest(responseFrame("code", { ok: false, error }));
+
+    const result = await pending;
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.engineCode).toBe("not_connected");
+      expect(result.error.engineText).toBe("No local ChatGPT OAuth provider is connected.");
+    }
+  });
+
   it("deletes on timeout, and reports TIMEOUT rather than rejecting the promise", async () => {
     // Red when: expiry forgets to delete, or the TIMEOUT reaches the caller as a
     // rejected promise (`send` never rejects).

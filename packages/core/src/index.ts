@@ -46,6 +46,28 @@ export * from "./engine";
 export * from "./engine/client/index.js";
 
 /**
+ * The queue-removal receipt: the id the engine echoed for one dropped queue row.
+ *
+ * Published from the package root rather than through
+ * `./engine/client/index.js`: the client barrel's export list is the entry's own
+ * verified promise, and this module is a later addition a shell mounts beside its
+ * queue actions - the same placement the session-settings and hidden-record
+ * actions below take. The capability name is command-layer vocabulary, so a shell
+ * names this constant instead of the literal, and the wire it resolves to stays
+ * the mapping table's business.
+ */
+export {
+  QUEUE_REMOVE_CAPABILITY,
+  QUEUE_REMOVE_MAX_ID_CHARS,
+  decodeQueueRemoveReply,
+} from "./engine/client/queue-remove.js";
+export type {
+  QueueRemoveDecoded,
+  QueueRemoveDecodeProblem,
+  QueueRemoveReceipt,
+} from "./engine/client/queue-remove.js";
+
+/**
  * Session settings and hidden records: the two action sets whose modules read
  * the merge layer.
  *
@@ -113,6 +135,24 @@ export * from "./port/headless-host-port";
 export * from "./session/store.js";
 export * from "./session/burst-scheduler.js";
 export * from "./session/capability-gate.js";
+
+/**
+ * The queue's departure readings: why each row that left the queue left it.
+ *
+ * The engine states the reason beside the removal (`dequeued` when the row's turn
+ * started, `cancelled` when it was withdrawn). The renderer's `QueueEntity` is
+ * the contract's list of what is still queued and has no slot for a transition
+ * that already happened, so the reading is published separately: a shell folds
+ * the same change through {@link queueDeparturesOf}, or takes the store's
+ * `onQueueDepartures` sink, and forwards the reason beside the list it draws.
+ * Nothing is retained across frames - a reading describes one payload.
+ */
+export { QUEUE_DEPARTURE_DISPOSITIONS, queueDeparturesOf } from "./session/queue.js";
+export type {
+  QueueDeparture,
+  QueueDepartureDisposition,
+  QueueDeparturesReading,
+} from "./session/queue.js";
 
 /**
  * The conversation reply mappings: one copy of how a command reply becomes the

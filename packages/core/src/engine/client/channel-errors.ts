@@ -142,19 +142,30 @@ export function duplicateIdError(capability: string, requestId: string): EngineC
  * untrusted and never branched on; the branch key is that this is a refusal at
  * all.
  *
+ * `engineCode` is the service layer's own code when the reply stated one. It is
+ * carried verbatim on the error rather than folded into `detail`, because a
+ * product layer that knows the engine's vocabulary has to be able to tell "no
+ * account connected" from "the target cannot report this" without matching
+ * prose - and the client's own code stays `REJECTED` either way, so the frozen
+ * branch key does not change. An unknown code is the caller's problem to treat
+ * as absent; this constructor passes whatever the wire said.
+ *
  * @param requestId the correlation id the engine refused
  * @param engineText the engine's explanation, when it gave one
+ * @param engineCode the engine's own refusal code, when it stated one
  * @returns the REJECTED error
  */
 export function refusedByEngineError(
   requestId: string,
   engineText: string | undefined,
+  engineCode?: string,
 ): EngineClientError {
   const base = `the engine refused request ${requestId}`;
 
   return {
     code: "REJECTED",
     detail: engineText === undefined ? base : `${base}: ${engineText}`,
+    ...(engineCode === undefined ? {} : { engineCode }),
   };
 }
 

@@ -47,14 +47,16 @@
  * `not-connected` / `unsupported-target` instead of matching prose.
  *
  * One limit is part of the contract this layer sits on rather than of this
- * module: the frozen frame reader classifies a `success: false` reply as a
- * `REJECTED` client error and keeps the engine's message but not the payload, so
- * a refusal read through that reader arrives here already collapsed. The mapping
- * above is what a caller that holds the reply payload classifies - a host reading
- * the frame itself, or a response port that forwards it - and the transport path
- * answers `refused` with the engine's own words. The distinction is stated here
- * rather than papered over, because a page that drew "no account connected" from
- * a generic refusal would claim something nothing measured.
+ * module: a `success: false` reply reaches a transport caller as a client
+ * `REJECTED` error, because the client's code set is closed. The frame reader
+ * still keeps the reason, so the engine's own code travels beside it on
+ * `EngineClientError.engineCode` and the transport path classifies it with the
+ * same table as the payload path. A refusal whose code this build does not know
+ * is answered with the client's code exactly as before - an engine addition must
+ * not turn into a claim here. The payload mapping is still the path for a caller
+ * that holds the reply frame itself (a host, or a response port that forwards
+ * it), and it is the only path that can read `retryAfterMs`, because the frozen
+ * reader keeps the engine's sentence and code but not the whole payload.
  *
  * ## Bounded by construction
  *
@@ -732,9 +734,22 @@ function fallbackSentence(code: ChatGPTUsageFailureCode): string {
 /* The reader                                                                */
 /* ------------------------------------------------------------------------- */
 
-/** One failure, from an engine client error: the engine's own words when it wrote any. */
+/**
+ * One failure, from an engine client error: the engine's own words when it wrote any.
+ *
+ * The client's code is used when the engine's own code is absent or unknown -
+ * that is the old answer for every transport refusal, kept so an engine code this
+ * build has never heard of cannot change what a caller branches on. A known code
+ * classifies the same way the payload path does, which is what lets a page print
+ * "no account connected" for a refusal that arrived as a `REJECTED` result.
+ *
+ * @param error the client error the channel settled
+ * @returns the failure a quota surface draws
+ */
 function engineFailure(error: EngineClientError): ChatGPTUsageFailure {
-  return { code: error.code, message: error.engineText ?? error.detail };
+  const classified = error.engineCode === undefined ? null : failureCodeOf(error.engineCode);
+
+  return { code: classified ?? error.code, message: error.engineText ?? error.detail };
 }
 
 /** The request body, or the news that nothing will be sent. */
