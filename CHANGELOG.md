@@ -25,6 +25,11 @@ release needs.
 
 Work landed after `1.0.1-preview` will collect here.
 
+### Changed
+
+- **Desktop sample page picker.** Removed the static sample `tree` page registration from the Desktop frame registry while keeping unknown-page fallback for saved layouts.
+- **Schedule timezone pre-validation.** Added client-side IANA timezone validation in the schedule request layer so invalid timezones are rejected before sending.
+
 ## [1.0.1-preview] — unreleased
 
 ### Fixed

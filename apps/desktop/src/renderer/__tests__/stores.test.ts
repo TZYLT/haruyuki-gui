@@ -103,7 +103,7 @@ describe("fillConversationParams", () => {
   });
 
   it("leaves pages other than the conversation alone", () => {
-    const doc = layout([tab("tree")]);
+    const doc = layout([tab("settings")]);
 
     expect(fillConversationParams(doc, PAIR)).toBe(doc);
   });
@@ -117,14 +117,14 @@ describe("fillConversationParams", () => {
   });
 
   it("reaches a conversation tab inside a nested split", () => {
-    const treePanel = { type: "panel" as const, id: "right", tabs: [tab("tree")] };
+    const otherPanel = { type: "panel" as const, id: "right", tabs: [tab("settings")] };
     const doc: LayoutDoc = {
       version: 1,
       root: {
         type: "split",
         orientation: "horizontal",
         sizes: [0.5, 0.5],
-        children: [{ type: "panel", id: "left", tabs: [tab("conversation")] }, treePanel],
+        children: [{ type: "panel", id: "left", tabs: [tab("conversation")] }, otherPanel],
       },
     };
 
@@ -141,7 +141,7 @@ describe("fillConversationParams", () => {
     if (root.type !== "split") throw new Error("the fixture is a split");
 
     // Only the branch that changed is rebuilt; the untouched one keeps its identity.
-    expect(root.children[1]).toBe(treePanel);
+    expect(root.children[1]).toBe(otherPanel);
   });
 });
 
@@ -239,13 +239,13 @@ describe("stripDerivedConversationParams", () => {
   });
 
   it("leaves the document alone when nothing is derived", () => {
-    const doc = layout([tab("conversation"), tab("tree")]);
+    const doc = layout([tab("conversation"), tab("settings")]);
 
     expect(stripDerivedConversationParams(doc)).toBe(doc);
   });
 
   it("leaves another page's own conversation prop alone", () => {
-    const doc = layout([tab("tree", { conversationId: "conv-tree" })]);
+    const doc = layout([tab("settings", { conversationId: "conv-settings" })]);
 
     // Only the conversation page's pair is the window's; another page that names a
     // conversation named it itself.
@@ -253,7 +253,7 @@ describe("stripDerivedConversationParams", () => {
   });
 
   it("reaches a conversation tab inside a nested split", () => {
-    const treePanel = { type: "panel" as const, id: "right", tabs: [tab("tree")] };
+    const otherPanel = { type: "panel" as const, id: "right", tabs: [tab("settings")] };
     const doc: LayoutDoc = {
       version: 1,
       root: {
@@ -262,7 +262,7 @@ describe("stripDerivedConversationParams", () => {
         sizes: [0.5, 0.5],
         children: [
           { type: "panel", id: "left", tabs: [tab("conversation", { conversationId: "conv-a" })] },
-          treePanel,
+          otherPanel,
         ],
       },
     };
@@ -279,6 +279,6 @@ describe("stripDerivedConversationParams", () => {
 
     if (root.type !== "split") throw new Error("the fixture is a split");
 
-    expect(root.children[1]).toBe(treePanel);
+    expect(root.children[1]).toBe(otherPanel);
   });
 });

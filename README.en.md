@@ -49,7 +49,7 @@ This section reflects `main@3de7a41c` on the main branch (version `1.0.1-preview
 
 **Shell only, not wired**
 
-- **Sample placeholder pages**: the navigation and file-tree demo pages registered in the frame render labeled sample data and do not connect to real filesystem routes.
+- **Sample placeholder pages**: the navigation demo page registered in the frame renders labeled sample data; the static sample file-tree registration has been removed, and saved tabs fall back to the unknown-page placeholder without closing.
 - **VS Code inner tab/split chrome**: panel arrangement stays delegated to VS Code editor groups; several secondary surfaces (such as the VS Code cumulative usage section, panel approval flow, and real-window walkthroughs of the five domain pages) rely on host/component test coverage rather than an interactive desktop walkthrough.
 
 **Not started**

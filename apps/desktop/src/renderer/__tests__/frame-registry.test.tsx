@@ -3,17 +3,21 @@
  * The dock registry the desktop frame resolves page ids against.
  *
  * The frame mounts whatever this registry resolves, so the set here is the set a
- * reader can open from the page picker. These cases pin three things a layout
- * document depends on: the pages earlier builds registered are still there, the
- * domain pages arrive with the registry rather than behind a separate list, and
- * every registered id is inside the frozen catalogue -- a page the renderer can
- * draw but the main process cannot validate would open once and disappear on the
- * next launch.
+ * reader can open from the page picker. These cases pin four things a layout
+ * document depends on: the pages this build registers are the ones the picker
+ * lists, the domain pages arrive with the registry rather than behind a separate
+ * list, every registered id is inside the frozen catalogue -- a page the renderer
+ * can draw but the main process cannot validate would open once and disappear on
+ * the next launch -- and an id this build no longer registers still degrades to
+ * the frame's placeholder rather than throwing.
  *
  * The bridge is a fake, and only its boot facts are supplied: registering a page
- * reads no window at all, and this file is about the list, not about a mount.
+ * reads no window at all, and this file is about the list rather than about a
+ * mount. The last case mounts the page host because the placeholder is the one
+ * rendering path the removal has to leave intact.
  */
 
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../boot.js", () => ({
@@ -29,12 +33,57 @@ vi.mock("../boot.js", () => ({
   shellBridge: { invoke: () => Promise.resolve(undefined), on: () => () => undefined },
 }));
 
-import { PAGE_IDS, unknownPageDefinitions } from "@haruyuki/ui";
+import {
+  createBadgeStore,
+  en,
+  FrameHostProvider,
+  LocaleProvider,
+  PAGE_IDS,
+  PageHost,
+  unknownPageDefinitions,
+  type FrameHost,
+  type PagePanelParams,
+} from "@haruyuki/ui";
 
 import { frameRegistry } from "../frame-registry.js";
 
 /** The domain pages this build places, in the order the registry lists them. */
 const DOMAIN_IDS = ["search", "schedule", "memory", "topics", "dream"] as const;
+
+/**
+ * The dockview panel props `PageHost` reads, as a plain object.
+ *
+ * Named structurally rather than with dockview's own type: that package is the
+ * frame's dependency, not this shell's, and importing it here would make the
+ * desktop renderer depend on a library it never renders with.
+ */
+type PanelProps = Parameters<typeof PageHost>[0];
+
+/** @param pageId the panel's page @param id the tab id @returns fake panel props */
+function panelProps(pageId: string, id: string): PanelProps {
+  return {
+    api: {
+      id,
+      isVisible: true,
+      isActive: true,
+      setTitle: vi.fn(),
+      close: vi.fn(),
+      setActive: vi.fn(),
+    },
+    params: { pageId } satisfies PagePanelParams,
+  } as unknown as PanelProps;
+}
+
+/** @returns the frame host the desktop builds, with the real registry behind it */
+function hostOf(): FrameHost {
+  return {
+    registry: frameRegistry,
+    badges: createBadgeStore(),
+    openPage: vi.fn(() => "opened"),
+    closeTab: vi.fn(),
+    hideTab: vi.fn(),
+  };
+}
 
 describe("the desktop frame registry", () => {
   it("registers the pages a reader can open, in reading order", () => {
@@ -42,18 +91,18 @@ describe("the desktop frame registry", () => {
       "nav",
       "conversation",
       "patterns",
-      "tree",
       "settings",
       "context",
       ...DOMAIN_IDS,
     ]);
   });
 
-  it("keeps every page an earlier build registered", () => {
+  it("keeps every page a saved layout may still name", () => {
     // A page that vanished here would be a saved tab that no longer draws. The
-    // list is the reading order of the samples and the shell's own pages, which
-    // are the ids earlier documents already carry.
-    for (const id of ["nav", "conversation", "patterns", "tree", "settings", "context"]) {
+    // list is the reading order of the shell's own pages and the samples it still
+    // places; the shared `tree` sample was removed from this shell and now follows
+    // the placeholder path asserted below.
+    for (const id of ["nav", "conversation", "patterns", "settings", "context"]) {
       expect(frameRegistry.has(id), id).toBe(true);
     }
   });
@@ -86,5 +135,34 @@ describe("the desktop frame registry", () => {
     // a layout tab from a newer build still has to fall into the unknown path.
     expect(frameRegistry.has("newer-page")).toBe(false);
     expect(frameRegistry.get("newer-page")).toBeUndefined();
+  });
+
+  it("draws the placeholder for a saved tree tab, and keeps the tab", () => {
+    // A document written before the sample was removed can name `tree`. The id is
+    // still in the frozen catalogue, so the document stays valid; the registry no
+    // longer resolves it, and the frame's page host draws the unknown-page
+    // placeholder. Its only action hides the tab instead of closing it, so the
+    // layout keeps the tab for a build that can fill it again.
+    const host = hostOf();
+
+    render(
+      <LocaleProvider locale="en">
+        <FrameHostProvider value={host}>
+          <PageHost {...panelProps("tree", "tree-1")} />
+        </FrameHostProvider>
+      </LocaleProvider>,
+    );
+
+    expect(PAGE_IDS).toContain("tree");
+    expect(frameRegistry.get("tree")).toBeUndefined();
+
+    const title = en["page.frame.unknown.title"].replace("{id}", "tree");
+
+    expect(screen.getByText(title)).toBeTruthy();
+
+    screen.getByRole("button", { name: en["page.frame.unknown.hide"] }).click();
+
+    expect(host.hideTab).toHaveBeenCalledWith("tree-1");
+    expect(host.closeTab).not.toHaveBeenCalled();
   });
 });

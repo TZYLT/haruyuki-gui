@@ -8,7 +8,7 @@
  *   module keeps that list in one place as the catalogue grows.
  */
 
-import { createDockPageRegistry, navPage, patternsPage, treePage } from "@haruyuki/ui";
+import { createDockPageRegistry, navPage, patternsPage } from "@haruyuki/ui";
 
 import { desktopContextPage } from "./context-page-host.js";
 import { desktopConversationPage } from "./conversation-page-host.js";
@@ -18,16 +18,21 @@ import { settingsPage } from "./settings-page-host.js";
 /** The dock registry is fixed for the app's lifetime; samples stand in for real pages. */
 export const frameRegistry = createDockPageRegistry();
 
-// The samples are registered one by one rather than through
+// The pages are registered one by one rather than through
 // `registerSamplePages`: the conversation page is the desktop's presentation of
 // the shared page, so its definition already carries a zone and must be
 // registered in the sample's place. Registering the shared page first and then
 // the desktop one would throw on the duplicate id, and `registerSamplePages`
 // cannot be told to skip one.
+//
+// The shared `tree` sample is deliberately not registered. It never showed a real
+// file tree in this shell, and a page picker row for a page the desktop cannot
+// fill was a promise the app did not keep. A saved layout that still names the id
+// keeps it: the id stays in the frozen catalogue, so the document remains valid
+// and the frame draws its unknown-page placeholder where the sample used to be.
 frameRegistry.register(navPage);
 frameRegistry.register(desktopConversationPage);
 frameRegistry.register(patternsPage);
-frameRegistry.register(treePage);
 frameRegistry.register(settingsPage);
 // The context page is a real page, not a sample: it reads the engine's own report
 // through the boundary in `context-page-host.tsx`. Registering it is what puts it
