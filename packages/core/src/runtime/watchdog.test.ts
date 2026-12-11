@@ -143,6 +143,57 @@ describe("watchdog preload", () => {
     expect(child.exitCode).toBe(0);
     expect(output.stdout).toBe("engine-output\n");
   });
+
+  it("strips its own --require from NODE_OPTIONS while preserving other flags", async () => {
+    const { child, output } = startChild(
+      "console.log(JSON.stringify({ nodeOptions: process.env.NODE_OPTIONS ?? null }));",
+      {
+        ...process.env,
+        NODE_OPTIONS: `--max-old-space-size=4096 --require "${NODE_OPTIONS_PATH}"`,
+      },
+    );
+
+    const markerPid = await waitForMarker(child, output);
+    expect(markerPid).toBe(child.pid);
+    await waitForExit(child, EXIT_BUDGET_MS + 1000);
+
+    expect(JSON.parse(output.stdout.trim())).toEqual({
+      nodeOptions: "--max-old-space-size=4096",
+    });
+  });
+
+  it("does not leak watchdog preload or drain stdin in grandchild processes", async () => {
+    const grandchildScript = [
+      "let data = '';",
+      "process.stdin.setEncoding('utf8');",
+      "process.stdin.on('data', (chunk) => { data += chunk; });",
+      "process.stdin.on('end', () => { process.stdout.write(data); });",
+    ].join(" ");
+
+    const parentScript = [
+      "const { spawn } = require('node:child_process');",
+      `const grand = spawn(process.execPath, ['-e', ${JSON.stringify(grandchildScript)}], { stdio: ['pipe', 'pipe', 'pipe'] });`,
+      "let out = ''; let err = '';",
+      "grand.stdout.on('data', (c) => { out += c; });",
+      "grand.stderr.on('data', (c) => { err += c; });",
+      "grand.on('close', (code) => { console.log(JSON.stringify({ code, out, err })); process.exit(0); });",
+      "grand.stdin.end('hello-from-stdin');",
+    ].join("\n");
+
+    const { child, output } = startChild(parentScript, {
+      ...process.env,
+      NODE_OPTIONS: `--require "${NODE_OPTIONS_PATH}"`,
+    });
+
+    await waitForMarker(child, output);
+    await waitForExit(child, EXIT_BUDGET_MS + 1000);
+
+    expect(JSON.parse(output.stdout.trim())).toEqual({
+      code: 0,
+      out: "hello-from-stdin",
+      err: "",
+    });
+  });
 });
 
 /** Spawn an inline engine stand-in with piped stdio and collect its output. */

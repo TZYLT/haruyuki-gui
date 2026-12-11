@@ -31,6 +31,62 @@
 
 "use strict";
 
+const path = require("node:path");
+
+/**
+ * Strip this watchdog's `--require` / `-r` entry from `process.env.NODE_OPTIONS`
+ * so grandchild processes spawned by the engine (image resize workers, subagents,
+ * MCP stdio servers) do not preload the watchdog and have their `stdin` drained.
+ */
+function stripSelfFromNodeOptions() {
+  const raw = process.env.NODE_OPTIONS;
+  if (typeof raw !== "string" || raw.trim() === "") {
+    return;
+  }
+
+  const selfNorm = path.resolve(__filename).replace(/\\/g, "/").toLowerCase();
+  const isSelfPath = (candidate) => {
+    if (!candidate) return false;
+    const unquoted =
+      (candidate.startsWith('"') && candidate.endsWith('"')) ||
+      (candidate.startsWith("'") && candidate.endsWith("'"))
+        ? candidate.slice(1, -1)
+        : candidate;
+    const norm = unquoted.replace(/\\/g, "/").toLowerCase();
+    return norm === selfNorm || norm.endsWith("/watchdog.cjs");
+  };
+
+  // Tokenize respecting single/double quotes so Windows paths with spaces stay intact.
+  const tokens = raw.match(/"[^"]*"|'[^']*'|\S+/g) || [];
+  const kept = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (
+      (token === "--require" || token === "-r") &&
+      i + 1 < tokens.length &&
+      isSelfPath(tokens[i + 1])
+    ) {
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("--require=") && isSelfPath(token.slice("--require=".length))) {
+      continue;
+    }
+    if (token.startsWith("-r=") && isSelfPath(token.slice("-r=".length))) {
+      continue;
+    }
+    kept.push(token);
+  }
+
+  if (kept.length === 0) {
+    delete process.env.NODE_OPTIONS;
+  } else {
+    process.env.NODE_OPTIONS = kept.join(" ");
+  }
+}
+
+stripSelfFromNodeOptions();
+
 /** Parent liveliness probe interval; mirrors the documented 5 s cadence. */
 const PROBE_INTERVAL_MS = 5000;
 
@@ -152,23 +208,25 @@ try {
   // A closed stderr must not break the engine; the host will see no marker.
 }
 
-try {
-  if (process.stdin && typeof process.stdin.on === "function") {
-    process.stdin.on("end", onStdinGone);
-    process.stdin.on("close", onStdinGone);
-    // Only records heartbeats; the engine does not read its own stdin.
-    process.stdin.on("data", () => {
-      lastHeartbeatAt = Date.now();
-    });
-    // A paused stdin never reports EOF on Windows once the engine has other
-    // active handles, so the pipe must flow; unref keeps the injection
-    // transparent and lets the engine exit on its own when it has no work.
-    if (typeof process.stdin.unref === "function") {
-      process.stdin.unref();
+if (!electronChild) {
+  try {
+    if (process.stdin && typeof process.stdin.on === "function") {
+      process.stdin.on("end", onStdinGone);
+      process.stdin.on("close", onStdinGone);
+      // Only records heartbeats; the engine does not read its own stdin.
+      process.stdin.on("data", () => {
+        lastHeartbeatAt = Date.now();
+      });
+      // A paused stdin never reports EOF on Windows once the engine has other
+      // active handles, so the pipe must flow; unref keeps the injection
+      // transparent and lets the engine exit on its own when it has no work.
+      if (typeof process.stdin.unref === "function") {
+        process.stdin.unref();
+      }
     }
+  } catch {
+    // Fall through to the polling probe only.
   }
-} catch {
-  // Fall through to the polling probe only.
 }
 
 probeTimer = setInterval(check, PROBE_INTERVAL_MS);
