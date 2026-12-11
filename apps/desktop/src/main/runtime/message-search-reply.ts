@@ -27,7 +27,21 @@
  * One attempt, no retry: a silent retry on a read is a second scan the caller did
  * not ask for. A throwing action is `transport-failed`; every foreseeable failure
  * is a value, so no caller above this module needs a try block.
+ *
+ * ## Why the route projects the visible text
+ *
+ * The action answers whole messages, and a result row has room for one snippet.
+ * The projection that decides what part of a message a reader may see is the
+ * core's own (`extractMessageSearchSnippet`), and the renderer may not
+ * value-import that package: a runtime edge into it drags the engine transport
+ * (and `node:module`) into a bundle that has no Node. The route therefore applies
+ * the one projection here, in the process that may import it, and hands each hit
+ * the projected text in the slot the renderer already reads. A build that cannot
+ * read the projection receives no text and states that as a loss rather than
+ * turning the row into an empty answer.
  */
+
+import { extractMessageSearchSnippet } from "@haruyuki/core";
 
 import {
   readReading,
@@ -201,10 +215,71 @@ export function mapOutcome(outcome: MessageSearchActionOutcome): MessageSearchIp
 
     return reading === null
       ? refusal("unreadable-answer", "the action answered no readable reading")
-      : { ok: true, reading };
+      : { ok: true, reading: withWireSnippets(reading) };
   }
 
   return mapFailure(outcome.failure.code, outcome.failure.message);
+}
+
+/**
+ * One hit's visible text, as the reply carries it to the renderer.
+ *
+ * `raw` is the engine's whole element, which a result row cannot draw. The route
+ * replaces it, per hit, with this projection: the text a reader may see, whether
+ * it was cut, and why it is empty when it is. The hit's own triple and creation
+ * time are untouched, so the page can still address and open the result.
+ */
+export interface MessageSearchWireSnippet {
+  /** The visible text, trimmed and cut to the ceiling; empty with a reason. */
+  readonly text: string;
+  /** `true` when the text was cut to the ceiling; no ellipsis is appended. */
+  readonly truncated: boolean;
+  /** Why `text` is empty, or `null` when it is not. */
+  readonly reason: string | null;
+}
+
+/**
+ * Project one raw search element into the wire snippet.
+ *
+ * A non-record can only come from a producer this build does not understand, and
+ * the core names that case rather than throwing; the projection is copied field
+ * by field so a member the page does not know cannot leak through.
+ *
+ * @param raw the engine's element, untrusted
+ * @returns the snippet the renderer draws
+ */
+export function wireSnippetOf(raw: unknown): MessageSearchWireSnippet {
+  const snippet = extractMessageSearchSnippet(raw);
+
+  return {
+    text: snippet.text,
+    truncated: snippet.truncated,
+    reason: snippet.reason,
+  };
+}
+
+/** @param value any value @returns whether it is a non-array object */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Replace every hit's raw element with its projected text.
+ *
+ * The reading's counts travel unchanged: the projection withholds text, never a
+ * hit. A row whose text the projection refuses is still a row the engine matched,
+ * and dropping it would make a silent hole in the list.
+ *
+ * @param reading the action's reading
+ * @returns the same reading with each hit's `raw` replaced by its snippet
+ */
+export function withWireSnippets(reading: MessageSearchReadingView): MessageSearchReadingView {
+  return {
+    ...reading,
+    hits: reading.hits.map((hit) =>
+      isRecord(hit) ? { ...hit, raw: wireSnippetOf(hit["raw"]) } : hit,
+    ),
+  };
 }
 
 /**

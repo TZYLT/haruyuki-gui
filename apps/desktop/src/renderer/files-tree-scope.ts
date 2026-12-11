@@ -37,6 +37,7 @@ import { createFilesTreeStore, type FilesTreeSources, type FilesTreeStore } from
 import {
   createMemoryFilesTreeSource,
   createWorkspaceFilesTreeSource,
+  type FilesDirectoryProbe,
   type FilesMemoryList,
   type FilesWorkspaceRead,
 } from "./files-tree-source.js";
@@ -59,6 +60,13 @@ export interface FilesProjectPort {
   /** Absolute folder the project tree is rooted at, as the engine spelled it. */
   readonly root: string;
   readonly read: FilesWorkspaceRead;
+  /**
+   * The folder's child count, asked before an answer with no rows is called empty.
+   *
+   * Absent when this build has no listing route: the tree then states the folder
+   * is unconfirmed rather than claiming it holds nothing.
+   */
+  readonly probe?: FilesDirectoryProbe;
 }
 
 /** The two sources, each optional: an absent one is drawn as "not connected". */
@@ -126,6 +134,17 @@ let installed: FilesTreePorts = {};
 let projectRead: FilesWorkspaceRead | null = null;
 
 /**
+ * The listing probe a host installed, or `null` when this build has no listing
+ * route.
+ *
+ * The probe is window-wide rather than per scope, like the read: it is one
+ * channel, and the directory it is asked about travels with each call. It is
+ * installed beside the read so a scope's project port states both halves of the
+ * evidence the tree draws.
+ */
+let projectProbe: FilesDirectoryProbe | null = null;
+
+/**
  * The memory listing factory a host installed, or `null` when this build has none.
  *
  * A factory rather than a value for the same reason the project read carries no
@@ -183,6 +202,26 @@ export function installFilesProjectRead(read: FilesWorkspaceRead | null): () => 
 }
 
 /**
+ * Install the listing probe every scope's project source should ask.
+ *
+ * Installed separately from the read because the two answers are different
+ * questions about the same directory; a host with a tree route and no listing
+ * route installs the read alone, and the tree then states that a folder it could
+ * not list is unconfirmed rather than claiming it is empty.
+ *
+ * @param probe the channel-backed probe, or `null` when this build has none
+ * @returns a disposer that restores the previous probe
+ */
+export function installFilesProjectProbe(probe: FilesDirectoryProbe | null): () => void {
+  const previous = projectProbe;
+  projectProbe = probe;
+
+  return () => {
+    projectProbe = previous;
+  };
+}
+
+/**
  * The ports one scope's store should read through.
  *
  * An explicitly installed project port wins: a test or an embedder that stated a
@@ -200,7 +239,11 @@ export function filesTreePortsForScope(scope: FilesTreeScope): FilesTreePorts {
   const project =
     explicitProject ??
     (projectRead !== null && scope.home !== null
-      ? { root: scope.home, read: projectRead }
+      ? {
+          root: scope.home,
+          read: projectRead,
+          ...(projectProbe === null ? {} : { probe: projectProbe }),
+        }
       : undefined);
 
   const memory = explicitMemory ?? memoryListOf?.(scope) ?? undefined;

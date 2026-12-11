@@ -32,15 +32,18 @@
  * claim provider on every call, so a pane that holds none is refused by the
  * transport itself before any bridge is touched.
  *
- * ## Why the visible-text projection may be absent
+ * ## Why the visible-text projection is injected rather than computed here
  *
- * A search hit arrives as a whole message; what part of it a reader may see is
- * one pure projection owned by the data plane. The renderer may not value-import
- * `@haruyuki/core`, and the package publishes no browser-safe subpath for the
- * projection yet, so a host that has not injected one gets a projection that
- * withholds every snippet' text. The hit keeps its triple time and identity and
- * the container records the loss beside the reading -- a row is never silently
- * dropped, and a host that later injects the real projection changes nothing else.
+ * A search hit arrives as a whole message, and what part of it a reader may see
+ * is one projection owned by the data plane. The renderer may not value-import
+ * `@haruyuki/core` -- a runtime edge into that package drags the engine transport
+ * into the bundle and the window fails to load -- so the projection runs in the
+ * main process and each hit arrives with its text already projected. A mount is
+ * still handed the projection as a function rather than reaching for the wire
+ * shape, so this layer stays renderable with any host's answer; the only
+ * production adapter, {@link projectedSnippetOf}, reads the projected record. A
+ * host that has not projected anything is not silently downgraded: the mount
+ * cannot be built without stating how it reads a hit.
  *
  * ## Why the topic, schedule and dream translators are optional
  *
@@ -82,7 +85,7 @@
 
 import { useMemo, type ReactElement } from "react";
 
-import type { MessageSearchSnippet } from "@haruyuki/core";
+import type { MessageSearchSnippet, MessageSearchSnippetReason } from "@haruyuki/core";
 
 import {
   TopicPageBody,
@@ -193,17 +196,66 @@ function withoutClaimFor(pane: DomainPagePane): DomainPageClaim {
 }
 
 /**
- * The projection used when the host injected none.
+ * The reasons the data plane's projection can state for an empty text.
  *
- * It withholds every snippet' text and states no policy reason, which is the
- * honest answer for "this host did not provide the projection": the container
- * keeps each hit and records that nothing was shown, so no result becomes a
- * silent empty list.
- *
- * @returns an empty snippet with no stated reason
+ * A reason is only ever drawn beside missing text, and an unknown token is not
+ * turned into a claim: the renderer narrows it against this set and states none
+ * otherwise.
  */
-function withholdSnippetText(): MessageSearchSnippet {
-  return { text: "", truncated: false, reason: null };
+const SNIPPET_REASONS: readonly MessageSearchSnippetReason[] = [
+  "not-a-record",
+  "unknown-message",
+  "withheld-message",
+  "empty-text",
+];
+
+/** @param value any value @returns whether it is a non-array object */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Read one projection of a hit's visible text out of the reply's hit element.
+ *
+ * The main process projects the engine's whole message once and hands the
+ * result in the slot the container reads. This adapter is the renderer's half of
+ * that seam: it narrows the untrusted record and reports a shape it cannot read
+ * as withheld rather than as an empty result, so the row keeps its identity and
+ * the page states the loss.
+ *
+ * A projected text that was cut to the ceiling carries no ellipsis from the main
+ * process (the ceiling is a projection rule, not a typography rule). A result row
+ * is a single line with no room for a marker, so the cut is stated in the only
+ * place the shared page draws: the last visible character of the text.
+ *
+ * @param raw one hit's `raw` member, untrusted
+ * @returns the snippet the shared search page draws
+ */
+export function projectedSnippetOf(raw: unknown): MessageSearchSnippet {
+  if (!isRecord(raw)) return { text: "", truncated: false, reason: "not-a-record" };
+
+  const text = raw["text"];
+  const truncated = raw["truncated"];
+  const reason = raw["reason"];
+
+  if (typeof text !== "string" || typeof truncated !== "boolean") {
+    return { text: "", truncated: false, reason: "not-a-record" };
+  }
+
+  // A wire reason is only meaningful for an empty text; an unrecognised token is
+  // not turned into a claim, the snippet simply states none.
+  const stated =
+    text === "" &&
+    typeof reason === "string" &&
+    (SNIPPET_REASONS as readonly string[]).includes(reason)
+      ? (reason as MessageSearchSnippetReason)
+      : null;
+
+  return {
+    text: truncated && text !== "" ? `${text}…` : text,
+    truncated,
+    reason: stated,
+  };
 }
 
 /* ------------------------------------------------------------------------- */
@@ -215,9 +267,11 @@ export interface SearchDomainPageMountProps extends DomainPageMountProps {
   /**
    * The host's visible-text projection.
    *
-   * Absent means this build cannot project a hit's text; see the module header.
+   * Required: the shared page cannot draw a result row without it, and a host
+   * that skipped the projection would show matches with no text. The production
+   * adapter is {@link projectedSnippetOf}.
    */
-  readonly snippetOf?: (raw: unknown) => MessageSearchSnippet;
+  readonly snippetOf: (raw: unknown) => MessageSearchSnippet;
   /**
    * Whether the reader explicitly asked to search every agent.
    *
@@ -266,7 +320,7 @@ export function SearchDomainPageMount(props: SearchDomainPageMountProps): ReactE
     [t],
   );
 
-  const snippetOf = props.snippetOf ?? withholdSnippetText;
+  const snippetOf = props.snippetOf;
 
   return (
     <SearchPageContainer

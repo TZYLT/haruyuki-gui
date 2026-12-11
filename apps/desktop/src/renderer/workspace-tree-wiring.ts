@@ -28,28 +28,40 @@
 
 import { shellBridge } from "./boot.js";
 import { createFilesMemoryList } from "./files-memory-source.js";
-import { createWorkspaceTreeRead } from "./files-tree-port.js";
-import { installFilesMemoryList, installFilesProjectRead } from "./files-tree-scope.js";
+import { createWorkspaceDirectoryProbe, createWorkspaceTreeRead } from "./files-tree-port.js";
+import {
+  installFilesMemoryList,
+  installFilesProjectProbe,
+  installFilesProjectRead,
+} from "./files-tree-scope.js";
 import { readWorkspaceSelection } from "./workspace-selection.js";
 
 /**
  * Install the workspace reads for the window's lifetime.
  *
+ * The listing probe is installed beside the tree read: a folder that answers with
+ * no rows is only called empty after the engine's own child count says it holds
+ * nothing, and a build whose listing route is missing leaves that verdict
+ * unconfirmed instead of guessing.
+ *
  * @param bridge the preload surface; omitted for the one the entry captured
- * @returns a disposer that removes both installed ports
+ * @returns a disposer that removes every installed port
  */
 export function installWorkspaceTreeReads(bridge: typeof shellBridge = shellBridge): () => void {
   if (bridge === undefined) {
     const project = installFilesProjectRead(null);
+    const probe = installFilesProjectProbe(null);
     const memory = installFilesMemoryList(null);
 
     return () => {
       project();
+      probe();
       memory();
     };
   }
 
   const project = installFilesProjectRead(createWorkspaceTreeRead(bridge));
+  const probe = installFilesProjectProbe(createWorkspaceDirectoryProbe(bridge));
   const memory = installFilesMemoryList((scope) =>
     scope.agentId === null
       ? null
@@ -64,6 +76,7 @@ export function installWorkspaceTreeReads(bridge: typeof shellBridge = shellBrid
 
   return () => {
     project();
+    probe();
     memory();
   };
 }

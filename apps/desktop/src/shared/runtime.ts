@@ -49,12 +49,28 @@ export type RuntimeFailureKind =
  * without re-reading a record it does not own.
  */
 export interface RuntimeHomeHolder {
+  /** Host process id; the same value as {@link hostPid}, as the claim records it. */
+  readonly pid: number;
   /** The shell family that claimed the home, or `null` when the record names none. */
   readonly shell: "desktop" | "vscode" | null;
   /** The process that claimed the home and keeps its heartbeat; never a stop target. */
   readonly hostPid: number;
   /** The child engine that host started, or `null` when the claim records none. */
   readonly enginePid: number | null;
+  /**
+   * Image path of the engine the host spawned, or absent when it was not recorded.
+   *
+   * The lock's holder carries this as the identity fact a takeover compares
+   * against the operating system, so the wire keeps it rather than dropping it at
+   * the shell boundary. Absent means "not recorded", never "no engine".
+   */
+  readonly engineExePath?: string;
+  /**
+   * Epoch ms at which the host spawned the engine, or absent when not recorded.
+   *
+   * The instant the engine's own creation time is compared against.
+   */
+  readonly engineStartedAt?: number;
   /** `Date.now()` when the holder claimed the home. */
   readonly startedAt: number;
   /** The last heartbeat, or `null` when neither the file nor the record carries one. */
@@ -87,16 +103,35 @@ export function isRuntimeHomeHolder(value: unknown): value is RuntimeHomeHolder 
   }
 
   const hostPid = holder["hostPid"];
+  const pid = holder["pid"];
   const enginePid = holder["enginePid"];
   const startedAt = holder["startedAt"];
   const heartbeatAt = holder["heartbeatAt"];
+  const engineExePath = holder["engineExePath"];
+  const engineStartedAt = holder["engineStartedAt"];
 
   if (typeof hostPid !== "number" || !Number.isInteger(hostPid) || hostPid <= 0) return false;
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return false;
   if (enginePid !== null && (typeof enginePid !== "number" || !Number.isInteger(enginePid))) {
     return false;
   }
   if (typeof startedAt !== "number" || !Number.isFinite(startedAt)) return false;
   if (heartbeatAt !== null && typeof heartbeatAt !== "number") return false;
+
+  // The identity fields may be absent (a claim from an older build), but a
+  // present one must be usable: a half-read fact is worse than a missing one.
+  if (
+    engineExePath !== undefined &&
+    (typeof engineExePath !== "string" || engineExePath.trim() === "")
+  ) {
+    return false;
+  }
+  if (
+    engineStartedAt !== undefined &&
+    (typeof engineStartedAt !== "number" || !Number.isFinite(engineStartedAt))
+  ) {
+    return false;
+  }
 
   return (
     typeof holder["alive"] === "boolean" &&

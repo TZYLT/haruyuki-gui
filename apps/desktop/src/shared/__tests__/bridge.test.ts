@@ -263,6 +263,9 @@ describe("allowlist", () => {
       // here because this assertion is where a channel addition is declared.
       "bridge:control.workspace.tree",
       "bridge:control.workspace.file",
+      // The listing probe: one directory's child count, asked before a folder
+      // with no rows is called empty.
+      "bridge:control.workspace.list",
       // The queue's one write: drop a parked turn from the conversation the
       // presenting pane was verified for.
       "bridge:control.queue.remove",

@@ -41,7 +41,7 @@
  */
 
 import { inspectHomeLock, type HomeLockHolder, type HomeLockInspection } from "@haruyuki/core";
-import type { MessageKey } from "@haruyuki/ui/i18n/core";
+import type { MessageKey, TakeoverMessageKey } from "@haruyuki/ui/i18n/core";
 import {
   takeOverStaleHome,
   type TakeoverRefusalCode,
@@ -81,9 +81,13 @@ export const TAKEOVER_DIALOG_COPY_EN = {
 export type TakeoverDialogCopyKey = keyof typeof TAKEOVER_DIALOG_COPY_EN;
 
 /**
- * The dialog's own vocabulary: holder facts and the sentences no catalogue key
- * owns yet. They are English defaults in every locale for now; the takeover
- * itself is what this change brought into the catalogue.
+ * The dialog's own vocabulary, with the English default per key.
+ *
+ * Every key here has a shell-wide catalogue counterpart (`common.takeover.*`)
+ * that the injected translator resolves first; these values are the fallback for
+ * a shell booted before a locale is known and the type source for
+ * {@link TAKEOVER_DIALOG_LABEL_KEYS}. They are English defaults in every locale,
+ * exactly like the refusal sentences beside them.
  */
 export type TakeoverDialogLabelKey =
   | "home.takeover.title"
@@ -129,13 +133,48 @@ export const TAKEOVER_DIALOG_EN: Readonly<Record<TakeoverDialogLabelKey, string>
 export type TakeoverDialogKey = TakeoverDialogLabelKey | TakeoverDialogCopyKey;
 
 /**
+ * The shell-wide catalogue key for each label of the dialog's own vocabulary.
+ *
+ * The labels became catalogue entries (`common.takeover.*`) when the conflict page
+ * started drawing the same facts: the page resolves them itself, and a dialog that
+ * kept private English would speak one language while the page beside it spoke the
+ * window's. A value the injected translator has is used; the module's English is
+ * only the fallback for a shell that has no catalogue binding.
+ */
+export const TAKEOVER_DIALOG_LABEL_KEYS: Readonly<
+  Record<TakeoverDialogLabelKey, TakeoverMessageKey>
+> = {
+  "home.takeover.title": "common.takeover.title",
+  "home.takeover.summary": "common.takeover.summary",
+  "home.takeover.home": "common.takeover.home",
+  "home.takeover.holder.shell": "common.takeover.holderShell",
+  "home.takeover.holder.hostPid": "common.takeover.holderHostPid",
+  "home.takeover.holder.enginePid": "common.takeover.holderEnginePid",
+  "home.takeover.holder.startedAt": "common.takeover.holderStartedAt",
+  "home.takeover.holder.heartbeatAt": "common.takeover.holderHeartbeatAt",
+  "home.takeover.holder.stale": "common.takeover.holderStale",
+  "home.takeover.shell.desktop": "common.takeover.shellDesktop",
+  "home.takeover.shell.vscode": "common.takeover.shellVscode",
+  "home.takeover.shell.unknown": "common.takeover.shellUnknown",
+  "home.takeover.notRecorded": "common.takeover.notRecorded",
+  "home.takeover.confirm.message": "common.takeover.confirmMessage",
+  "home.takeover.stale.detail": "common.takeover.staleDetail",
+  "home.takeover.alreadyGone": "common.takeover.alreadyGone",
+};
+
+/**
  * Resolve a catalogue sentence, preferring the injected translator.
  *
  * The translator is the shell's binding of the catalogue to its locale; absent
  * means every English default, which is what a unit test and a shell booted
- * before a locale is known both get.
+ * before a locale is known both get. It answers both vocabularies the dialog
+ * draws: the takeover refusal sentences (`error.runtimeHome*`) and the dialog's
+ * own labels (`common.takeover.*`).
  */
-export type TakeoverDialogTranslate = (key: TakeoverDialogCopyKey) => string | undefined;
+export type TakeoverDialogTranslate = (
+  key: TakeoverDialogCopyKey | TakeoverMessageKey,
+  values?: Readonly<Record<string, string | number>>,
+) => string | undefined;
 
 /** Why a claim cannot be taken over at all. */
 export type TakeoverBlockCode = "no-engine-pid" | "engine-pid-is-host";
@@ -175,6 +214,13 @@ export interface TakeoverDialogLabels {
 /**
  * Build the copy for one dialog.
  *
+ * Both vocabularies are resolved through the same injected translator: the
+ * takeover refusal sentences the catalogue owns as `error.runtimeHome*`, and the
+ * dialog's own labels, which the catalogue owns as `common.takeover.*` so the
+ * conflict page and the native question cannot speak two languages. A locale file
+ * that has not caught up falls back to the module's English rather than showing a
+ * key.
+ *
  * @param translate the injected translator; absent means every English default
  * @returns the resolved labels
  */
@@ -184,8 +230,23 @@ export function resolveTakeoverDialogLabels(
   /** One catalogue sentence: the injected locale first, the module's English last. */
   const say = (key: TakeoverDialogCopyKey): string =>
     translate?.(key) ?? TAKEOVER_DIALOG_COPY_EN[key];
-  /** One label of the dialog's own vocabulary; no catalogue key owns it yet. */
-  const label = (key: TakeoverDialogLabelKey): string => TAKEOVER_DIALOG_EN[key];
+  /** One label, likewise; its catalogue key is the one the shell-wide table names. */
+  const label = (key: TakeoverDialogLabelKey): string =>
+    translate?.(TAKEOVER_DIALOG_LABEL_KEYS[key]) ?? TAKEOVER_DIALOG_EN[key];
+  /** One label whose sentence carries a value; the catalogue template wins. */
+  const labelWith = (
+    key: TakeoverDialogLabelKey,
+    values: Record<string, string | number>,
+  ): string => {
+    const stated = translate?.(TAKEOVER_DIALOG_LABEL_KEYS[key], values);
+
+    if (stated !== undefined) return stated;
+
+    return Object.entries(values).reduce(
+      (text, [name, value]) => text.replace(`{${name}}`, String(value)),
+      TAKEOVER_DIALOG_EN[key],
+    );
+  };
 
   return {
     title: label("home.takeover.title"),
@@ -218,7 +279,7 @@ export function resolveTakeoverDialogLabels(
     confirm: {
       title: say("error.runtimeHomeTakeOverTitle"),
       message: (enginePid) =>
-        label("home.takeover.confirm.message").replace("{enginePid}", String(enginePid)),
+        labelWith("home.takeover.confirm.message", { enginePid: String(enginePid) }),
       detail: say("error.runtimeHomeTakeOverImpact"),
       accept: say("error.runtimeHomeTakeOverConfirm"),
       cancel: say("error.runtimeHomeTakeOverCancel"),
@@ -299,9 +360,16 @@ export function takeoverBlockOf(holder: HomeLockHolder): TakeoverBlockCode | nul
 /**
  * The subject a takeover is asked about, or `null` when the claim names no engine.
  *
- * The engine image path and the token file are not in the claim, so they stay
- * absent: a claim is enough to name the pid, and a fabricated path would make the
- * evidence comparison answer a question nobody asked.
+ * The claim now carries the engine's own identity -- the image the host spawned
+ * and the instant it appeared -- so they travel through as the evidence a
+ * takeover compares against the operating system. A claim written by a build
+ * that recorded neither keeps them absent rather than fabricating a value: the
+ * core's comparison then reports `identity-not-proven` and refuses, which is the
+ * same answer a pid alone always got.
+ *
+ * The token file is still not in the claim, so it stays absent for the same
+ * reason: a third fact the callers may have is theirs to add, and inventing a
+ * path here would make the comparison answer a question nobody asked.
  *
  * @param holder the structured claim
  * @returns the subject, or `null` when there is no engine pid
@@ -314,6 +382,10 @@ export function takeoverSubjectOf(holder: HomeLockHolder): TakeoverSubject | nul
     enginePid: holder.enginePid ?? null,
     startedAt: holder.startedAt,
     shell: holder.shell,
+    // An older claim records neither; both stay absent so the evidence gate
+    // refuses it instead of matching on a fact the claim never stated.
+    ...(holder.engineExePath === undefined ? {} : { engineExePath: holder.engineExePath }),
+    ...(holder.engineStartedAt === undefined ? {} : { engineStartedAt: holder.engineStartedAt }),
   };
 }
 

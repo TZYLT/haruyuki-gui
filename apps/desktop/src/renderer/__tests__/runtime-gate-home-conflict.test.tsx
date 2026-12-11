@@ -41,9 +41,12 @@ const EN = createTranslator("en");
 
 /** The holder of a home another window owns. */
 const HOLDER: RuntimeHomeHolder = {
+  pid: 1200,
   shell: "vscode",
   hostPid: 1200,
   enginePid: 4300,
+  engineExePath: "C:\\apps\\engine\\node.exe",
+  engineStartedAt: STARTED_AT,
   startedAt: STARTED_AT,
   heartbeatAt: HEARTBEAT_AT,
   alive: true,

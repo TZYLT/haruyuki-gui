@@ -34,6 +34,7 @@ import {
   liveFeed,
   receiveLayout,
   runtimeConversationIdentity,
+  runtimeDraftHome,
 } from "./stores.js";
 import { createTerminalCommandSender } from "./terminal-command.js";
 import { createBridgeFrameSource } from "./terminal-frame-source.js";
@@ -185,6 +186,25 @@ async function readWorkspaceDirectory(): Promise<string | null> {
 }
 
 /**
+ * The engine an open terminal's id is scoped to, as one opaque token.
+ *
+ * A terminal id is allocated by the layout document, so the same string can name a
+ * terminal under a different home or after a restart; the engine keys its PTYs per
+ * connection, which makes those different sessions. The token is the home the
+ * runtime was started with plus its generation, both published by the main process
+ * -- the renderer never derives either. Empty when no home has been published yet,
+ * which is the single-engine case the terminal layer already handles with the id
+ * alone.
+ *
+ * @returns the token the panel uses to key an owed kill
+ */
+function currentEngineScope(): string {
+  const home = runtimeDraftHome;
+
+  return home === null ? "" : `${home.home}\u0000${String(home.generation)}`;
+}
+
+/**
  * Hand the panel the frames it cannot poll for.
  *
  * Until this existed the panel's subscription had one implementation: the one its
@@ -195,10 +215,12 @@ async function readWorkspaceDirectory(): Promise<string | null> {
  * `{ t, body }`, the feed translates it with `signalFromFrame`, and the panel's own
  * `dispatch` reduces it.
  *
- * The readiness half is not a terminal frame: `bridge.accept` is the shell's own
- * s2c handshake verdict, so `createRendererBridge` observes it and moves the
- * engine-ready store. Frames and readiness reach the panel through one reducer,
- * but they enter through the two doors their sources actually have.
+ * Readiness is not a terminal frame either: `bridge.accept` is the shell's own s2c
+ * handshake verdict and the runtime status watch is the engine's, and
+ * `createRendererBridge`/`runtimeGate` already fold both into the engine-ready
+ * store. The adapter hands that store to the feed as the lifecycle half, so a
+ * disconnect becomes the same kind of signal as a frame and reaches
+ * `applyReadiness` without a second owner of the transition.
  *
  * @param receive the panel's dispatch, called once per translated signal
  * @returns a function that unsubscribes
@@ -208,7 +230,9 @@ function subscribeToFrames(receive: (signal: TerminalSignal) => void): () => voi
   // which is the truth -- the same reason the whole bridge block above is guarded.
   if (bridge === undefined) return () => {};
 
-  const connected = connectTerminalFeed(createBridgeFrameSource(bridge), { receive });
+  const connected = connectTerminalFeed(createBridgeFrameSource(bridge, engineReady), {
+    receive,
+  });
 
   return () => {
     connected.dispose();
@@ -272,6 +296,7 @@ wireTerminalPage({
   subscribe: subscribeToFrames,
   isReady: engineReady.get,
   subscribeReady: engineReady.subscribe,
+  engineScope: currentEngineScope,
   readWorkspaceDirectory,
   session: currentTerminalSession,
 });

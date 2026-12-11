@@ -12,14 +12,16 @@ import { describe, expect, it } from "vitest";
 import {
   WORKSPACE_TREE_CHANNELS,
   readWorkspaceFileRequest,
+  readWorkspaceListProbeRequest,
   readWorkspaceTreeRequest,
 } from "../workspace-tree.js";
 
 describe("the workspace channels", () => {
-  it("names one subtree read and one file read", () => {
+  it("names one subtree read, one file read and one listing probe", () => {
     expect(WORKSPACE_TREE_CHANNELS).toEqual({
       tree: "bridge:control.workspace.tree",
       file: "bridge:control.workspace.file",
+      list: "bridge:control.workspace.list",
     });
   });
 });
@@ -79,5 +81,42 @@ describe("readWorkspaceFileRequest", () => {
   it("refuses a blank path and a non-record body", () => {
     expect(readWorkspaceFileRequest({ path: "" })).toBeNull();
     expect(readWorkspaceFileRequest(null)).toBeNull();
+  });
+});
+
+describe("the home a request names", () => {
+  it("carries the renderer's opaque home token on any of the three reads", () => {
+    expect(readWorkspaceTreeRequest({ path: "src", home: "dh-0123456789abcdef" })).toEqual({
+      path: "src",
+      home: "dh-0123456789abcdef",
+    });
+    expect(readWorkspaceFileRequest({ path: "a.md", home: "dh-0123456789abcdef" })).toEqual({
+      path: "a.md",
+      home: "dh-0123456789abcdef",
+    });
+    expect(readWorkspaceListProbeRequest({ path: "src", home: "dh-0123456789abcdef" })).toEqual({
+      path: "src",
+      home: "dh-0123456789abcdef",
+    });
+  });
+
+  it("refuses a home that is present but unreadable, rather than treating it as absent", () => {
+    for (const home of [7, "", "   ", null, {}]) {
+      expect(readWorkspaceTreeRequest({ path: "src", home })).toBeNull();
+      expect(readWorkspaceFileRequest({ path: "a.md", home })).toBeNull();
+      expect(readWorkspaceListProbeRequest({ path: "src", home })).toBeNull();
+    }
+  });
+});
+
+describe("readWorkspaceListProbeRequest", () => {
+  it("reads a path alone", () => {
+    expect(readWorkspaceListProbeRequest({ path: "src" })).toEqual({ path: "src" });
+  });
+
+  it("refuses a blank path and a non-record body", () => {
+    expect(readWorkspaceListProbeRequest({ path: "" })).toBeNull();
+    expect(readWorkspaceListProbeRequest(null)).toBeNull();
+    expect(readWorkspaceListProbeRequest([])).toBeNull();
   });
 });

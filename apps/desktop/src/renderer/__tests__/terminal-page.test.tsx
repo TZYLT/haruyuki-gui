@@ -67,6 +67,7 @@ function wiringFor(overrides: Partial<TerminalPageWiring> = {}): TerminalPageWir
     subscribe: () => () => undefined,
     isReady: () => true,
     subscribeReady: () => () => undefined,
+    engineScope: () => "engine-a",
     readWorkspaceDirectory: async () => "C:\\work\\project",
     session: () => null,
     ...overrides,
@@ -206,6 +207,22 @@ describe("terminal page on the surface", () => {
     // this the section shrinks to its content, which a canvas-only terminal is.
     expect(wrapper?.style.height).toBe("100%");
     expect(wrapper?.querySelector("[data-testid='terminal-panel']")).not.toBeNull();
+  });
+
+  it("hands the panel the engine scope the shell publishes, so an owed kill is keyed to one engine", async () => {
+    // A terminal id repeats across homes and engine restarts; the scope is what
+    // keeps one home's close from withdrawing another home's kill.
+    const { ui, page } = await loadFresh();
+
+    page.wireTerminalPage(wiringFor({ engineScope: () => "home\\u00007" }));
+    renderTerminal(ui, page);
+
+    await waitFor(() => expect(latestPanel().autoStart).toBe(true));
+
+    const scope = latestPanel()["engineScope"];
+
+    expect(typeof scope).toBe("function");
+    expect((scope as () => string)()).toBe("home\\u00007");
   });
 
   it("names no host container and sets no scroll rule of its own", () => {

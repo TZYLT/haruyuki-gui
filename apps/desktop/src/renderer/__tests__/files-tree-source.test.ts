@@ -27,12 +27,16 @@ import {
   createMemoryFilesTreeSource,
   createWorkspaceFilesTreeSource,
   filesAbsolutePath,
+  filesHoldingNeeded,
+  filesHoldingOfProbe,
   filesMemoryRowsOf,
   filesTreeEntriesOf,
   filesTreeEntryTypeOf,
   filesTreeFailureOf,
   filesTreeLoadOf,
   filesTreeReadingOf,
+  type FilesDirectoryProbe,
+  type FilesDirectoryProbeSettled,
 } from "../files-tree-source.js";
 
 /** @param entries rows as `[path, type]` pairs @returns decoded tree entries */
@@ -144,6 +148,15 @@ describe("failure codes", () => {
       expect(filesTreeFailureOf({ code, message: "x" }).kind).toBe("failed");
     }
   });
+
+  it("draws the shell's scope refusals as a permission answer, not a retryable read failure", () => {
+    for (const code of ["unscoped", "unknown-home", "out-of-scope", "unsafe-path"]) {
+      expect(filesTreeFailureOf({ code, message: "not this window's directory" })).toEqual({
+        kind: "agent-permission-denied",
+        message: "not this window's directory",
+      });
+    }
+  });
 });
 
 describe("source over the injected read", () => {
@@ -200,6 +213,174 @@ describe("source over the injected read", () => {
         truncated: false,
         total: null,
       });
+  });
+});
+
+describe("the listing probe", () => {
+  /** @param answer the probe's answer @returns a probe that records the folder asked */
+  function probeOf(answer: FilesDirectoryProbeSettled): {
+    readonly paths: string[];
+    readonly probe: FilesDirectoryProbe;
+  } {
+    const paths: string[] = [];
+    return {
+      paths,
+      probe: async (absolute) => {
+        paths.push(absolute);
+        return answer;
+      },
+    };
+  }
+
+  it("asks the folder's listing only when the read listed no rows and said no more", async () => {
+    const empty = probeOf({ ok: true, total: 0 });
+    const source = createWorkspaceFilesTreeSource({
+      root: "/workspace",
+      read: async () => answered(projectResult([])),
+      probe: empty.probe,
+    });
+
+    await source.readChildren({ path: "src" });
+
+    expect(empty.paths).toEqual(["/workspace/src"]);
+  });
+
+  it("does not probe a read that returned rows or stated a deeper level", async () => {
+    const rows = probeOf({ ok: true, total: 9 });
+    const withRows = createWorkspaceFilesTreeSource({
+      root: "/workspace",
+      read: async () => answered(projectResult(treeEntries(["a.md", "file"]))),
+      probe: rows.probe,
+    });
+    const deeper = probeOf({ ok: true, total: 9 });
+    const withDepth = createWorkspaceFilesTreeSource({
+      root: "/workspace",
+      read: async () => answered(projectResult([], "depth")),
+      probe: deeper.probe,
+    });
+
+    await withRows.readChildren({ path: "" });
+    await withDepth.readChildren({ path: "" });
+
+    expect(rows.paths).toEqual([]);
+    expect(deeper.paths).toEqual([]);
+  });
+
+  it("calls a folder with no rows empty when the listing reports none", async () => {
+    const source = createWorkspaceFilesTreeSource({
+      root: "/workspace",
+      read: async () => answered(projectResult([])),
+      probe: async () => ({ ok: true, total: 0 }),
+    });
+
+    expect(await source.readChildren({ path: "" })).toEqual({
+      ok: true,
+      reading: {
+        entries: [],
+        moreDepth: false,
+        truncated: false,
+        total: null,
+        holding: { kind: "empty" },
+      },
+    });
+  });
+
+  it("calls it partly unreadable, with the count, when the listing reports entries", async () => {
+    const source = createWorkspaceFilesTreeSource({
+      root: "/workspace",
+      read: async () => answered(projectResult([])),
+      probe: async () => ({ ok: true, total: 4 }),
+    });
+
+    const load = await source.readChildren({ path: "" });
+
+    expect(load.ok).toBe(true);
+    if (load.ok) expect(load.reading.holding).toEqual({ kind: "unreadable", known: 4 });
+  });
+
+  it("leaves the emptiness unconfirmed when the listing cannot be asked for", async () => {
+    const source = createWorkspaceFilesTreeSource({
+      root: "/workspace",
+      read: async () => answered(projectResult([])),
+    });
+
+    const load = await source.readChildren({ path: "" });
+
+    expect(load.ok).toBe(true);
+    if (load.ok) expect(load.reading.holding).toEqual({ kind: "unknown" });
+  });
+
+  it("keeps a permission refusal's scope instead of calling the folder empty", async () => {
+    for (const kind of ["os-permission-denied", "agent-permission-denied"] as const) {
+      const source = createWorkspaceFilesTreeSource({
+        root: "/workspace",
+        read: async () => answered(projectResult([])),
+        probe: async () => ({ ok: false, failure: { kind, message: "EACCES" } }),
+      });
+
+      expect(await source.readChildren({ path: "" })).toEqual({
+        ok: false,
+        failure: { kind, message: "EACCES" },
+      });
+    }
+  });
+
+  it("answers any other probe fault with the retryable failure", async () => {
+    const source = createWorkspaceFilesTreeSource({
+      root: "/workspace",
+      read: async () => answered(projectResult([])),
+      probe: async () => ({ ok: false, failure: { kind: "failed", message: "the link dropped" } }),
+    });
+
+    expect(await source.readChildren({ path: "" })).toEqual({
+      ok: false,
+      failure: { kind: "failed", message: "the link dropped" },
+    });
+  });
+
+  it("treats a route it does not have as unconfirmed, not as a failed read", async () => {
+    const source = createWorkspaceFilesTreeSource({
+      root: "/workspace",
+      read: async () => answered(projectResult([])),
+      probe: async () => ({ ok: false, failure: { kind: "unavailable", message: null } }),
+    });
+
+    const load = await source.readChildren({ path: "" });
+
+    expect(load.ok).toBe(true);
+    if (load.ok) expect(load.reading.holding).toEqual({ kind: "unknown" });
+  });
+
+  it("folds a probe that throws into the retryable failure instead of rejecting", async () => {
+    const source = createWorkspaceFilesTreeSource({
+      root: "/workspace",
+      read: async () => answered(projectResult([])),
+      probe: async () => {
+        throw new Error("boom");
+      },
+    });
+
+    expect(await source.readChildren({ path: "" })).toEqual({
+      ok: false,
+      failure: { kind: "failed", message: null },
+    });
+  });
+
+  it("reads a count the listing did not report as unconfirmed", () => {
+    expect(filesHoldingOfProbe({ ok: true, total: null })).toEqual({ kind: "unknown" });
+    expect(filesHoldingOfProbe({ ok: true, total: 0 })).toEqual({ kind: "empty" });
+    expect(filesHoldingOfProbe({ ok: true, total: 2 })).toEqual({ kind: "unreadable", known: 2 });
+    expect(filesHoldingOfProbe({ ok: false, failure: { kind: "failed", message: null } })).toEqual({
+      kind: "unknown",
+    });
+  });
+
+  it("asks only for an answer that listed nothing and stopped for no stated reason", () => {
+    expect(filesHoldingNeeded(filesTreeReadingOf(projectResult([])))).toBe(true);
+    expect(filesHoldingNeeded(filesTreeReadingOf(projectResult([], "depth")))).toBe(false);
+    expect(filesHoldingNeeded(filesTreeReadingOf(projectResult(treeEntries(["a", "file"]))))).toBe(
+      false,
+    );
   });
 });
 
@@ -285,6 +466,32 @@ describe("memory source", () => {
       ok: false,
       failure: { kind: "failed", message: null },
     });
+  });
+
+  it("calls a folder the whole listing does not mention empty", async () => {
+    const source = createMemoryFilesTreeSource(async () =>
+      answered({
+        entries: [{ path: "MEMORY.md", kind: "markdown" }],
+        truncated: false,
+        total: 1,
+      }),
+    );
+
+    const load = await source.readChildren({ path: "missing" });
+
+    expect(load.ok).toBe(true);
+    if (load.ok) expect(load.reading.holding).toEqual({ kind: "empty" });
+  });
+
+  it("leaves it unconfirmed when the listing was cut short before the folder", async () => {
+    const source = createMemoryFilesTreeSource(async () =>
+      answered({ entries: [], truncated: true, total: 9000 }),
+    );
+
+    const load = await source.readChildren({ path: "missing" });
+
+    expect(load.ok).toBe(true);
+    if (load.ok) expect(load.reading.holding).toEqual({ kind: "unknown" });
   });
 });
 

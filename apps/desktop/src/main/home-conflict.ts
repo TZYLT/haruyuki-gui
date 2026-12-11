@@ -13,24 +13,18 @@
  * of the home: `HARUYUKI_HOME` is what the child will actually use, and a second
  * derivation here could disagree with it about which directory is at stake.
  *
- * The claim name is duplicated from `packages/core/src/engine/home-lock.ts`
- * because the engine facade does not export that module through its package
- * entry points, and a deep import into the package is not part of its contract.
- * Only the directory's existence is used; its contents belong to the engine.
+ * The claim's name is the core's own (`HOME_LOCK_DIR_NAME`, through
+ * `isEngineHomeClaimed`): the directory used to be copied into each shell, which
+ * made one rule two constants that could drift apart.
  */
 
-import { stat } from "node:fs/promises";
-import path from "node:path";
-
 import type { EngineSpawnSpec } from "@haruyuki/core";
+import { isEngineHomeClaimed } from "@haruyuki/core";
 
 import type { RuntimeFailure } from "../shared/runtime.js";
 
 /** The environment variable that carries the engine home to the child. */
 export const ENGINE_HOME_ENV = "HARUYUKI_HOME";
-
-/** The claim directory the engine creates inside the home it owns. */
-export const ENGINE_HOME_CLAIM_DIR = ".haruyuki-engine-home-lock";
 
 /**
  * The home a spawn spec carries, or `undefined` when it names none.
@@ -50,21 +44,16 @@ export function homeOfSpec(spec: EngineSpawnSpec): string | undefined {
 /**
  * Whether another process's claim is present in `home`.
  *
- * Deliberately only an existence check. Reading `holder.json` would mean
- * re-implementing the engine's collision, heartbeat and staleness rules in the
- * shell, and a shell that got those wrong would report a stale claim as a live
- * one. The engine has already made that decision when it refused; this asks the
- * one question left: is the claim it refused on still there?
+ * Delegated to the core's own existence rule: only the claim directory's
+ * presence is read, so this shell never re-implements the engine's collision,
+ * heartbeat and staleness decisions. The engine already made that decision when
+ * it refused; this asks the one question left.
  *
  * @param home the engine home from the failed spec
  * @returns whether the claim directory exists
  */
 export async function isHomeClaimed(home: string): Promise<boolean> {
-  try {
-    return (await stat(path.join(home, ENGINE_HOME_CLAIM_DIR))).isDirectory();
-  } catch {
-    return false;
-  }
+  return isEngineHomeClaimed(home);
 }
 
 /** The facts a failed engine start carries into the classification. */

@@ -37,6 +37,7 @@ import { LocaleProvider, type PageProps } from "@haruyuki/ui";
 import { BRIDGE_CHANNEL_NAMES, SETTINGS_CHANNELS } from "../../shared/bridge.js";
 import { QUEUE_REMOVE_CHANNEL } from "../../shared/channels/queue.js";
 import { desktopConcurrencyPage } from "../concurrency-page-host.js";
+import { engineReady } from "../runtime-wiring.js";
 import { deliverConversationFrame } from "../stores.js";
 
 /** One `session.view` frame for the queue entity. */
@@ -92,6 +93,88 @@ beforeEach(() => {
 });
 
 describe("the concurrent-work page's queue removal", () => {
+  it("waits for readiness and asks for the claim again instead of giving up", async () => {
+    let claims = 0;
+
+    bridge.invoke.mockImplementation((channel: string, payload?: unknown) => {
+      if (channel === BRIDGE_CHANNEL_NAMES.conversationBind) {
+        claims += 1;
+
+        // The first ask arrives before the engine answered; the second one is the
+        // retry the readiness edge is supposed to trigger.
+        return claims === 1
+          ? Promise.resolve({ ok: false, reason: "not-ready" })
+          : Promise.resolve({ ok: true, token: "token-1" });
+      }
+
+      if (channel === SETTINGS_CHANNELS.invoke) {
+        return Promise.resolve({ ok: true, scope: null, generation: 1 });
+      }
+
+      void payload;
+
+      return Promise.resolve(undefined);
+    });
+
+    const Page = desktopConcurrencyPage.component;
+
+    render(
+      <LocaleProvider locale="en">
+        <Page {...propsOf()} />
+      </LocaleProvider>,
+    );
+
+    act(() => {
+      deliverConversationFrame(queueFrame([{ id: "row-1", content: "first turn" }]));
+    });
+
+    // Waiting for the claim is not "this host cannot remove turns": the page says
+    // it is still reconnecting, and it draws no remove control yet.
+    await waitFor(() => expect(screen.getByText("Reconnecting")).toBeTruthy());
+    expect(screen.queryByText("This host cannot remove queued turns.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove the queued turn: first turn" })).toBeNull();
+
+    // The engine becomes reachable; the page asks again and the control appears.
+    act(() => {
+      engineReady.setBridgeAccepted();
+      engineReady.setRuntimeReady(true);
+    });
+
+    expect(
+      await screen.findByRole("button", { name: "Remove the queued turn: first turn" }),
+    ).toBeTruthy();
+    expect(claims).toBe(2);
+  });
+
+  it("keeps the permanent sentence when the shell refused the claim", async () => {
+    bridge.invoke.mockImplementation((channel: string) => {
+      if (channel === BRIDGE_CHANNEL_NAMES.conversationBind) {
+        return Promise.resolve({ ok: false, reason: "claim-mismatch" });
+      }
+
+      return Promise.resolve({ ok: true, scope: null, generation: 1 });
+    });
+
+    const Page = desktopConcurrencyPage.component;
+
+    render(
+      <LocaleProvider locale="en">
+        <Page {...propsOf()} />
+      </LocaleProvider>,
+    );
+
+    act(() => {
+      deliverConversationFrame(queueFrame([{ id: "row-1", content: "first turn" }]));
+    });
+
+    // A refusal is a verdict, not a moment: the page states the host cannot remove
+    // turns, which is a different sentence from the waiting one.
+    await waitFor(() =>
+      expect(screen.getByText("This host cannot remove queued turns.")).toBeTruthy(),
+    );
+    expect(screen.queryByText("Reconnecting")).toBeNull();
+  });
+
   it("removes the pressed turn and draws the shorter list the engine answers with", async () => {
     const Page = desktopConcurrencyPage.component;
 

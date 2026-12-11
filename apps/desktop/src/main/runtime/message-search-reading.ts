@@ -90,9 +90,12 @@ export interface MessageSearchCoverageView {
 /**
  * One successful reading, in the shape the shared action produces.
  *
- * The hits are passed through untouched: decoding a whole message and applying
- * the visibility fact is the action's job, and this route only forwards what it
- * answered.
+ * The hits are what the action decoded, and this module does not decode them
+ * again: the reply that puts the reading on the wire projects each hit's visible
+ * text into a snippet (`withWireSnippets`), because the renderer may not read a
+ * whole message. The type stays `unknown[]` on purpose -- the projection belongs
+ * to the reply, and a second decode here would be a second opinion about the
+ * same message.
  */
 export interface MessageSearchReadingView {
   readonly hits: readonly unknown[];

@@ -7,9 +7,9 @@
  *   drawn from the engine's entry ceiling, and a closed set of failure codes that
  *   keep an operating-system refusal apart from an agent permission refusal. The
  *   shared store draws one level at a time and classifies an answer into the fixed
- *   set of states its view explains. The two vocabularies meet here, once, in two
- *   total functions and two source builders; neither side learns the other's
- *   spelling.
+ *   set of states its view explains. The two vocabularies meet here, once, in the
+ *   total functions below and the two source builders; neither side learns the
+ *   other's spelling.
  *
  * Why the memory source is assembled from a listing rather than walked
  *   The memory route answers one flat list of the repository's files; it exposes
@@ -27,16 +27,27 @@
  *   token, an unreadable frame, a transport fault -- becomes the generic failure
  *   the reader can retry. Nothing here parses an engine sentence.
  *
+ * Why an empty answer is asked again
+ *   The engine's tree read swallows a directory it could not open: a refused, a
+ *   deleted or an agent-hidden folder answers with no rows and no failure, exactly
+ *   like a folder that holds nothing. The tree's own answer cannot tell the two
+ *   apart, so a listing with no rows is followed by one listing read of the same
+ *   folder -- {@link FilesDirectoryProbe} -- and the count it reports is
+ *   what the tree draws: nothing listed and nothing held is an empty folder,
+ *   nothing listed while the folder reports entries is a partly unreadable one,
+ *   and a probe this build cannot make leaves the emptiness unconfirmed rather
+ *   than claimed.
+ *
  * What this module never does
- *   It reads no file and sends no command. The project read is a port the host
- *   injects, which is what keeps the renderer free of a value import of the core
- *   package; the types are imported and erased. It also owns no state, so two
- *   surfaces built over the same ports cannot disagree about what a level says.
+ *   It reads no file and sends no command. The project read and the listing probe
+ *   are ports the host injects, which is what keeps the renderer free of a value
+ *   import of the core package; the types are imported and erased. It also owns no
+ *   state, so two surfaces built over the same ports cannot disagree about what a
+ *   level says.
  */
 
 import type {
   WorkspaceTreeEntry,
-  WorkspaceTreeFailure,
   WorkspaceTreeRequest,
   WorkspaceTreeResult,
   WorkspaceTreeSettled,
@@ -49,6 +60,7 @@ import {
   type FilesEntryType,
   type FilesTreeEntry,
   type FilesTreeFailure,
+  type FilesTreeHolding,
   type FilesTreeLoad,
   type FilesTreeReading,
   type FilesTreeSource,
@@ -67,6 +79,25 @@ import {
 export type FilesWorkspaceRead = (
   request: WorkspaceTreeRequest,
 ) => Promise<WorkspaceTreeSettled<WorkspaceTreeResult>>;
+
+/**
+ * One listing read of a folder the tree read could not describe.
+ *
+ * The question is asked in the core module's own terms -- one absolute directory,
+ * the count of its children -- because the probe port and the tree port are the
+ * same layer's business. A host with no listing route injects nothing, and the
+ * tree then says the folder's contents are unconfirmed rather than empty.
+ */
+export type FilesDirectoryProbe = (absolutePath: string) => Promise<FilesDirectoryProbeSettled>;
+
+/** One probe's answer: the folder's reported child count, or why it could not read. */
+export type FilesDirectoryProbeSettled =
+  | {
+      readonly ok: true;
+      /** The count the engine reported, or `null` when the reply carried none. */
+      readonly total: number | null;
+    }
+  | { readonly ok: false; readonly failure: FilesTreeFailure };
 
 /** The one level a project source asks for: the folder's direct children. */
 const PROJECT_LEVEL_DEPTH = 1;
@@ -152,12 +183,40 @@ export function filesTreeReadingOf(result: WorkspaceTreeResult): FilesTreeReadin
 }
 
 /**
+ * The scope refusals this shell's workspace route states before any engine call.
+ *
+ * They are not engine failures: a window that may not read a directory must not
+ * be told its read failed and could be retried. The tree draws them as the agent
+ * layer's permission state, which offers no retry, and each keeps the route's
+ * sentence as the text.
+ */
+const WORKSPACE_SCOPE_REFUSALS: ReadonlySet<string> = new Set([
+  "unscoped",
+  "unknown-home",
+  "out-of-scope",
+  "unsafe-path",
+]);
+
+/**
  * Classify one failed read into the state the tree explains.
  *
- * @param failure the core module's classified failure
- * @returns the tree's failure, with the engine's sentence kept as text
+ * `code` is read as an untrusted string rather than as the engine client's union:
+ * the reply crosses a process boundary, and this shell's own route adds refusals
+ * about the window's scope that the engine vocabulary has never heard of. A scope
+ * refusal is a permission answer -- not a failed read -- and every code this build
+ * does not explain stays the retryable generic failure.
+ *
+ * @param failure the route's classified failure, with a code this side may not know
+ * @returns the tree's failure, with the route's sentence kept as text
  */
-export function filesTreeFailureOf(failure: WorkspaceTreeFailure): FilesTreeFailure {
+export function filesTreeFailureOf(failure: {
+  readonly code: string;
+  readonly message: string;
+}): FilesTreeFailure {
+  if (WORKSPACE_SCOPE_REFUSALS.has(failure.code)) {
+    return { kind: "agent-permission-denied", message: failure.message };
+  }
+
   switch (failure.code) {
     case "os-permission-denied":
       return { kind: "os-permission-denied", message: failure.message };
@@ -183,33 +242,126 @@ export function filesTreeLoadOf(settled: WorkspaceTreeSettled<WorkspaceTreeResul
 }
 
 /**
+ * Whether an answer with no rows leaves something for the folder's listing to say.
+ *
+ * Only an answer that listed nothing and stopped for no stated reason can hide a
+ * folder the engine refused to walk: rows are already the answer, and a deeper
+ * level or the entry ceiling is the read saying it knows more than it returned.
+ *
+ * @param reading one level's decoded answer
+ * @returns whether the folder's own listing should be asked
+ */
+export function filesHoldingNeeded(reading: FilesTreeReading): boolean {
+  return reading.entries.length === 0 && !reading.moreDepth && !reading.truncated;
+}
+
+/**
+ * What one probe answer says a folder holds.
+ *
+ * A count of zero is the folder stating it holds nothing; a count above zero is
+ * the folder stating rows the read did not get, and the count is kept so the
+ * notice can name it. A probe that answered without a count states nothing.
+ *
+ * @param settled the probe's answer
+ * @returns the holding the tree draws
+ */
+export function filesHoldingOfProbe(settled: FilesDirectoryProbeSettled): FilesTreeHolding {
+  if (!settled.ok) return { kind: "unknown" };
+
+  const total = settled.total;
+  if (total === null || !Number.isSafeInteger(total) || total < 0) return { kind: "unknown" };
+
+  return total === 0 ? { kind: "empty" } : { kind: "unreadable", known: total };
+}
+
+/**
+ * Fold one probe answer into the load the tree receives.
+ *
+ * A permission refusal is the folder's own answer and keeps its scope, so the
+ * reader is told which layer refused and the retry control stays away. A probe
+ * this build cannot make is not a fault -- the read itself succeeded -- so the
+ * tree says the folder's contents are unconfirmed. Every other fault is the
+ * retryable failure, which is what a transport that dropped mid-question is.
+ *
+ * @param reading the read that listed no rows
+ * @param settled the probe's answer
+ * @returns the reading with its holding, or the failure the reader can retry
+ */
+export function filesTreeLoadOfProbe(
+  reading: FilesTreeReading,
+  settled: FilesDirectoryProbeSettled,
+): FilesTreeLoad {
+  if (settled.ok) {
+    return { ok: true, reading: { ...reading, holding: filesHoldingOfProbe(settled) } };
+  }
+
+  switch (settled.failure.kind) {
+    case "os-permission-denied":
+    case "agent-permission-denied":
+      return { ok: false, failure: settled.failure };
+    case "unavailable":
+      return { ok: true, reading: { ...reading, holding: { kind: "unknown" } } };
+    default:
+      return { ok: false, failure: { kind: "failed", message: settled.failure.message } };
+  }
+}
+
+/**
+ * Ask one folder's listing, folding an absent route and a thrown probe into answers.
+ *
+ * @param probe the injected probe, if this build has one
+ * @param absolute the folder to ask about
+ * @returns the probe's answer, never a rejection
+ */
+async function probeHolding(
+  probe: FilesDirectoryProbe | undefined,
+  absolute: string,
+): Promise<FilesDirectoryProbeSettled> {
+  if (probe === undefined) return { ok: false, failure: { kind: "unavailable", message: null } };
+
+  try {
+    return await probe(absolute);
+  } catch {
+    return { ok: false, failure: { kind: "failed", message: null } };
+  }
+}
+
+/**
  * Build the project source: one absolute folder in, one level of rows out.
  *
- * The absolute root is this module's only configuration, and the read is a port.
+ * The absolute root is this module's only configuration, and both reads are ports.
  * A read that throws is folded into the generic failure rather than left to
- * reject, so an adapter bug cannot leave a folder loading forever.
+ * reject, and so is a probe, so an adapter bug cannot leave a folder loading
+ * forever. The probe is asked only where it is the only evidence there is: an
+ * answer with no rows and no stated reason.
  *
- * @param options the absolute root and the injected read
+ * @param options the absolute root, the injected read and the optional listing probe
  * @returns the source the shared store reads
  */
 export function createWorkspaceFilesTreeSource(options: {
   readonly root: string;
   readonly read: FilesWorkspaceRead;
+  /** The listing look, or absent when this build has no listing route. */
+  readonly probe?: FilesDirectoryProbe;
 }): FilesTreeSource {
   return {
     readChildren: async ({ path }) => {
+      const absolute = filesAbsolutePath(options.root, path);
       let settled: WorkspaceTreeSettled<WorkspaceTreeResult>;
 
       try {
-        settled = await options.read({
-          path: filesAbsolutePath(options.root, path),
-          depth: PROJECT_LEVEL_DEPTH,
-        });
+        settled = await options.read({ path: absolute, depth: PROJECT_LEVEL_DEPTH });
       } catch {
         return { ok: false, failure: { kind: "failed", message: null } };
       }
 
-      return filesTreeLoadOf(settled);
+      const load = filesTreeLoadOf(settled);
+
+      // A failed read already says why, and an answer that listed rows or stopped
+      // for a stated reason has nothing left for a listing to add.
+      if (!load.ok || !filesHoldingNeeded(load.reading)) return load;
+
+      return filesTreeLoadOfProbe(load.reading, await probeHolding(options.probe, absolute));
     },
   };
 }
@@ -344,6 +496,15 @@ export function createMemoryFilesTreeSource(list: FilesMemoryList): FilesTreeSou
       if (!settled.ok) return { ok: false, failure: filesMemoryFailureOf(settled.failure) };
 
       const entries = filesMemoryRowsOf(settled.value.entries, directory);
+      // The listing is the whole repository, so a folder it does not mention was
+      // read and is empty -- unless the listing itself was cut short, in which case
+      // the missing rows may be exactly the ones this folder holds.
+      const holding: FilesTreeHolding | undefined =
+        entries.length > 0
+          ? undefined
+          : settled.value.truncated
+            ? { kind: "unknown" }
+            : { kind: "empty" };
 
       return {
         ok: true,
@@ -354,6 +515,7 @@ export function createMemoryFilesTreeSource(list: FilesMemoryList): FilesTreeSou
           moreDepth: entries.some((entry) => entry.type === "dir"),
           truncated: settled.value.truncated,
           total: settled.value.total,
+          ...(holding === undefined ? {} : { holding }),
         },
       };
     },

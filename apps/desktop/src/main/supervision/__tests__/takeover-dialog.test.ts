@@ -15,16 +15,23 @@
 import { describe, expect, it } from "vitest";
 
 import type { HomeLockHolder, HomeLockInspection } from "@haruyuki/core";
-import type { TakeoverResult, TakeoverSubject } from "@haruyuki/core/supervision";
+import {
+  decideHomeTakeover,
+  type ProcessEvidence,
+  type TakeoverResult,
+  type TakeoverSubject,
+} from "@haruyuki/core/supervision";
 import { createTranslator } from "@haruyuki/ui/i18n/core";
 
 import {
   TAKEOVER_DIALOG_COPY_EN,
+  TAKEOVER_DIALOG_LABEL_KEYS,
   createTakeoverDialog,
   holderLinesOf,
   resolveTakeoverDialogLabels,
   startRecoveryOf,
   takeoverBlockOf,
+  takeoverSubjectOf,
   type TakeoverDialogCopyKey,
   type TakeoverDialogDeps,
   type TakeoverDialogTranslate,
@@ -209,6 +216,21 @@ describe("the dialog's English fallbacks", () => {
       expect(TAKEOVER_DIALOG_COPY_EN[key], key).toBe(EN(key));
     }
   });
+
+  it("pins every label default to its shell-wide catalogue entry", () => {
+    const labels = resolveTakeoverDialogLabels();
+
+    expect(labels.title).toBe(EN(TAKEOVER_DIALOG_LABEL_KEYS["home.takeover.title"]));
+    expect(labels.shell).toBe(EN(TAKEOVER_DIALOG_LABEL_KEYS["home.takeover.holder.shell"]));
+    expect(labels.notRecorded).toBe(EN(TAKEOVER_DIALOG_LABEL_KEYS["home.takeover.notRecorded"]));
+    expect(labels.shellNames.vscode).toBe(
+      EN(TAKEOVER_DIALOG_LABEL_KEYS["home.takeover.shell.vscode"]),
+    );
+    // The one label that carries a value still interpolates it in the fallback.
+    expect(labels.confirm.message(4300)).toBe(
+      EN(TAKEOVER_DIALOG_LABEL_KEYS["home.takeover.confirm.message"], { enginePid: 4300 }),
+    );
+  });
 });
 
 describe("the dialog in a Chinese window", () => {
@@ -233,8 +255,17 @@ describe("the dialog in a Chinese window", () => {
       ZH("error.runtimeHomeTakeOverConfirm"),
       ZH("error.runtimeHomeTakeOverCancel"),
     ]);
-    // The Chinese catalogue says "Agent", never 代理, and the dialog's own
-    // vocabulary (the holder fields) is still the module's English for now.
+
+    // The dialog's own vocabulary speaks the window's language too: the labels
+    // and shell names come from the shell-wide `common.takeover.*` entries.
+    expect(first?.title).toBe(ZH(TAKEOVER_DIALOG_LABEL_KEYS["home.takeover.title"]));
+    expect(first?.message).toContain(
+      ZH(TAKEOVER_DIALOG_LABEL_KEYS["home.takeover.holder.hostPid"]),
+    );
+    expect(first?.message).toContain(ZH(TAKEOVER_DIALOG_LABEL_KEYS["home.takeover.shell.vscode"]));
+    expect(confirmation?.message).toContain("4300");
+
+    // "Agent" is the English catalogue's word, never 代理.
     expect(JSON.stringify(run.boxes)).not.toContain("代理");
   });
 
@@ -359,6 +390,57 @@ describe("the blind-stop refusals", () => {
     expect(takeoverBlockOf(holderOf({ enginePid: 0 }))).toBe("no-engine-pid");
     expect(takeoverBlockOf(holderOf({ enginePid: -4 }))).toBe("no-engine-pid");
     expect(takeoverBlockOf(holderOf())).toBeNull();
+  });
+});
+
+describe("the takeover subject's engine identity", () => {
+  const ENGINE_IMAGE = "C:\\Program Files\\Haruyuki\\engine\\node.exe";
+
+  it("carries the recorded image and spawn instant into the evidence gate", () => {
+    const subject = takeoverSubjectOf(
+      holderOf({ engineExePath: ENGINE_IMAGE, engineStartedAt: STARTED_AT + 500 }),
+    );
+
+    expect(subject).not.toBeNull();
+    expect(subject?.engineExePath).toBe(ENGINE_IMAGE);
+    expect(subject?.engineStartedAt).toBe(STARTED_AT + 500);
+  });
+
+  it("leaves both absent for a claim written before the identity was recorded", async () => {
+    const subject = takeoverSubjectOf(holderOf());
+
+    expect(subject).not.toBeNull();
+    if (subject === null) return;
+
+    expect(subject.engineExePath).toBeUndefined();
+    expect(subject.engineStartedAt).toBeUndefined();
+
+    // Evidence that matches the pid, the image the operating system reports and
+    // the creation time is still not enough: with no recorded image there is no
+    // fact to compare it with, so the core refuses rather than killing.
+    const evidence: ProcessEvidence = {
+      pid: 4300,
+      alive: true,
+      imagePath: ENGINE_IMAGE,
+      createdAt: new Date(STARTED_AT).toISOString(),
+      runToken: null,
+      tokenFileExists: true,
+      portListening: false,
+      matched: false,
+      reason: "",
+    };
+    const decision = await decideHomeTakeover(subject, {
+      collect: () => Promise.resolve(evidence),
+    });
+
+    expect(decision.action).toBe("refuse");
+    if (decision.action !== "refuse") return;
+
+    expect(decision.code).toBe("identity-not-proven");
+  });
+
+  it("answers null when the claim names no engine at all", () => {
+    expect(takeoverSubjectOf(holderWithoutEngine())).toBeNull();
   });
 });
 

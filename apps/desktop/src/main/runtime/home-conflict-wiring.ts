@@ -40,7 +40,7 @@ import {
   type TakeoverResult,
   type TakeoverSubject,
 } from "@haruyuki/core/supervision";
-import { createTranslator, type Locale } from "@haruyuki/ui/i18n/core";
+import { createTranslator, type Locale, type MessageKey } from "@haruyuki/ui/i18n/core";
 
 import {
   RUNTIME_HOME_ACTION_CHANNEL,
@@ -49,19 +49,22 @@ import {
   type RuntimeHomeActionResult,
 } from "../../shared/runtime-channels.js";
 import type { RuntimeFailure, RuntimeHomeHolder } from "../../shared/runtime.js";
+import {
+  claimNamesAnotherHost,
+  installServedHomeClaim,
+  type ServedHomeClaim,
+} from "../crash/takeover-claim.js";
 import type { Logger } from "../log.js";
 import { launchLocaleOf } from "../i18n.js";
 import type { SupervisionLog } from "../supervision/errors.js";
 import { describeError } from "../supervision/errors.js";
 import {
-  TAKEOVER_DIALOG_COPY_EN,
   createTakeoverDialog,
   resolveTakeoverDialogLabels,
   takeoverBlockOf,
   takeoverSubjectOf,
   type HomeTakeoverDialog,
   type StartRecovery,
-  type TakeoverDialogCopyKey,
   type TakeoverDialogOutcome,
   type TakeoverDialogTranslate,
   type TakeoverMessageBox,
@@ -157,9 +160,12 @@ export interface HomeStartReport {
 /** The facts a conflict page shows, built from a claim's holder. */
 export function runtimeHolderOf(holder: HomeLockHolder): RuntimeHomeHolder {
   return {
+    pid: holder.pid,
     shell: holder.shell,
     hostPid: holder.hostPid,
     enginePid: holder.enginePid ?? null,
+    ...(holder.engineExePath === undefined ? {} : { engineExePath: holder.engineExePath }),
+    ...(holder.engineStartedAt === undefined ? {} : { engineStartedAt: holder.engineStartedAt }),
     startedAt: holder.startedAt,
     heartbeatAt: holder.heartbeatAt,
     alive: holder.alive,
@@ -229,26 +235,22 @@ export function createHomeConflictWiring(deps: HomeConflictDeps): HomeConflictHo
   const t = createTranslator(deps.locale ?? launchLocaleOf());
 
   /**
-   * One catalogue sentence for a person, or the module's English default.
+   * The translator the dialog reads both vocabularies through.
    *
-   * A native dialog is the last surface between a user and a stopped engine, so a
-   * stale locale file must not take it down: the formatted call can throw only
-   * when neither catalogue declares the key, and the dialog's own default is the
-   * sentence to say in that case.
-   *
-   * @param key the catalogue key to resolve
-   * @returns the sentence the dialog should read
+   * A label the catalogue has (`common.takeover.*`) is answered in the window's
+   * locale; one it does not leaves `undefined`, and the dialog falls back to its
+   * own English rather than drawing a key. A refusal sentence keeps the same
+   * contract, with the module's default applied where it is drawn. A locale file
+   * that throws must not take the native question down, so a throw is the same
+   * "not stated" answer a missing key is.
    */
-  const say = (key: TakeoverDialogCopyKey): string => {
+  const translate: TakeoverDialogTranslate = (key, values) => {
     try {
-      return t(key);
+      return values === undefined ? t(key as MessageKey) : t(key as MessageKey, values);
     } catch {
-      return TAKEOVER_DIALOG_COPY_EN[key];
+      return undefined;
     }
   };
-
-  /** The translator the dialog reads its takeover words through. */
-  const translate: TakeoverDialogTranslate = (key) => say(key);
 
   const labels = resolveTakeoverDialogLabels(translate);
 
@@ -258,6 +260,36 @@ export function createHomeConflictWiring(deps: HomeConflictDeps): HomeConflictHo
 
   /** The home this window last started successfully in; `null` before one did. */
   let servingHome: string | null = null;
+
+  /**
+   * Whether the crash path was handed a claim source.
+   *
+   * Installed on the first ready rather than at construction: before a start
+   * there is no home to read, and the crash path answers "no claim" for itself
+   * until then. The source reads `servingHome` on every call, so a restart or a
+   * takeover that moves it is visible without a second install.
+   */
+  let claimSourceInstalled = false;
+
+  /** Hand the crash path the claim on whatever home this window is serving now. */
+  function publishClaimSource(): void {
+    if (claimSourceInstalled) return;
+
+    claimSourceInstalled = true;
+    installServedHomeClaim(async (): Promise<ServedHomeClaim | null> => {
+      const home = servingHome;
+
+      if (home === null) return null;
+
+      try {
+        return { home, inspection: await inspect(home) };
+      } catch {
+        // An unreadable claim is not evidence of a takeover; the crash path
+        // draws the crash page when it gets none.
+        return null;
+      }
+    });
+  }
 
   /** Whether the native question is already on screen. */
   let asking = false;
@@ -487,6 +519,7 @@ export function createHomeConflictWiring(deps: HomeConflictDeps): HomeConflictHo
 
     noteStart(home: string): void {
       servingHome = home;
+      publishClaimSource();
 
       const read = inspection;
 
@@ -511,12 +544,13 @@ export function createHomeConflictWiring(deps: HomeConflictDeps): HomeConflictHo
       // A refusal is a takeover only when this window was serving that very home
       // and the claim now names somebody else. The claim being our own means the
       // engine restarted, and a different home means the user is moving: neither
-      // is the other end of a takeover.
+      // is the other end of a takeover. The pid comparison is the crash path's
+      // rule too, stated once in `claimNamesAnotherHost`.
       const serving = servingHome;
 
       if (serving === null) return bounded;
       if (bounded.homeDir !== undefined && !sameHome(serving, bounded.homeDir)) return bounded;
-      if (holder.hostPid === ownHostPid) return bounded;
+      if (!claimNamesAnotherHost(holder, ownHostPid)) return bounded;
 
       servingHome = null;
 

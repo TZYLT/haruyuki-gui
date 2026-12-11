@@ -98,6 +98,15 @@ export interface TerminalPageWiring {
   /** Observe readiness changes. */
   readonly subscribeReady: (listener: () => void) => () => void;
   /**
+   * The engine the terminal id belongs to, as one opaque token.
+   *
+   * The panel keys a kill owed by an unmounted tab with the terminal id plus this
+   * token, because the same id under another engine is a different session. The
+   * page does not interpret it; the shell is the only layer that knows which engine
+   * a window is talking to.
+   */
+  readonly engineScope: () => string;
+  /**
    * The directory a new terminal of the current session must start in.
    *
    * `null` means the shell cannot name one right now -- no bridge, or no session
@@ -312,6 +321,7 @@ function TerminalPage({
       >
         <TerminalPanel
           terminalId={instanceId}
+          engineScope={current.engineScope}
           css={TERMINAL_STYLESHEET}
           send={current.send}
           engineReady={ready}

@@ -232,6 +232,10 @@ export function registerShellIpc(options: ShellIpcOptions): ShellIpcSurface {
   disposers.workspaceTree.current = registerWorkspaceTreeIpc({
     ipc: options.ipc,
     invoke: (call) => command.invoke(call),
+    // A workspace read is answered only for a window this process tracks, and
+    // only under the home the runtime published. The ledger is the same one every
+    // other scoped route resolves its sender through.
+    ledger,
   });
 
   // The queue's one write: drop a parked turn from the pane that presents it. It

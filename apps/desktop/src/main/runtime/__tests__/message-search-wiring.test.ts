@@ -198,7 +198,9 @@ describe("registerMessageSearchWiring", () => {
             },
             createdAt: "2026-12-01T10:00:00.000Z",
             messageType: "user_message",
-            raw: RESULT,
+            // The route projects the whole message into the text a row draws; the
+            // hit's identity fields above are untouched.
+            raw: { text: "needle in the transcript", truncated: false, reason: null },
           },
         ],
         empty: false,

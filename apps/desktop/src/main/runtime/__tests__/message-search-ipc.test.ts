@@ -48,6 +48,16 @@ const HIT = {
   raw: { message_id: "message-1" },
 } as const;
 
+/**
+ * The hit as the route sends it: the action's reading projected into the visible
+ * text a result row draws. `HIT` is the whole message the action decoded; a raw
+ * record with no readable message type becomes a withheld snippet.
+ */
+const PROJECTED_HIT = {
+  ...HIT,
+  raw: { text: "", truncated: false, reason: "unknown-message" },
+};
+
 /** One successful reading with a hit in it. */
 const READING: MessageSearchReadingView = {
   hits: [HIT],
@@ -55,6 +65,9 @@ const READING: MessageSearchReadingView = {
   hidden: 0,
   unattributed: 0,
 };
+
+/** The reading the route answers with: the same hits, each one projected. */
+const PROJECTED_READING: MessageSearchReadingView = { ...READING, hits: [PROJECTED_HIT] };
 
 /** One successful reading with nothing in it; not a failure. */
 const EMPTY_READING: MessageSearchReadingView = {
@@ -232,7 +245,7 @@ describe("the search route", () => {
       }),
     );
 
-    expect(reply).toEqual({ ok: true, reading: READING });
+    expect(reply).toEqual({ ok: true, reading: PROJECTED_READING });
     expect(harness.search).toHaveBeenCalledTimes(1);
 
     // The scope is the verified claim, not a field the page stated.
@@ -609,7 +622,7 @@ describe("registerMessageSearchIpc", () => {
     expect(listener).toBeDefined();
     await expect(listener?.({ sender: {} }, payload())).resolves.toEqual({
       ok: true,
-      reading: READING,
+      reading: PROJECTED_READING,
     });
 
     dispose();

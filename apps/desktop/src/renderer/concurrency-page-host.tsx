@@ -55,6 +55,7 @@ import {
   useLocale,
   type ConcurrencyFailure,
   type ConcurrencyPageInjection,
+  type ConcurrencyTranslator,
   type DockPageDefinition,
   type PageProps,
   type QueueReading,
@@ -71,6 +72,7 @@ import { reportDiagnostic } from "./diagnostics.js";
 import { pinnedPairOf } from "./page-pins.js";
 import { createQueueTurnsStore } from "./queue-turns.js";
 import { claimPane, releasePane } from "./reload-command.js";
+import { engineReady } from "./runtime-wiring.js";
 import { subscribeConversationFrames } from "./stores.js";
 import { createSubagentsStore } from "./subagents.js";
 import { QUEUE_REMOVE_CHANNEL, readQueueRemoveReply } from "../shared/channels/queue.js";
@@ -144,6 +146,19 @@ export function removalFailureKindOf(code: string): ConcurrencyFailure["kind"] {
   }
 }
 
+/** The sentence a pending claim draws where the unavailable notice would be. */
+const WAITING_CLAIM_COPY_KEY = "component.reconnect.reconnecting" as const;
+
+/**
+ * Whether this page holds a verified claim on the conversation it presents.
+ *
+ * `pending` is a real state rather than "not yet": the engine may not be reachable
+ * when the page mounts, and the claim route answers `not-ready` for exactly that
+ * moment. The page waits for readiness and asks again instead of concluding that
+ * the host cannot remove turns.
+ */
+type ClaimState = "idle" | "pending" | "held" | "refused";
+
 /**
  * The container: two subscriptions scoped to the presented conversation.
  *
@@ -158,6 +173,35 @@ function DesktopConcurrencyPage(props: PageProps): ReactElement {
     [catalogueLocale],
   );
   const selection = useWorkspaceSelection();
+  const ready = useSyncExternalStore(engineReady.subscribe, engineReady.get, engineReady.get);
+
+  /** Where the pane claim is: unknown, being verified, held, or refused. */
+  const [claimState, setClaimState] = useState<ClaimState>("idle");
+  /** Bumped when a readiness edge means the claim should be asked for again. */
+  const [claimAttempt, setClaimAttempt] = useState(0);
+
+  /**
+   * The page's copy, with one state-dependent sentence.
+   *
+   * The shared section draws one "no remove control" sentence, and it is true for
+   * a host that has no removal route. It is not true while the pane's claim is
+   * still being verified: the host can remove turns, it is waiting for the claim
+   * that would let it. The host therefore states its own sentence for that one
+   * state through the injected translator rather than letting a transient moment
+   * read as a missing feature.
+   */
+  const copy = useMemo<ConcurrencyTranslator>(() => {
+    if (claimState !== "pending") return t;
+
+    const waiting = catalogueCopyOf([WAITING_CLAIM_COPY_KEY], catalogueLocale)[
+      WAITING_CLAIM_COPY_KEY
+    ];
+
+    if (waiting === undefined) return t;
+
+    return (key, values) =>
+      key === "page.concurrency.queue.unavailable" ? waiting : t(key, values);
+  }, [catalogueLocale, claimState, t]);
 
   const pinned = pinnedPairOf(props.params);
   const agentId = pinned?.agentId ?? selection.agentId;
@@ -228,27 +272,42 @@ function DesktopConcurrencyPage(props: PageProps): ReactElement {
 
   useEffect(() => {
     setClaim(null);
+    setClaimState("idle");
 
     if (bridge === null || agentId === null || conversationId === null) return undefined;
 
     let live = true;
     let token: string | null = null;
 
+    setClaimState("pending");
+
     void claimPane(bridge, {
       tabId: `concurrency-${props.instanceId}`,
       agentId,
       conversationId,
     }).then((outcome) => {
-      if (outcome.kind !== "claimed") return;
-
-      if (!live) {
+      // A claim that lands after this instance moved on is released instead of
+      // becoming the current binding; the same race the conversation pane closes
+      // from the other side.
+      if (outcome.kind === "claimed" && !live) {
         releasePane(bridge, outcome.token);
 
         return;
       }
 
-      token = outcome.token;
-      setClaim({ token: outcome.token, agentId, conversationId });
+      if (!live) return;
+
+      if (outcome.kind === "claimed") {
+        token = outcome.token;
+        setClaim({ token: outcome.token, agentId, conversationId });
+        setClaimState("held");
+
+        return;
+      }
+
+      // `not-ready` is the engine not having answered yet, which is a moment and
+      // not a verdict: the page waits for readiness and asks again.
+      setClaimState(outcome.kind === "not-ready" ? "pending" : "refused");
     });
 
     return () => {
@@ -256,7 +315,16 @@ function DesktopConcurrencyPage(props: PageProps): ReactElement {
 
       if (token !== null) releasePane(bridge, token);
     };
-  }, [agentId, bridge, conversationId, props.instanceId]);
+  }, [agentId, bridge, claimAttempt, conversationId, props.instanceId]);
+
+  // A held claim would have been answered on the first ask; a pending one is
+  // waiting for the engine. The readiness edge is the signal that asking again
+  // can succeed, and the attempt counter is what re-runs the claim effect.
+  useEffect(() => {
+    if (claimState !== "pending" || !ready) return;
+
+    setClaimAttempt((attempt) => attempt + 1);
+  }, [claimState, ready]);
 
   /**
    * Remove one queued turn, then re-read the queue.
@@ -268,11 +336,18 @@ function DesktopConcurrencyPage(props: PageProps): ReactElement {
    */
   const removeQueuedTurn = useCallback(
     async (itemId: string): Promise<QueueRemovalOutcome> => {
-      if (bridge === null || claim === null) {
-        return {
-          kind: "failed",
-          failure: failureOf("refused", "this page holds no verified claim on the conversation"),
-        };
+      // One sentence from the injected copy, but not always the same one: while
+      // the claim is still being verified it says the page is reconnecting, and a
+      // host that really has no removal route keeps the permanent sentence. That
+      // is what keeps a waiting pane from reading as a missing feature.
+      const unavailable = copy("page.concurrency.queue.unavailable");
+
+      if (bridge === null) {
+        return { kind: "failed", failure: failureOf("transport", unavailable) };
+      }
+
+      if (claim === null) {
+        return { kind: "failed", failure: failureOf("refused", unavailable) };
       }
 
       let raw: unknown;
@@ -311,7 +386,7 @@ function DesktopConcurrencyPage(props: PageProps): ReactElement {
       if (reply.kind === "no-route") {
         return {
           kind: "failed",
-          failure: failureOf("transport", "this window has no route that removes queued turns"),
+          failure: failureOf("transport", unavailable),
         };
       }
 
@@ -324,7 +399,7 @@ function DesktopConcurrencyPage(props: PageProps): ReactElement {
         },
       };
     },
-    [bridge, claim, stores],
+    [bridge, claim, copy, stores],
   );
 
   /** The engine records, so a transcript read can find the pressed run's pair. */
@@ -405,7 +480,7 @@ function DesktopConcurrencyPage(props: PageProps): ReactElement {
     () => ({
       queue: readyQueue,
       subagents: readySubagents,
-      copy: t,
+      copy,
       readTranscript,
       // The removal verb exists exactly while this page holds a verified claim:
       // without one the main process would refuse every request, and the shared
@@ -427,7 +502,7 @@ function DesktopConcurrencyPage(props: PageProps): ReactElement {
       readTranscript,
       removeQueuedTurn,
       stores,
-      t,
+      copy,
     ],
   );
 

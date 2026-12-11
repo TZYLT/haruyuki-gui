@@ -14,14 +14,9 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { EngineSpawnSpec } from "@haruyuki/core";
+import { HOME_LOCK_DIR_NAME, type EngineSpawnSpec } from "@haruyuki/core";
 
-import {
-  ENGINE_HOME_CLAIM_DIR,
-  classifyStartFailure,
-  homeOfSpec,
-  isHomeClaimed,
-} from "../home-conflict.js";
+import { classifyStartFailure, homeOfSpec, isHomeClaimed } from "../home-conflict.js";
 
 /** Directories this file created, removed after each case. */
 const roots: string[] = [];
@@ -87,8 +82,8 @@ describe("isHomeClaimed", () => {
   it("is true once the engine's claim directory exists", async () => {
     const home = await makeRoot();
 
-    await mkdir(path.join(home, ENGINE_HOME_CLAIM_DIR));
-    await writeFile(path.join(home, ENGINE_HOME_CLAIM_DIR, "holder.json"), "{}", "utf8");
+    await mkdir(path.join(home, HOME_LOCK_DIR_NAME));
+    await writeFile(path.join(home, HOME_LOCK_DIR_NAME, "holder.json"), "{}", "utf8");
 
     expect(await isHomeClaimed(home)).toBe(true);
   });
@@ -100,7 +95,7 @@ describe("classifyStartFailure", () => {
   it("reports a held home as its own failure, with the directory named", async () => {
     const home = await makeRoot();
 
-    await mkdir(path.join(home, ENGINE_HOME_CLAIM_DIR));
+    await mkdir(path.join(home, HOME_LOCK_DIR_NAME));
 
     const failure = await classifyStartFailure(
       { detail: REFUSAL_DETAIL, engineHome: home },
@@ -134,7 +129,7 @@ describe("classifyStartFailure", () => {
   it("falls back to a sentence when the start reported no detail", async () => {
     const home = await makeRoot();
 
-    await mkdir(path.join(home, ENGINE_HOME_CLAIM_DIR));
+    await mkdir(path.join(home, HOME_LOCK_DIR_NAME));
 
     const failure = await classifyStartFailure({ engineHome: home }, context);
 

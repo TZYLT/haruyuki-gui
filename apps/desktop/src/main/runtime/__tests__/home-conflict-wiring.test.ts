@@ -21,6 +21,7 @@ import { createTranslator, type Locale } from "@haruyuki/ui/i18n/core";
 
 import { RUNTIME_HOME_ACTION_CHANNEL } from "../../../shared/runtime-channels.js";
 import type { RuntimeFailure, RuntimeHomeHolder } from "../../../shared/runtime.js";
+import { servedHomeClaim } from "../../crash/takeover-claim.js";
 import { chooseLocale } from "../../i18n.js";
 import type { HomeStartOutcome } from "../home-settings.js";
 import {
@@ -203,6 +204,7 @@ describe("the holder facts on the wire", () => {
     const wire: RuntimeHomeHolder = runtimeHolderOf(holderOf());
 
     expect(wire).toEqual({
+      pid: 1200,
       shell: "vscode",
       hostPid: 1200,
       enginePid: 4300,
@@ -212,6 +214,18 @@ describe("the holder facts on the wire", () => {
       stale: false,
       legacy: false,
     });
+  });
+
+  it("carries the engine identity a takeover compares, when the claim recorded it", () => {
+    const wire = runtimeHolderOf(
+      holderOf({
+        engineExePath: "C:\\apps\\engine\\node.exe",
+        engineStartedAt: STARTED_AT + 500,
+      }),
+    );
+
+    expect(wire.engineExePath).toBe("C:\\apps\\engine\\node.exe");
+    expect(wire.engineStartedAt).toBe(STARTED_AT + 500);
   });
 
   it("names no engine as null rather than leaving the field out", () => {
@@ -272,6 +286,23 @@ describe("a start and the claim it found", () => {
 
     const start = harness.logs.find((line) => line.event === "supervision.home.start");
     expect(start?.detail).toMatchObject({ recovery: "normal-start", present: false });
+  });
+
+  it("hands the crash path the claim on the home it started serving", async () => {
+    const harness = harnessOf({ claims: [claimOf(holderOf()), claimOf(holderOf())] });
+    const wiring = wiringOf(harness);
+
+    wiring.noteStart(HOME);
+
+    const source = servedHomeClaim();
+
+    expect(source).not.toBeNull();
+    if (source === null) return;
+
+    const claim = await source();
+
+    expect(claim?.home).toBe(HOME);
+    expect(claim?.inspection.holder?.hostPid).toBe(1200);
   });
 });
 

@@ -16,15 +16,24 @@
  *   type cannot be read cannot be routed -- and dropping is recorded by the feed,
  *   which counts what it refused.
  *
- * Why there is no lifecycle subscription
- *   The bridge reports a ready frame it sends, not a readiness it is told about
- *   (`bridge.ready` is c2s). There is no event to subscribe to, so the optional
- *   half of the contract is left out on purpose rather than stubbed with a
- *   callback that would never fire. The panel's `engineReady` is passed `false`
- *   for the same reason.
+ * Why the lifecycle is the shell's readiness store and not a bridge callback
+ *   The protocol has no "this connection is down" message, and `bridge.ready` is
+ *   c2s -- the renderer sends it, it does not receive it. The fact the terminal
+ *   layer needs is therefore not a frame at all: it is whether this window is
+ *   talking to a running engine, which the shell already computes from the
+ *   runtime status and the handshake and publishes as one store. This adapter
+ *   reads that store, so a disconnect becomes a `TerminalLifecycleEvent` and
+ *   reaches `applyReadiness` through the same reducer as every frame. Without
+ *   it the phase machine's `disconnected` arm could only be reached by a test,
+ *   and the panel's "the engine disconnected and ended this shell" sentence was
+ *   unreachable copy.
+ *
+ *   The initial state is reported on subscription, not only on change: a panel
+ *   that mounts after the engine already went away would otherwise never hear
+ *   about the drop that happened before it existed.
  */
 
-import type { TerminalFrame, TerminalFrameSource } from "@haruyuki/ui";
+import type { TerminalFrame, TerminalFrameSource, TerminalLifecycleEvent } from "@haruyuki/ui";
 
 import { BRIDGE_CHANNEL_NAMES } from "../shared/bridge.js";
 
@@ -69,6 +78,27 @@ export interface FrameChannelSurface {
 }
 
 /**
+ * The readiness surface this adapter reads.
+ *
+ * Structurally the engine-ready store the shell already publishes, narrowed to the
+ * two members the lifecycle needs. Declared here rather than imported because this
+ * package may not know the renderer's stores, and because a test can then pass a
+ * plain object without importing one.
+ */
+export interface ReadinessSurface {
+  /** Whether the window is talking to a running engine right now. */
+  get(): boolean;
+
+  /**
+   * Observe changes to that answer.
+   *
+   * @param listener called after the answer changed
+   * @returns a function that unsubscribes
+   */
+  subscribe(listener: () => void): () => void;
+}
+
+/**
  * Build a frame source over the bridge's delivery channels.
  *
  * All three channels are read because the terminal's frames are not guaranteed to
@@ -78,10 +108,14 @@ export interface FrameChannelSurface {
  * keeps this adapter from having to know the routing table.
  *
  * @param bridge the shell bridge's subscription surface
+ * @param readiness the shell's engine-ready store, when the host has one
  * @returns the source the feed consumes
  */
-export function createBridgeFrameSource(bridge: FrameChannelSurface): TerminalFrameSource {
-  return {
+export function createBridgeFrameSource(
+  bridge: FrameChannelSurface,
+  readiness?: ReadinessSurface,
+): TerminalFrameSource {
+  const source: TerminalFrameSource = {
     subscribe(listener: (frame: TerminalFrame) => void): () => void {
       const channels = [
         BRIDGE_CHANNEL_NAMES.frameDeliver.control,
@@ -102,4 +136,23 @@ export function createBridgeFrameSource(bridge: FrameChannelSurface): TerminalFr
       };
     },
   };
+
+  // Absent when the host has no readiness store. The feed then has no lifecycle
+  // source, which the terminal layer documents as the optional half of the
+  // contract: a panel keeps working, it just cannot learn that the engine left.
+  if (readiness !== undefined) {
+    source.subscribeLifecycle = (
+      listener: (event: TerminalLifecycleEvent) => void,
+    ): (() => void) => {
+      const report = (): void => {
+        listener(readiness.get() ? { kind: "ready" } : { kind: "unavailable" });
+      };
+
+      report();
+
+      return readiness.subscribe(report);
+    };
+  }
+
+  return source;
 }

@@ -77,6 +77,7 @@ import {
   ScheduleDomainPageMount,
   SearchDomainPageMount,
   TopicsDomainPageMount,
+  projectedSnippetOf,
   type DomainPageBridgeSurface,
   type DomainPageClaim,
   type DomainPagePane,
@@ -372,7 +373,14 @@ describe("the search mount", () => {
   it("states the missing claim instead of sending a request", async () => {
     const { bridge, calls } = fakeBridge(() => SEARCH_REPLY);
 
-    render(<SearchDomainPageMount bridge={bridge} pane={PANE} claimOf={() => null} />);
+    render(
+      <SearchDomainPageMount
+        bridge={bridge}
+        pane={PANE}
+        claimOf={() => null}
+        snippetOf={snippetOf}
+      />,
+    );
 
     const user = userEvent.setup();
 
@@ -723,5 +731,49 @@ describe("the pages mounted through the host table", () => {
 
       view.unmount();
     }
+  });
+});
+
+describe("the projected search snippet", () => {
+  it("reads the text the route projected for the hit", () => {
+    expect(
+      projectedSnippetOf({ text: "a matching passage", truncated: false, reason: null }),
+    ).toEqual({ text: "a matching passage", truncated: false, reason: null });
+  });
+
+  it("states a cut at the length ceiling in the row it draws", () => {
+    expect(projectedSnippetOf({ text: "the first 200 characters", truncated: true })).toEqual({
+      text: "the first 200 characters…",
+      truncated: true,
+      reason: null,
+    });
+  });
+
+  it("states a withheld snippet with its reason instead of an empty match", () => {
+    expect(projectedSnippetOf({ text: "", truncated: false, reason: "withheld-message" })).toEqual({
+      text: "",
+      truncated: false,
+      reason: "withheld-message",
+    });
+
+    // A reason this build does not know is not repeated as if it did.
+    expect(projectedSnippetOf({ text: "", truncated: false, reason: "made-up" })).toEqual({
+      text: "",
+      truncated: false,
+      reason: null,
+    });
+  });
+
+  it("reports a missing projection as a loss rather than an empty answer", () => {
+    expect(projectedSnippetOf(undefined)).toEqual({
+      text: "",
+      truncated: false,
+      reason: "not-a-record",
+    });
+    expect(projectedSnippetOf({ message_type: "user_message", content: "hi" })).toEqual({
+      text: "",
+      truncated: false,
+      reason: "not-a-record",
+    });
   });
 });

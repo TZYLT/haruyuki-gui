@@ -66,6 +66,7 @@ import {
   ScheduleDomainPageMount,
   SearchDomainPageMount,
   TopicsDomainPageMount,
+  projectedSnippetOf,
   type DomainPageBridgeSurface,
   type DomainPageClaim,
   type DomainPagePane,
@@ -370,6 +371,11 @@ function DesktopSearchPage(props: PageProps): ReactElement {
       bridge={host.bridge}
       pane={host.pane}
       claimOf={host.claimOf}
+      // The route projects each hit's visible text in the process that may
+      // import the projection; this reads the projected record. Withheld text and
+      // a cut at the length ceiling travel with the row instead of being drawn as
+      // a complete match.
+      snippetOf={projectedSnippetOf}
       {...(bridge === null ? {} : { onOpenHit: openAt })}
     />
   );
