@@ -235,4 +235,55 @@ describe("PageHost", () => {
       expect(document.activeElement).toBe(control);
     }
   });
+
+  it("updates active and visible props reactively from Dockview panel events", async () => {
+    let onActive: ((event: { isActive: boolean }) => void) | undefined;
+    let onVisible: ((event: { isVisible: boolean }) => void) | undefined;
+    const disposeActive = vi.fn();
+    const disposeVisible = vi.fn();
+
+    const Demo = (pageProps: PageProps): ReactElement => (
+      <div data-testid="flags">{`${String(pageProps.active)}:${String(pageProps.visible)}`}</div>
+    );
+
+    const host = hostOf(registryWith(Demo));
+    const props = {
+      api: {
+        id: "demo-1",
+        isVisible: true,
+        isActive: true,
+        setTitle: vi.fn(),
+        close: vi.fn(),
+        setActive: vi.fn(),
+        onDidActiveChange: (cb: (event: { isActive: boolean }) => void) => {
+          onActive = cb;
+          return { dispose: disposeActive };
+        },
+        onDidVisibilityChange: (cb: (event: { isVisible: boolean }) => void) => {
+          onVisible = cb;
+          return { dispose: disposeVisible };
+        },
+      },
+      params: { pageId: "demo" },
+    } as unknown as IDockviewPanelProps<PagePanelParams>;
+
+    const { unmount } = mount(<PageHost {...props} />, host);
+    expect(screen.getByTestId("flags").textContent).toBe("true:true");
+
+    onVisible?.({ isVisible: false });
+    onActive?.({ isActive: false });
+    await waitFor(() => {
+      expect(screen.getByTestId("flags").textContent).toBe("false:false");
+    });
+
+    onVisible?.({ isVisible: true });
+    onActive?.({ isActive: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("flags").textContent).toBe("true:true");
+    });
+
+    unmount();
+    expect(disposeActive).toHaveBeenCalledTimes(1);
+    expect(disposeVisible).toHaveBeenCalledTimes(1);
+  });
 });

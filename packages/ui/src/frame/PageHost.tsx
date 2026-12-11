@@ -25,7 +25,9 @@
 import {
   Component,
   Fragment,
+  useEffect,
   useRef,
+  useState,
   useSyncExternalStore,
   type ErrorInfo,
   type ReactElement,
@@ -187,6 +189,25 @@ function ScopedPageHost(props: IDockviewPanelProps<PagePanelParams>): ReactEleme
   // key holding `undefined`, but it does not catch a host writing `[]` as a
   // placeholder -- and an empty list is a real answer, not an unanswered one.
   const facts = useFrameSessionFacts();
+  const [active, setActive] = useState(props.api.isActive);
+  const [visible, setVisible] = useState(props.api.isVisible);
+
+  useEffect(() => {
+    setActive(props.api.isActive);
+    setVisible(props.api.isVisible);
+
+    const activeDisposable = props.api.onDidActiveChange?.((event) => {
+      setActive(event.isActive);
+    });
+    const visibleDisposable = props.api.onDidVisibilityChange?.((event) => {
+      setVisible(event.isVisible);
+    });
+
+    return () => {
+      activeDisposable?.dispose();
+      visibleDisposable?.dispose();
+    };
+  }, [props.api]);
 
   return (
     // Dockview fills its own part wrapper, but the page root would still be
@@ -212,8 +233,8 @@ function ScopedPageHost(props: IDockviewPanelProps<PagePanelParams>): ReactEleme
           <Component
             instanceId={tabId}
             params={pageParamsOf(props.params)}
-            active={props.api.isActive}
-            visible={props.api.isVisible}
+            active={active}
+            visible={visible}
             setTitle={(title) => props.api.setTitle(title)}
             setBadge={(count) => host.badges.set(tabId, count)}
             openPage={(next, nextParams) => host.openPage(next, nextParams)}

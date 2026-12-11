@@ -160,6 +160,8 @@ function DesktopConversationPage(props: PageProps): ReactElement {
   }, [request, pair]);
 
   const restoringRef = useRef(false);
+  const visibleRef = useRef(props.visible);
+  visibleRef.current = props.visible;
 
   useEffect(() => {
     const node = host.current;
@@ -167,11 +169,12 @@ function DesktopConversationPage(props: PageProps): ReactElement {
     if (node === null || memoryKey === null) return;
 
     const onScroll = (event: Event): void => {
-      if (restoringRef.current) return;
+      if (restoringRef.current || !visibleRef.current) return;
       const target = event.target;
 
       if (!(target instanceof HTMLElement)) return;
       if (target.getAttribute("data-testid") !== "conversation-scroller") return;
+      if (target.clientHeight === 0 || target.scrollHeight <= target.clientHeight) return;
 
       rememberScroll(memoryKey, target.scrollTop);
     };
@@ -179,9 +182,13 @@ function DesktopConversationPage(props: PageProps): ReactElement {
     node.addEventListener("scroll", onScroll, true);
 
     return () => {
-      if (!restoringRef.current) {
+      if (!restoringRef.current && visibleRef.current) {
         const scroller = node.querySelector<HTMLElement>(SCROLLER_SELECTOR);
-        if (scroller !== null && scroller.scrollHeight > scroller.clientHeight) {
+        if (
+          scroller !== null &&
+          scroller.clientHeight > 0 &&
+          scroller.scrollHeight > scroller.clientHeight
+        ) {
           rememberScroll(memoryKey, scroller.scrollTop);
         }
       }
@@ -190,7 +197,7 @@ function DesktopConversationPage(props: PageProps): ReactElement {
   }, [memoryKey]);
 
   useEffect(() => {
-    if (memoryKey === null) return;
+    if (memoryKey === null || !props.visible) return;
 
     const saved = recallScroll(memoryKey);
 
@@ -211,7 +218,7 @@ function DesktopConversationPage(props: PageProps): ReactElement {
       restoringRef.current = false;
       cancel();
     };
-  }, [memoryKey]);
+  }, [memoryKey, props.visible]);
 
   return (
     <div ref={host} style={{ display: "contents" }}>
