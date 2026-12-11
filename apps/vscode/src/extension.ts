@@ -24,6 +24,7 @@ import { homedir } from "node:os";
 import * as vscode from "vscode";
 
 import { createTranslator, type PageId } from "@haruyuki/ui";
+import { CATALOGUES } from "@haruyuki/ui/i18n/core";
 
 import { createAgentCommandAssembly } from "./host/agent-command-assembly.js";
 import { installVSCodeAutostart } from "./host/autostart-wiring.js";
@@ -35,6 +36,8 @@ import {
   confirmAgentCommand,
   confirmMaintenanceRecompile,
   confirmMaintenanceStop,
+  createCatalogueTakeoverTranslate,
+  createEditorHomeTakeoverFlow,
   pickAgentPreset,
 } from "./host/editor-dialogs.js";
 import { createVSCodeEngineSettings } from "./host/engine-source.js";
@@ -59,6 +62,7 @@ import {
   takeCoreHost,
 } from "./host/extension-state.js";
 import { createVSCodeHomeSettings } from "./host/home-settings.js";
+import { COMMAND_TAKE_OVER_HOME, createTakeOverHomeCommand } from "./host/home-takeover-command.js";
 import { createLifecycle, type Lifecycle } from "./host/lifecycle.js";
 import { createShellLog } from "./host/log.js";
 import {
@@ -67,6 +71,11 @@ import {
 } from "./host/maintenance-command-wiring.js";
 import { createRecordsEntry, type RecordsEntry } from "./host/maintenance-records-entry.js";
 import { createMaintenanceRefresh } from "./host/maintenance-refresh.js";
+import { memoryDirectoryOf } from "./host/memory-directory.js";
+import { probeMemoryFolder, probeNativeFile } from "./host/native-fs-probes.js";
+import { MAX_EDITOR_FILE_BYTES } from "./host/native-file-commands.js";
+import { registerEditorSurfaceCommands } from "./host/native-surface-commands.js";
+import { createNotificationActivation } from "./host/notification-activation.js";
 import { createPanelActionEditor } from "./host/panel-action-editor.js";
 import { createPanelCommandChain } from "./host/panel-command-chain.js";
 import { createPanelCommandOwnerList } from "./host/panel-command-owners.js";
@@ -94,9 +103,16 @@ import {
   createWorkspaceCommands,
 } from "./host/workspace-commands.js";
 import { createWorkspaceFirstConversation } from "./host/workspace-first-conversation.js";
-import { COMMAND_OPEN_DREAM, COMMAND_OPEN_SEARCH, OUTPUT_CHANNEL_NAME } from "./shared/channels.js";
+import {
+  COMMAND_OPEN_DREAM,
+  COMMAND_OPEN_SEARCH,
+  COMMAND_RECONNECT,
+  OUTPUT_CHANNEL_NAME,
+} from "./shared/channels.js";
 import { PANEL_PAGE_DECLARATIONS } from "./shared/panel-pages.js";
+import { resolveShellLocale } from "./shared/i18n.js";
 import { APP_VERSION } from "./shared/version.js";
+import type { TakenOverPrompt } from "./host/takeover-home.js";
 
 export type { PanelOpener } from "./host/panel-entry.js";
 export {
@@ -228,6 +244,43 @@ function panelTitles(locale: string): PanelTitles {
 }
 
 /**
+ * Read one contributed boolean from this extension's settings section.
+ *
+ * The notification wiring names its keys in full (`haruyuki.notifications.*`),
+ * while the editor resolves a key against a section. Trimming the section is the
+ * one translation, done here rather than in the wiring so the wiring's keys stay
+ * exactly the ones the manifest declares.
+ *
+ * @param key the full contributed key
+ * @param fallback the value when the key is unset
+ * @returns the setting's value, or the fallback
+ */
+function readNotificationSetting(key: string, fallback: boolean): boolean {
+  const prefix = "haruyuki.";
+  const short = key.startsWith(prefix) ? key.slice(prefix.length) : key;
+
+  return vscode.workspace.getConfiguration("haruyuki").get<boolean>(short, fallback);
+}
+
+/**
+ * The editor's own large-file limit, in bytes.
+ *
+ * `files.maxSize` is the editor's setting in megabytes; the command modules take
+ * bytes so the comparison is not a unit conversion at every call. A value the
+ * setting cannot plausibly carry falls back to the shell's shipped limit rather
+ * than becoming NaN and refusing every file.
+ *
+ * @returns the limit the editor refuses to open a larger file with
+ */
+function editorFileLimitBytes(): number {
+  const megabytes = vscode.workspace.getConfiguration("files").get<number>("maxSize", 50);
+
+  return Number.isFinite(megabytes) && megabytes > 0
+    ? megabytes * 1024 * 1024
+    : MAX_EDITOR_FILE_BYTES;
+}
+
+/**
  * Activate the extension.
  *
  * Everything it does is registration: no child process, no port, no engine
@@ -255,6 +308,87 @@ export function activate(context: vscode.ExtensionContext): void {
   });
 
   setStatusBar(status);
+
+  // The notification half: the two commands a notice can run, the five event
+  // sources and the status item's summary. Constructing it registers both
+  // commands and starts nothing -- no timer, no check, no subscription to the
+  // engine. The two follow calls below decide what is watched, and both are made
+  // only when the surface that feeds them exists.
+  const notifications = createNotificationActivation({
+    window: vscode.window,
+    openExternal: (url) => vscode.env.openExternal(vscode.Uri.parse(url)),
+    currentVersion: () => APP_VERSION,
+    register: (command, handler) => vscode.commands.registerCommand(command, handler),
+    readSetting: readNotificationSetting,
+    executeCommand: (command, args) => vscode.commands.executeCommand(command, ...args),
+    // A record set is not a state: the summary is a line of the item's tooltip,
+    // and the phase word above it stays the engine's.
+    publishSummary: (summary) => status.setNotifications(summary),
+    log: report,
+  });
+
+  // The takeover copy: the host layer's closed key set, resolved from the
+  // catalogue's raw tables so a locale that carries the keys wins and a key it
+  // does not carry keeps the module's English default. One translator for the
+  // flow and for the command that asks it, because both show sentences a reader
+  // reads: a command with its own copy could answer in English under a locale
+  // that has translated the flow.
+  const takeoverTranslate = createCatalogueTakeoverTranslate({
+    locale: CATALOGUES[resolveShellLocale(vscode.env.language)],
+    fallback: CATALOGUES.en,
+  });
+
+  // The takeover question: the two modals, the recovery notice and the
+  // evidence-gated stop are the host layer's, and this is the one place the
+  // editor's own message box is bound. Building it starts nothing and reads no
+  // claim; the question is asked only when a command or a failed start asks for
+  // one.
+  const homeTakeover = createEditorHomeTakeoverFlow({
+    notify: (notice) => {
+      void vscode.window.showInformationMessage(`${notice.title}`, { detail: notice.detail });
+    },
+    afterTakeOver: (event) => {
+      // The cursor starts the child after this returns; the event is the fact
+      // that another window's engine was stopped, which is worth a log line even
+      // though the start that follows reports itself.
+      report("HOST_HOME_TAKEOVER_COMPLETED", {
+        result: event.result,
+        staleRecovery: event.staleRecovery,
+        ...(event.enginePid === null ? {} : { enginePid: event.enginePid }),
+      });
+    },
+    log: report,
+    translate: takeoverTranslate,
+  });
+
+  /**
+   * Tell the reader another shell took this window's home, with its two answers.
+   *
+   * A non-modal notice rather than a question: the engine is already gone and the
+   * panel is already drawing the disconnected state. The two answers are the
+   * prompt's own -- reconnect, or the settings page that owns the home picker --
+   * so a reader who wants another directory lands where that decision is made.
+   *
+   * @param prompt the disconnected state the takeover module described
+   */
+  const notifyHomeTakenOver = (prompt: TakenOverPrompt): void => {
+    void vscode.window
+      .showWarningMessage(
+        `${prompt.title}`,
+        { detail: prompt.detail },
+        prompt.actions.reconnect,
+        prompt.actions.choose,
+      )
+      .then((answer) => {
+        if (answer === prompt.actions.reconnect) {
+          void vscode.commands.executeCommand(COMMAND_RECONNECT);
+
+          return;
+        }
+
+        if (answer === prompt.actions.choose) controller.open("settings");
+      });
+  };
 
   // The assembly itself. Built here but started later: constructing it builds a
   // host port, a secret store and two subscriptions, and starts no process, so
@@ -302,6 +436,10 @@ export function activate(context: vscode.ExtensionContext): void {
     // the teardown reads, so nothing here has to be duplicated there.
     onStarted: (host, dir) => {
       setCoreHost(host, dir);
+      // One subscription per child: a home adoption or a reconnect starts a
+      // second one, and the activation releases the previous child's reports
+      // before taking the new one's, so one crash is one notice.
+      notifications.followEngine(host);
     },
     onAction: (action) => {
       handlePanelAction(action);
@@ -310,12 +448,30 @@ export function activate(context: vscode.ExtensionContext): void {
     // builds, read lazily: the dispatcher is built below, and reading it at link
     // creation is what keeps a panel opened later from binding an older one.
     conversationCommands: () => currentPanelCommandDispatch(),
+    // The two pages that read on demand feed the notification half directly:
+    // nothing polls the schedule or the dream status, so the read a page just
+    // completed is the only place a failed run or a finished dream is proved.
+    notificationFeeds: {
+      schedule: (tasks) => notifications.observeSchedule(tasks),
+      dream: (status, scope, visible) => notifications.observeDream(status, scope, visible),
+    },
     editor: panelActionEditor,
+    // The conflict question and the stop behind it: the controller injects the
+    // flow into the home cursor, so a confirmed takeover frees the home and then
+    // starts there. A build without it would answer `not-configured`.
+    homeTakeover,
+    notifyHomeTakenOver,
   });
 
   installVSCodeAutostart({ context, controller, editor: vscode });
 
   const workspace = createWorkspaceFeature(context.extensionUri, controller, log);
+
+  // The approvals reading is the workspace's own fact owner, so the notification
+  // half follows it instead of re-reading the same store: a request that is
+  // already waiting when the wiring attaches is news, which is why the wiring
+  // reads once on attach.
+  notifications.followApprovals(workspace.statusFacts);
   const installedOpener: PanelOpener = {
     open: () => {
       controller.open();
@@ -426,6 +582,25 @@ export function activate(context: vscode.ExtensionContext): void {
   const openDream = createDreamCommand(pageEntryScope, openAtScope, warnCommandRefused, log);
   context.subscriptions.push(vscode.commands.registerCommand(COMMAND_OPEN_DREAM, openDream));
 
+  // The conflict command: the reader's way to free a directory another Haruyuki
+  // window holds. It asks the flow's two questions and, on a confirmed answer,
+  // starts in the freed home; the only other entry to that flow is the cursor's
+  // own `takeOverHome`, which this command is the palette spelling of.
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      COMMAND_TAKE_OVER_HOME,
+      createTakeOverHomeCommand({
+        loadedHome: () => controller.loadedHomePath(),
+        takeOver: (home) => controller.takeOverHome(home),
+        openPanel: () => controller.open(),
+        openSettingsPage: () => controller.open("settings"),
+        notify: warnCommandRefused,
+        log,
+        translate: takeoverTranslate,
+      }),
+    ),
+  );
+
   // The schedule, memory and topics commands: the same confirmed place, each
   // opened on its own page. Their construction and registration live in one
   // module so this composition root stays inside its line budget.
@@ -435,6 +610,79 @@ export function activate(context: vscode.ExtensionContext): void {
       controller: pageEntryScope,
       openPage: openAtScope,
       notify: warnCommandRefused,
+      log,
+    }),
+  );
+
+  // The editor-surface commands: a native terminal at the session's directory,
+  // the Agent's memory folder in a new window, and the editor's own file and diff
+  // views. Each command module is pure DI; this is the one place the editor's
+  // calls are bound, so a test drives the modules without an editor and this
+  // binding stays a list of one-line adapters.
+  context.subscriptions.push(
+    ...registerEditorSurfaceCommands({
+      register: (command, handler) => vscode.commands.registerCommand(command, handler),
+      terminal: {
+        createTerminal: (options) => vscode.window.createTerminal(options),
+        terminals: () => vscode.window.terminals,
+        workspaceFolders: () => vscode.workspace.workspaceFolders,
+        // Where the running engine was started: the status item's own cwd fact,
+        // which is the directory the child was told to run in. A window with no
+        // started child has none, and the command falls back to the folder.
+        sessionWorkingDirectory: () => currentStatusBar()?.details.cwd ?? null,
+        notify: warnCommandRefused,
+      },
+      memoryFolder: {
+        // Composed read-only from the served home and the selected Agent: asking
+        // the engine's own store would validate and possibly create it, which is
+        // a write, and browsing must not write.
+        directory: {
+          read: async () => {
+            const connection = controller.workspace.connection();
+
+            return memoryDirectoryOf({
+              phase: connection.phase,
+              home: connection.home,
+              agentId: workspace.scopes.current().agentId,
+              // The engine's own storage override, read from this window's
+              // environment: the GUI serves the local backend, whose tree is
+              // `<storage>/memfs/<agentId>/memory`.
+              localBackendDir: process.env["LETTA_LOCAL_BACKEND_DIR"],
+            });
+          },
+        },
+        toUri: (path) => vscode.Uri.file(path),
+        openFolder: async (uri, options) => {
+          await vscode.commands.executeCommand("vscode.openFolder", uri, options);
+        },
+        probe: probeMemoryFolder,
+        notify: warnCommandRefused,
+      },
+      file: {
+        toUri: (path) => vscode.Uri.file(path),
+        probe: probeNativeFile,
+        showDocument: async (uri, options) => {
+          await vscode.window.showTextDocument(uri as vscode.Uri, options);
+        },
+        // The editor's own large-file limit, read once at activation: the editor
+        // refuses the same size this command does, so the two agree on what an
+        // openable file is.
+        maxBytes: editorFileLimitBytes(),
+        notify: warnCommandRefused,
+      },
+      diff: {
+        toUri: (path) => vscode.Uri.file(path),
+        probe: probeNativeFile,
+        diff: async (left, right, title) => {
+          await vscode.commands.executeCommand(
+            "vscode.diff",
+            left as vscode.Uri,
+            right as vscode.Uri,
+            title,
+          );
+        },
+        notify: warnCommandRefused,
+      },
       log,
     }),
   );
@@ -563,6 +811,9 @@ export function activate(context: vscode.ExtensionContext): void {
     ...treeCommands,
     agentAssembly,
     maintenanceWiring,
+    // The notification half releases its two command registrations and every
+    // subscription it took; nothing about it is a timer.
+    notifications,
   );
 }
 

@@ -25,6 +25,7 @@ const {
   confirmHomeTakeover,
   confirmMaintenanceRecompile,
   confirmMaintenanceStop,
+  createCatalogueTakeoverTranslate,
   pickAgentPreset,
 } = await import("../editor-dialogs.js");
 const { maintenanceRecompileQuestion, maintenanceStopQuestion } =
@@ -272,5 +273,26 @@ describe("the home-conflict question", () => {
 
     host.warning.mockResolvedValueOnce(undefined);
     await expect(confirmHomeTakeover(confirmation)).resolves.toBe(false);
+  });
+});
+
+describe("the takeover copy seam", () => {
+  it("prefers the locale's sentence and falls back to English per key", () => {
+    const translate = createCatalogueTakeoverTranslate({
+      locale: { "host.takeover.title": "这个引擎目录正在被使用" },
+      fallback: {
+        "host.takeover.title": "This engine directory is in use",
+        "error.runtimeHomeReconnect": "Reconnect",
+      },
+    });
+
+    expect(translate("host.takeover.title")).toBe("这个引擎目录正在被使用");
+    expect(translate("error.runtimeHomeReconnect")).toBe("Reconnect");
+  });
+
+  it("answers undefined for a key neither table carries, so the module default wins", () => {
+    const translate = createCatalogueTakeoverTranslate({ locale: {}, fallback: {} });
+
+    expect(translate("host.takeover.stale.detail")).toBeUndefined();
   });
 });

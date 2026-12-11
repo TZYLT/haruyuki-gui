@@ -92,6 +92,18 @@ export const DREAM_PAGE_DECLARATION = {
 } as const satisfies PanelPageDeclaration;
 
 /**
+ * The concurrent-work page: one conversation's queue and its delegated runs.
+ *
+ * The title key is the shared definition's own, not a second spelling: the
+ * catalogue names this page under the workspace sidebar's group, and the
+ * registry compares this declaration with the definition it registers.
+ */
+export const CONCURRENCY_PAGE_DECLARATION = {
+  id: "concurrency",
+  titleKey: "page.workspace.sidebar.concurrency",
+} as const satisfies PanelPageDeclaration;
+
+/**
  * Every page the registry registers unconditionally, in the order a picker lists.
  *
  * The conversation comes first because it is the page the panel exists for; the
@@ -109,6 +121,7 @@ export const PANEL_PAGE_DECLARATIONS = Object.freeze([
   MEMORY_PAGE_DECLARATION,
   TOPICS_PAGE_DECLARATION,
   DREAM_PAGE_DECLARATION,
+  CONCURRENCY_PAGE_DECLARATION,
 ] as const satisfies readonly PanelPageDeclaration[]);
 
 /** One page id this table offers. */

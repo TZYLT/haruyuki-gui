@@ -34,12 +34,19 @@
  * No agent, no conversation, no home. Those are the host's confirmed binding and
  * every answer is stamped with it, so a document cannot ask for another agent's
  * tasks by writing one into a frame.
+ *
+ * The one frame that names a pair is an open of a recorded run: the record's own
+ * agent and conversation travel with it, because they say which record is being
+ * opened rather than whose schedule is on screen. The host reads them as a claim
+ * and the verb proves it against the engine; neither ever becomes the binding.
  */
 
 import type {
   SchedulePageCreateAnswer,
   SchedulePageDeleteReceipt,
   SchedulePageResult,
+  SchedulePageRunOpenOutcome,
+  SchedulePageRunOpenRequest,
   SchedulePageRunPage,
   SchedulePageRunQuery,
   SchedulePageTask,
@@ -78,6 +85,7 @@ export const SCHEDULE_PAGE_ACTIONS = [
   "pause",
   "resume",
   "delete",
+  "openRun",
 ] as const;
 
 /** One action from {@link SCHEDULE_PAGE_ACTIONS}. */
@@ -87,8 +95,10 @@ export type SchedulePageAction = (typeof SCHEDULE_PAGE_ACTIONS)[number];
  * Webview to host: one port call.
  *
  * The members past `action` are per-action: `taskId` for the five item verbs and
- * the run-history read, `line` for a create, `query` for the run-history window.
- * A frame that omits the one its action needs is answered as unreadable.
+ * the run-history read, `line` for a create, `query` for the run-history window,
+ * and `conversationId` (with its optional `agentId` and `runId`) for an open of a
+ * recorded run. A frame that omits the one its action needs is answered as
+ * unreadable.
  */
 export interface SchedulePageRequestMessage {
   readonly kind: typeof SCHEDULE_PAGE_REQUEST_KIND;
@@ -103,6 +113,12 @@ export interface SchedulePageRequestMessage {
   readonly input?: Readonly<Record<string, unknown>>;
   /** The page window a run-history read asks for. */
   readonly query?: SchedulePageRunQuery;
+  /** The conversation a recorded run wrote into, for an open of that run. */
+  readonly conversationId?: string;
+  /** The agent the record attributes, when it stated one. */
+  readonly agentId?: string | null;
+  /** The engine's run id, when the record carries one. */
+  readonly runId?: string | null;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -120,7 +136,7 @@ export interface SchedulePageBindingStamp {
 /**
  * The value one read or write answers with.
  *
- * The union covers the nine actions so one answer kind can carry all of them;
+ * The union covers the ten actions so one answer kind can carry all of them;
  * the action it answers is the request it names, and the container decodes it as
  * that action's shape.
  */
@@ -128,6 +144,7 @@ export type SchedulePageAnswerValue =
   | readonly SchedulePageTask[]
   | SchedulePageTask
   | SchedulePageRunPage
+  | SchedulePageRunOpenOutcome
   | SchedulePageWriteReceipt
   | SchedulePageDeleteReceipt
   | SchedulePageTriggerOutcome;
@@ -248,6 +265,11 @@ export type SchedulePageRead =
     }
   | { readonly kind: "create"; readonly requestId: string; readonly line: string }
   | { readonly kind: "update"; readonly requestId: string; readonly input: unknown }
+  | {
+      readonly kind: "open-run";
+      readonly requestId: string;
+      readonly request: SchedulePageRunOpenRequest;
+    }
   | { readonly kind: "unreadable"; readonly requestId: string; readonly action: string | null };
 
 /**
@@ -293,6 +315,26 @@ export function readSchedulePageRequest(raw: unknown): SchedulePageRead | null {
     return input === undefined
       ? { kind: "unreadable", requestId, action: "update" }
       : { kind: "update", requestId, input };
+  }
+
+  if (action === "openRun") {
+    const conversationId = readText(frame["conversationId"]);
+
+    // A record that names no conversation names nothing to open, so the frame is
+    // unreadable rather than a request against the empty id. The agent and the
+    // run id are optional claims: an absent or blank one reads as `null`, which
+    // the verb answers with its own sentence.
+    return conversationId === null
+      ? { kind: "unreadable", requestId, action: "openRun" }
+      : {
+          kind: "open-run",
+          requestId,
+          request: {
+            conversationId,
+            agentId: readText(frame["agentId"]),
+            runId: readText(frame["runId"]),
+          },
+        };
   }
 
   const item = ITEM_ACTIONS.find((candidate) => candidate === action);

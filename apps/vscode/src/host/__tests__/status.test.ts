@@ -234,3 +234,54 @@ describe("status bar: what it reports", () => {
     expect(recorder.writes.length).toBe(after);
   });
 });
+
+describe("status bar: the notification summary", () => {
+  it("adds the summary as a tooltip line without touching the state word", () => {
+    const recorder = fakeItem();
+    const bar = createStatusBar({ item: recorder.item });
+
+    bar.set("connected", { engineVersion: "0.7.0" });
+
+    const text = recorder.item.text;
+
+    bar.setNotifications({
+      text: "Haruyuki (2)",
+      detail: "An approval request is waiting for your answer.",
+    });
+
+    // A count is not a state: the phase word above it stays the engine's.
+    expect(recorder.item.text).toBe(text);
+    expect(tooltipLine(recorder.item.tooltip, "Notifications:")).toBe(
+      "Notifications: Haruyuki (2) — An approval request is waiting for your answer.",
+    );
+  });
+
+  it("keeps the summary across a state change", () => {
+    const recorder = fakeItem();
+    const bar = createStatusBar({ item: recorder.item });
+
+    bar.setNotifications({ text: "Haruyuki (1)", detail: "A dream run completed." });
+    bar.set("failed", {});
+
+    expect(tooltipLine(recorder.item.tooltip, "Notifications:")).toBe(
+      "Notifications: Haruyuki (1) — A dream run completed.",
+    );
+  });
+
+  it("does not rewrite an unchanged summary and removes the line when everything clears", () => {
+    const recorder = fakeItem();
+    const bar = createStatusBar({ item: recorder.item });
+
+    bar.setNotifications({ text: "Haruyuki (1)", detail: "one" });
+
+    const tooltip = recorder.item.tooltip;
+
+    bar.setNotifications({ text: "Haruyuki (1)", detail: "one" });
+
+    expect(recorder.item.tooltip).toBe(tooltip);
+
+    bar.setNotifications(null);
+
+    expect(tooltipLine(recorder.item.tooltip, "Notifications:")).toBe("");
+  });
+});

@@ -177,6 +177,18 @@ export interface DreamPageLinkDeps {
    * has named a conversation; the settlement is when the pair becomes readable.
    */
   readonly onBindingChange?: (listener: () => void) => () => void;
+  /**
+   * Feed one status reading to the notification half, when this build has one.
+   *
+   * The dream page reads its status when its direction is asked for, and that
+   * read is the only place a finished run is proved: nothing polls the engine.
+   * The observation is handed over as the page decodes it, and the notification
+   * half decides whether a completion is news -- a page the reader is looking at
+   * still records the run, it just does not raise a message for it.
+   *
+   * Absent means this build raises no notices for dream runs.
+   */
+  readonly observeStatus?: (status: DreamStatusView, scope: DreamPageScope) => void;
   /** Diagnostic sink: codes and ids, never a note's text or a patch. */
   readonly log: (code: string, detail?: Record<string, unknown>) => void;
 }
@@ -339,6 +351,12 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
         failureViewOf("malformed", UNREADABLE_ANSWER_SENTENCE),
       );
     }
+
+    // The status the page just read is the one place a finished run is proved,
+    // so it is offered to the notification half before the page is answered. A
+    // completion the reader already sees on screen is still recorded there; the
+    // half decides that, not this module.
+    if (result.reading === "status") deps.observeStatus?.(result.value, scope);
 
     post({ kind: "dream.page.reading", requestId, scope, result });
   }

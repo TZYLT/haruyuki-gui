@@ -21,6 +21,7 @@ import { clearSupportOf, decideLocalClear } from "./local-backend-clear.js";
 import type { ShellLog } from "./log.js";
 import type { ReportedFailure, StatusMessage } from "./panel-messages.js";
 import type { StatusBar } from "./status.js";
+import type { TakenOverPrompt } from "./takeover-home.js";
 
 /** What the mapping needs from the assembly. */
 export interface CoreReportDeps {
@@ -44,6 +45,20 @@ export interface CoreReportDeps {
   readonly notifySettings: () => void;
   /** Tell every open page's document. */
   readonly postStatus: (message: StatusMessage) => void;
+  /** Whether a child of this window had reached `ready` before this report. */
+  readonly serving: () => boolean;
+  /**
+   * Ask the takeover flow whether another shell now holds this window's home.
+   *
+   * The claim is a file read, so the answer cannot be part of a synchronous
+   * listener; the status is posted once it arrives. Absent when this build has
+   * no takeover flow, and then the child's own failure is the whole truth.
+   *
+   * @param wasServing whether this window's child had reached `ready` first
+   */
+  readonly takenOver?: (wasServing: boolean) => Promise<TakenOverPrompt | null>;
+  /** Tell the reader the home was taken over; absent means the log alone. */
+  readonly notifyTakenOver?: (prompt: TakenOverPrompt) => void;
 }
 
 /** The two listeners the assembly installs on the child. */
@@ -61,6 +76,12 @@ export interface CoreReportListeners {
 export function createCoreReportListeners(deps: CoreReportDeps): CoreReportListeners {
   /** One status snapshot from the child, to both sinks. */
   const onStatus: StatusListener = (snapshot) => {
+    // Read before `markStopped` below: what a lost home means depends on whether
+    // this window's child had reached `ready`, and that fact is cleared by the
+    // report being handled.
+    const ending = snapshot.phase === "failed" || snapshot.phase === "stopped";
+    const wasServing = ending ? deps.serving() : false;
+
     deps.rememberSnapshot(snapshot);
 
     if (snapshot.phase === "failed") {
@@ -111,12 +132,52 @@ export function createCoreReportListeners(deps: CoreReportDeps): CoreReportListe
             ...homeRefusalOf(snapshot.failure, refusalHome, isHomeClaimed(refusalHome)),
           };
 
-    deps.postStatus({
-      kind: "status",
-      phase: deps.status.state,
-      clear: clearSupportOf(decideLocalClear(deps.lastSnapshot())),
-      ...(failure === undefined ? {} : { failure }),
-    });
+    /** Post the phase with the failure the reader is meant to see. */
+    const postFailure = (reported: ReportedFailure | undefined): void => {
+      deps.postStatus({
+        kind: "status",
+        phase: deps.status.state,
+        clear: clearSupportOf(decideLocalClear(deps.lastSnapshot())),
+        ...(reported === undefined ? {} : { failure: reported }),
+      });
+    };
+
+    // A window whose engine died because another shell took its home is not
+    // crashing: it is disconnected. Proving that needs one read of the claim,
+    // and the child's own failure is already remembered above, so the post waits
+    // for that read rather than drawing a crash sentence and correcting it.
+    if (ending && deps.takenOver !== undefined) {
+      void deps
+        .takenOver(wasServing)
+        .then((prompt) => {
+          if (prompt === null) {
+            postFailure(failure);
+
+            return;
+          }
+
+          deps.log.event("CORE_STATUS_TAKEN_OVER", {
+            home: refusalHome,
+            stale: prompt.stale,
+          });
+          deps.notifyTakenOver?.(prompt);
+
+          // `engine-lost` is the disconnected situation the panel already
+          // renders, and its answers are the two this state needs: reconnect,
+          // or choose another directory. The takeover sentence replaces the
+          // child's diagnostic because the cause is known now.
+          postFailure({ kind: "engine-lost", detail: prompt.detail });
+        })
+        .catch((error: unknown) => {
+          // The probe failed, not the report: the child's failure stands.
+          deps.log.failure("CORE_STATUS_TAKEN_OVER_FAILED", error);
+          postFailure(failure);
+        });
+
+      return;
+    }
+
+    postFailure(failure);
   };
 
   /** One log line from the child, tagged so a pasted log names its source. */

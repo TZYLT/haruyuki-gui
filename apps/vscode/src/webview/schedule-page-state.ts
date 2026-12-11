@@ -37,6 +37,7 @@ import type {
   SchedulePageReadback,
   SchedulePageResult,
   SchedulePageRunEntry,
+  SchedulePageRunOpenOutcome,
   SchedulePageRunOutcome,
   SchedulePageRunPage,
   SchedulePageRunQuery,
@@ -75,6 +76,7 @@ const ACTIONS = [
   "pause",
   "resume",
   "delete",
+  "openRun",
 ] as const;
 
 /** One action from {@link ACTIONS}. */
@@ -96,6 +98,12 @@ export interface SchedulePageRequestMessage {
   /** The partial patch an update submits; the host validates every member. */
   readonly input?: Readonly<Record<string, unknown>>;
   readonly query?: SchedulePageRunQuery;
+  /** The conversation a recorded run wrote into, for an open of that run. */
+  readonly conversationId?: string;
+  /** The agent the record attributes, when it stated one. */
+  readonly agentId?: string | null;
+  /** The engine's run id, when the record carries one. */
+  readonly runId?: string | null;
 }
 
 /** Every message this document posts. */
@@ -586,6 +594,29 @@ export function readTriggerOutcome(value: unknown): SchedulePageTriggerOutcome |
   if (cause !== null && typeof cause !== "string") return null;
 
   return { state: "unknown", cause };
+}
+
+/**
+ * Read one run-open outcome.
+ *
+ * Only an opened record is an outcome: `readOnly` says which of the two
+ * destinations the host reached, and a frame that omits it is not one the page
+ * can draw -- a run drawn as "opened" when the host never said where is worse
+ * than a failure.
+ *
+ * @param value anything a frame carried
+ * @returns the outcome, or `null` when it is not one
+ */
+export function readRunOpenOutcome(value: unknown): SchedulePageRunOpenOutcome | null {
+  const record = readRecord(value);
+
+  if (record === null) return null;
+
+  if (record["state"] !== "opened") return null;
+
+  const readOnly = readBoolean(record["readOnly"]);
+
+  return readOnly === null ? null : { state: "opened", readOnly };
 }
 
 /**

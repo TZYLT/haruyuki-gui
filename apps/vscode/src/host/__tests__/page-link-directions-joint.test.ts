@@ -15,7 +15,7 @@
  * are `null`, which is what keeps one document from answering another's family.
  */
 
-import type { CommandReply } from "@haruyuki/core";
+import { DREAM_CAPABILITIES, type CommandCall, type CommandReply } from "@haruyuki/core";
 import type { PageId, SendOutcome } from "@haruyuki/ui";
 import { describe, expect, it, vi } from "vitest";
 
@@ -23,6 +23,7 @@ import { conversationRevealReadyMessage } from "../../shared/conversation-reveal
 import type { ConversationFeed } from "../conversation-feed.js";
 import type { CoreHost } from "../core-host.js";
 import { createPageLink } from "../page-link.js";
+import type { PageLinkDeps } from "../page-link.js";
 import { createPagePosters } from "../page-posters.js";
 import type { DisplayPrefsPublished, StatusMessage } from "../panel-messages.js";
 import type { PanelLink } from "../panel.js";
@@ -52,9 +53,18 @@ interface Document {
  * @returns a way to open one document of one page, and the invoke spy
  */
 function createHost(
-  options: { readonly searchHits?: SearchHitWiring; readonly searchScope?: SearchScopeWiring } = {},
+  options: {
+    readonly searchHits?: SearchHitWiring;
+    readonly searchScope?: SearchScopeWiring;
+    readonly reply?: (call: CommandCall) => CommandReply;
+    readonly observeSchedule?: PageLinkDeps["observeSchedule"];
+    readonly observeDream?: PageLinkDeps["observeDream"];
+    readonly documentVisible?: PageLinkDeps["documentVisible"];
+  } = {},
 ) {
-  const invoke = vi.fn(async (): Promise<CommandReply> => REFUSED);
+  const invoke = vi.fn(async (call: CommandCall): Promise<CommandReply> =>
+    options.reply === undefined ? REFUSED : options.reply(call),
+  );
   const links = new Map<PageId, Map<string, PanelLink>>();
 
   const core = {
@@ -81,7 +91,7 @@ function createHost(
    * @param key this document's instance key
    * @returns the document and its link
    */
-  function open(pageId: "schedule" | "conversation" | "search", key: string): Document {
+  function open(pageId: "schedule" | "conversation" | "search" | "dream", key: string): Document {
     const posted: Array<Record<string, unknown>> = [];
     const concrete = {
       active: true,
@@ -113,6 +123,13 @@ function createHost(
         },
         ...(options.searchHits === undefined ? {} : { searchHits: options.searchHits }),
         ...(options.searchScope === undefined ? {} : { searchScope: options.searchScope }),
+        ...(options.documentVisible === undefined
+          ? {}
+          : { documentVisible: options.documentVisible }),
+        ...(options.observeSchedule === undefined
+          ? {}
+          : { observeSchedule: options.observeSchedule }),
+        ...(options.observeDream === undefined ? {} : { observeDream: options.observeDream }),
       },
       {
         announcementOf: (raw: unknown) =>
@@ -289,5 +306,83 @@ describe("the search page's scope, through the link", () => {
     // no host permission to grant: nothing is sent and the reader is told so.
     expect(failed).toMatchObject({ requestId: "search-1", reason: "refused" });
     expect(host.invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("the dream page's direction, through the link", () => {
+  /** One successful dream-status answer. */
+  const STATUS: CommandReply = {
+    ok: true,
+    completion: "answered",
+    data: {
+      success: true,
+      status: { enabled: true, running: null, nextEligibleAt: null, lastRun: null },
+    },
+  };
+
+  it("hands a status reading to the notification half with the document's visibility", async () => {
+    const seen: {
+      readonly status: unknown;
+      readonly scope: unknown;
+      readonly visible: boolean;
+    }[] = [];
+    const host = createHost({
+      reply: () => STATUS,
+      documentVisible: () => true,
+      observeDream: (status, scope, visible) => {
+        seen.push({ status, scope, visible });
+      },
+    });
+    const document = host.open("dream", "dream-1");
+
+    document.link.receive({ kind: "dream.page.read", requestId: "r1", reading: "status" });
+
+    await vi.waitFor(() => {
+      expect(seen).toHaveLength(1);
+    });
+
+    expect(seen[0]).toEqual({
+      status: { enabled: true, running: null, nextEligibleAt: null, lastRun: null },
+      scope: { agentId: PAIR.agentId, conversationId: PAIR.conversationId },
+      visible: true,
+    });
+  });
+
+  it("reports an unknown visibility as not visible", async () => {
+    const seen: boolean[] = [];
+    const host = createHost({
+      reply: () => STATUS,
+      observeDream: (_status, _scope, visible) => {
+        seen.push(visible);
+      },
+    });
+    const document = host.open("dream", "dream-1");
+
+    document.link.receive({ kind: "dream.page.read", requestId: "r1", reading: "status" });
+
+    await vi.waitFor(() => {
+      expect(seen).toHaveLength(1);
+    });
+
+    expect(seen).toEqual([false]);
+  });
+
+  it("hands no dream frame to another page's document", async () => {
+    const seen: unknown[] = [];
+    const host = createHost({
+      reply: () => STATUS,
+      observeDream: (status) => {
+        seen.push(status);
+      },
+    });
+    const document = host.open("schedule", "schedule-1");
+
+    document.link.receive({ kind: "dream.page.read", requestId: "r1", reading: "status" });
+
+    // The schedule document's link has no dream direction, and a dream frame is
+    // handed nowhere: give the voided flow a turn, then assert it stayed silent.
+    await flush();
+
+    expect(seen).toEqual([]);
   });
 });

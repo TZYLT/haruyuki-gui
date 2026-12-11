@@ -5,8 +5,11 @@
  *   A page's link is not one object but five, built in a fixed order that exists
  *   for one reason: the frame subscription has to exist before the child is ever
  *   started, because a frame that arrives with nothing subscribed is lost. That
- *   order is the most delicate thing in the assembly, and keeping it beside the
- *   forty other things the assembly does is how it gets reordered by accident.
+ *   order is the most delicate thing in the assembly, so the transport channels
+ *   that carry it live in `./page-link-wire.ts`, the chat vocabulary in
+ *   `./page-link-chat.ts`, the reload receipt in `./page-link-reload.ts` and the
+ *   dependencies it is all built from in `./page-link-contract.ts`. What is left
+ *   here is the order itself and the document's lifetime.
  *
  * Why the dependencies are passed in rather than reached for
  *   This file owns no state: which core to subscribe to, which feed to answer
@@ -28,208 +31,37 @@
  *   the same slot helper keys every collection that answers "which document".
  */
 
-import { createWorkflowExecutionsReader, readMessageAttachments } from "@haruyuki/core";
-import type { ConversationTarget, MessageAttachments } from "@haruyuki/core";
-import type { PageId, SendOutcome } from "@haruyuki/ui";
+import type { PageId } from "@haruyuki/ui";
 
-import type { PanelCommandDispatch } from "../shared/panel-command-messages.js";
-import {
-  authorizeReload,
-  createCommandPath,
-  createFrameForwarder,
-  createOutbox,
-} from "./command-path.js";
+import { createOutbox } from "./command-path.js";
 import type { HostOutbox } from "./command-path.js";
-import { createConversationChannel } from "./conversation-channel.js";
 import { createContextLimitChannel } from "./context-limit-channel.js";
 import { createContextPendingChannel } from "./context-pending-channel.js";
-import { createTopicChannel } from "./topic-channel.js";
-import { createPanelSessionChannel } from "./session-channel.js";
-import { createUsageChannel } from "./usage-channel.js";
-import type { CoreHost } from "./core-host.js";
-import { createLinkDraftConsumption } from "./draft-consumption-wiring.js";
-import { connectPageAvailableSkills, createPageFrameTap } from "./page-available-skills.js";
 import { createDraftPageChannel } from "./draft-page-channel.js";
-import type { DraftActivation, DraftReader, PanelDraftSync } from "./draft-sync.js";
-import { createPageLinkActions } from "./page-link-actions.js";
-import { createPanelCommandRunner } from "./panel-command-runner.js";
-import type { WorkspaceActionFence } from "./workspace-conversation-action-fence.js";
-import type { PanelLink } from "./panel.js";
-import type { PagePosters } from "./page-posters.js";
-import { instanceSlot } from "./page-posters.js";
-import { createPageDirections } from "./page-directions.js";
-import type { SearchHitWiring } from "./search-hit-wiring.js";
-import type { SearchScopeWiring } from "./search-scope-wiring.js";
-import type { MemoryResetBackupHost } from "./memory-backup-store.js";
-import type { ShellLog } from "./log.js";
-import type { DisplayPrefsPublished, StatusMessage } from "./panel-messages.js";
+import { createLinkDraftConsumption } from "./draft-consumption-wiring.js";
+import type { DraftReader } from "./draft-sync.js";
 import { createModelChannel } from "./model-channel.js";
-import type { PanelModelSync } from "./model-sync.js";
-import { reloadStateOf, type PanelReloadSync } from "./reload-sync.js";
-import type { TopicPageSaveFile } from "./topic-page-export.js";
-import { isKind, readSendCallId, readSendRequest } from "./chat-messages.js";
-import { createWorkflowExecutionsSend } from "./workflow-runs-read.js";
-import { createWorkflowRunsChannel } from "./workflow-runs.js";
-
-/** What the assembly hands over; none of it belongs to one page. */
-export interface PageLinkDeps {
-  /** The child every frame and reply travels through. */
-  readonly core: CoreHost;
-  /** Answers a history request with the conversation the shell settled on. */
-  readonly conversation: Parameters<typeof createConversationChannel>[0]["feed"];
-  /** The preferences a display change writes into. */
-  readonly prefs: { readonly set: (key: string, value: string) => void };
-  /** The shell's diagnostic sink. */
-  readonly log: ShellLog;
-  /** The status posters, so this page's poster can be installed and dropped. */
-  readonly statusPosters: PagePosters<StatusMessage>;
-  /** The preference posters, same rule. */
-  readonly prefsPosters: PagePosters<DisplayPrefsPublished>;
-  /**
-   * The links by page, then by instance, so this document's entry can be
-   * registered and dropped without touching another document of the same page.
-   */
-  readonly links: Map<PageId, Map<string, PanelLink>>;
-  /** Re-post the settled display preferences to every open document. */
-  readonly publishDisplayPrefs: () => void;
-  /** The last status any page heard, for the document that just appeared. */
-  readonly lastStatus: () => StatusMessage | null;
-  /** Record that a page heard a status, so a later page is told on arrival. */
-  readonly rememberStatus: (message: StatusMessage) => void;
-  /** The actions a page's button can ask for. */
-  readonly handleAction: (action: string) => void;
-  /**
-   * The one dispatcher for the command actions a page may run.
-   *
-   * Injected by the composition root, which owns the session verbs and the
-   * settings routes: this module checks the binding and the action whitelist, and
-   * the dispatcher does the work. Absent means this build has no action route, and
-   * every ask is refused with a sentence rather than left waiting.
-   */
-  readonly commands?: PanelCommandDispatch;
-  /**
-   * The chat half: send one message, stop a turn, and the draft it is typing.
-   *
-   * Absent means this build has no engine to talk to, and the page's own verbs
-   * refuse; every branch above still posts an answer, so the reader sees why.
-   */
-  readonly draftSync?: PanelDraftSync;
-  /**
-   * The reload state shared by every document showing one conversation.
-   *
-   * Absent means this build has no shared receipt, and a reload then runs without
-   * one: the page still gets its own reply, and no mirror is told about it.
-   */
-  readonly reloadSync?: PanelReloadSync;
-  /**
-   * The window's one model write table, when this page can change a model.
-   *
-   * Absent means this build exposes no model control: the page's transport offers
-   * none, and nothing here answers a model message that could only half work.
-   */
-  readonly modelSync?: PanelModelSync;
-  /**
-   * The engine activation this document's link belongs to, or `null` once the
-   * home it was opened against is no longer the one this host serves.
-   *
-   * The draft mirror files this document's text under the same activation, and
-   * the three action paths read it as the answer to "may this document still
-   * act": a document left over from an old home must not stop, answer or compact
-   * anything in the engine that replaced it.
-   *
-   * Absent is the legacy single-home build, where every document is current.
-   */
-  readonly draftActivation?: () => DraftActivation | null;
-  /**
-   * The one fence every document of this window submits its actions through.
-   *
-   * Two documents can show one conversation, so one press of "stop", one answer
-   * to one approval request and one compaction step are each a single action
-   * however many buttons asked for it. The fence decides that before the command
-   * is built.
-   *
-   * Absent is the legacy build: each path takes the route it had before two
-   * documents could press the same action at once.
-   */
-  readonly actionFence?: WorkspaceActionFence;
-  /**
-   * The file write the topic page's export uses.
-   *
-   * The editor owns the save dialog, the modal confirmation and the filesystem,
-   * so the topic link asks for a write through this port rather than reaching
-   * for them. Injected by the composition root so a test can observe an export
-   * without an editor; absent means this build uses the editor's own adapter.
-   */
-  readonly topicSaveFile?: TopicPageSaveFile;
-  /**
-   * The window's search-result opener and the pointer channel it publishes into.
-   *
-   * One value because the two are one decision: an opener without the channel would
-   * prove a message and open a tab nobody can be moved in. Absent means this build
-   * has no open route, and the search page answers every activation with a sentence.
-   */
-  readonly searchHits?: SearchHitWiring;
-  /**
-   * The window's search-scope policy, when this build has one.
-   *
-   * It travels beside the opener because they answer one question together: what a
-   * search may cover, and which row of it may open. Absent, a search covers the
-   * panel's own agent and a stated widening keeps its refusal.
-   */
-  readonly searchScope?: SearchScopeWiring;
-  /** The memory page's reset backup location, when this build has one. */
-  readonly memoryResetBackup?: MemoryResetBackupHost;
-  readonly writable?: () => boolean;
-  readonly chat?: {
-    send(
-      text: string,
-      attachments?: MessageAttachments,
-    ): Promise<SendOutcome & { readonly attachmentStored?: boolean }>;
-    stop(): void;
-    readDraft(): Promise<string | null>;
-    writeDraft(text: string): Promise<void>;
-  };
-}
-
-/** Checks the conversation-only dependencies added through a conditional spread. */
-export type ConversationPageLinkDeps = Pick<
+import { createPageDirections } from "./page-directions.js";
+import { createPageLinkActions } from "./page-link-actions.js";
+import { createPageLinkChat } from "./page-link-chat.js";
+import type {
+  ConversationPageLinkDeps,
   PageLinkDeps,
-  | "draftSync"
-  | "draftActivation"
-  | "actionFence"
-  | "reloadSync"
-  | "modelSync"
-  | "writable"
-  | "commands"
->;
+  PageLinkDocument,
+  PageLinkReaders,
+} from "./page-link-contract.js";
+import { createPageLinkReload } from "./page-link-reload.js";
+import { createPageLinkWire } from "./page-link-wire.js";
+import type { PanelLink } from "./panel.js";
+import { createPanelCommandRunner } from "./panel-command-runner.js";
+import type { StatusMessage } from "./panel-messages.js";
+import { instanceSlot } from "./page-posters.js";
 
-/**
- * The two message readers this module needs, injected for the same reason.
- */
-export interface PageLinkReaders {
-  /** Read the announcement a document posts after every `boot`. */
-  readonly announcementOf: (raw: unknown) => { appVersion: string; bridgeVersion: string } | null;
-  /**
-   * Apply one display-preference message the reader validated.
-   *
-   * Two messages of one family arrive here: a document asking for the settled
-   * preference re-publishes it, and a document naming a change has it applied.
-   * The pair lands in a file this host owns through a synchronous store, while
-   * the formula switch lives in the editor's state and its write is confirmed
-   * before it is answered -- which is why the two callbacks travel with the call:
-   * the publish is what tells every open document, and the post is what answers
-   * the one that asked.
-   */
-  readonly applyDisplayPrefsChange: (
-    raw: unknown,
-    prefs: PageLinkDeps["prefs"],
-    publish: () => void,
-    post: (message: DisplayPrefsPublished) => void,
-    log: (code: string, detail?: Record<string, unknown>) => void,
-  ) => void;
-  /** Read the action a message names, when it names one. */
-  readonly actionOf: (raw: unknown) => string | null;
-}
+export type {
+  ConversationPageLinkDeps,
+  PageLinkDeps,
+  PageLinkReaders,
+} from "./page-link-contract.js";
 
 /**
  * Build one page's link.
@@ -249,9 +81,7 @@ export interface PageLinkReaders {
 export function createPageLink(
   deps: PageLinkDeps,
   readers: PageLinkReaders,
-  concrete: Parameters<PanelLink["receive"]>[0] & {
-    webview: { postMessage(message: unknown): void };
-  },
+  concrete: PageLinkDocument,
   pageId: PageId,
   instanceKey: string | null,
 ): PanelLink {
@@ -314,19 +144,6 @@ export function createPageLink(
     post,
   });
 
-  /**
-   * The reload attempts this document started, by the call id it will hear about.
-   *
-   * Per link, not per host: an attempt belongs to the document that asked for it,
-   * and this map is what lets that document's replies become the one shared state
-   * -- and what lets its teardown mark its own attempt as having no answer without
-   * touching an attempt the successor started.
-   */
-  const attempts = new Map<
-    string,
-    { readonly target: ConversationTarget; readonly token: string }
-  >();
-
   let closed = false;
 
   const pathLog = (code: string, detail?: Record<string, unknown>): void => {
@@ -336,25 +153,24 @@ export function createPageLink(
   // 1. Where frames and replies leave this host.
   //
   // Wrapped rather than used directly: the reload receipt has to be updated from
-  // the same reply the page receives, and the reply is the only place the two facts
-  // meet. Every other message goes through untouched, which keeps this wrapper a
-  // single narrow concern instead of a second outbox.
+  // the same reply the page receives, and the reply is the only place the two
+  // facts meet. Every other message goes through untouched, which keeps this
+  // wrapper a single narrow concern instead of a second outbox.
   const replies = createOutbox(post, pathLog);
+  const reload = createPageLinkReload({
+    ...(deps.reloadSync === undefined ? {} : { reloadSync: deps.reloadSync }),
+    binding: () => deps.conversation.identity,
+  });
 
   const outbox: HostOutbox = {
     postFrame: (channel, payload) => {
       replies.postFrame(channel, payload);
     },
     postReply: (callId, reply) => {
-      const attempt = attempts.get(callId);
-
-      if (attempt !== undefined) {
-        attempts.delete(callId);
-        // The receipt is published to every document showing the binding before the
-        // sender's own reply goes out, so a mirror cannot observe the reply first
-        // and the receipt second.
-        deps.reloadSync?.settle(attempt.target, attempt.token, reloadStateOf(reply));
-      }
+      // The receipt is published to every document showing the binding before the
+      // sender's own reply goes out, so a mirror cannot observe the reply first
+      // and the receipt second.
+      reload.settle(callId, reply);
 
       // The sender's draft is still settled by this reply, on its own id: the
       // receipt is a mirror-facing fact and never a substitute for the answer.
@@ -362,118 +178,59 @@ export function createPageLink(
     },
   };
 
-  // 2. The frames, subscribed before the child is ever started -- the
-  //    constraint this whole path exists for.
-  const frames = createPageFrameTap(deps.core);
-  const forwarder = createFrameForwarder({ host: frames.port, outbox, log: pathLog });
-
-  // The skills reading this document shows: one subscription per binding, read
-  // through the child's session channel and posted as its own frame. Bound on the
-  // document's announcement, released with the link.
-  const skills = connectPageAvailableSkills({ ...deps, frames, log: pathLog }, post);
-
-  // 3. The page's own messages, answered over the same core and outbox.
-  const commandPath = createCommandPath({
-    host: deps.core,
+  // 2-6. The transport channels, in the order the contract requires. Built by
+  //      `./page-link-wire.ts`, which states why each one exists and what the
+  //      subscription discipline is; this file owns where the results are used
+  //      and when they are released.
+  const wire = createPageLinkWire({
+    core: deps.core,
+    conversation: deps.conversation,
+    post,
     outbox,
+    shellLog: deps.log,
     log: pathLog,
-    authorize: (call) => authorizeReload(call, deps.conversation.identity),
-  });
-
-  // 4. The conversation feed: the identity it resolved and one page per request.
-  const conversationChannel = createConversationChannel({
-    feed: deps.conversation,
-    post,
-    log: pathLog,
-  });
-
-  // 4b. The workflow-run read. A request names no pair: the channel answers from
-  //     the binding this link confirmed, and drops an answer whose binding or
-  //     activation moved while the read was in flight. The shared read in core
-  //     owns the capability and the decoding; this link supplies the sender over
-  //     the child's command route and the document's own post function. The
-  //     activation is the one number this link already carries -- the draft
-  //     activation's generation, which a home move clears -- and a legacy build
-  //     without one treats every document as current.
-  const workflowRunsChannel = createWorkflowRunsChannel({
-    binding: () => deps.conversation.identity,
-    generation: () => deps.draftActivation?.()?.generation ?? 0,
-    read: createWorkflowExecutionsReader({
-      send: createWorkflowExecutionsSend((call) => deps.core.invoke(call)),
-    }),
-    post,
-    log: pathLog,
-  });
-
-  // 5. The session channel: the request family the page sends, carried to the
-  //    child that owns the store. Its answers come back as control frames
-  //    through the forwarder above, so this is the only new direction.
-  const sessionChannel = createPanelSessionChannel({
-    send: (payload) => deps.core.sessionRequest(payload),
-    log: deps.log,
-    // The advertisement is about a runtime, so its subscription is scoped from
-    // this link's confirmed binding rather than from what the page names.
-    identity: () => deps.conversation.identity,
-  });
-
-  // 5b. The usage read. A page asks by message kind and the child answers from
-  //     the aggregate the session store holds there; the answer travels back as
-  //     a control frame through the forwarder above.
-  const usageChannel = createUsageChannel({
-    request: (payload) => deps.core.sessionRequest(payload),
-    log: pathLog,
-  });
-
-  // A child that was replaced has an empty store, so every subscription this
-  // document holds has to be said again to the new process. The transition into
-  // `ready` is that moment; a `ready` that does not follow a start (a repeated
-  // report of the same phase) is not a new child and is not replayed.
-  let lastPhase: string | null = null;
-  const unstatus = deps.core.onStatus?.((status) => {
-    const phase = status.phase;
-    const wasReady = lastPhase === "ready";
-
-    lastPhase = phase;
-
-    if (phase !== "ready" || wasReady) return;
-
-    sessionChannel.replay();
-
-    // The child that just started has an empty usage store too, so the reading
-    // this document was drawing is not a fact about it. Asking again is what
-    // replaces it instead of leaving the previous child's numbers on screen.
-    usageChannel.replay();
-  });
-
-  // 6. The topic route. A capability rather than a selector, so it cannot ride
-  //    on the session channel above, and it names a conversation explicitly
-  //    rather than the settled one, so it cannot ride on the conversation
-  //    channel either.
-  const topicChannel = createTopicChannel({
-    invoke: (call) => deps.core.invoke(call),
-    post,
-    log: pathLog,
+    ...(deps.draftActivation === undefined ? {} : { draftActivation: deps.draftActivation }),
   });
 
   // 6b. The page directions this document owns: the search, memory, topic, dream
-  //     and schedule families, plus the conversation page's inbound pointer. Built
-  //     by `./page-directions.js`, which states the per-page rules; this link owns
-  //     where the result is used and when it is released.
-  const { searchPage, memoryPage, topicPage, dreamPage, schedulePage, revealPage, contextPage } =
-    createPageDirections({
-      pageId,
-      post,
-      invoke: (call) => deps.core.invoke(call),
-      binding: () => deps.conversation.identity,
-      onBindingChange: (listener) => deps.conversation.subscribe(listener),
-      log: pathLog,
-      ...(deps.topicSaveFile === undefined ? {} : { saveFile: deps.topicSaveFile }),
-      ...(deps.searchHits === undefined ? {} : { searchHits: deps.searchHits }),
-      ...(deps.searchScope === undefined ? {} : { searchScope: deps.searchScope }),
-      ...(deps.memoryResetBackup === undefined
-        ? {}
-        : { memoryResetBackup: deps.memoryResetBackup }),
-    });
+  //     and schedule families, plus the conversation page's inbound pointer and
+  //     the context page's quota reading. Built by `./page-directions.js`, which
+  //     states the per-page rules; this link owns where the result is used and
+  //     when it is released.
+  const {
+    searchPage,
+    memoryPage,
+    topicPage,
+    dreamPage,
+    schedulePage,
+    concurrencyPage,
+    revealPage,
+    contextPage,
+  } = createPageDirections({
+    pageId,
+    post,
+    invoke: (call) => deps.core.invoke(call),
+    binding: () => deps.conversation.identity,
+    onBindingChange: (listener) => deps.conversation.subscribe(listener),
+    // The concurrent-work page's two lists are subscriptions: the child's store
+    // holds the engine's queue and run list, and the link's own frame tap is the
+    // one subscription every reading behind it already shares.
+    sessionRequest: (payload) => deps.core.sessionRequest(payload),
+    frames: wire.frames.port,
+    // A replaced child has no subscriptions, so the page that subscribes for
+    // itself is told when a new one reaches `ready`.
+    onStatus: (listener) =>
+      deps.core.onStatus?.((status) => listener({ phase: status.phase })) ?? (() => undefined),
+    log: pathLog,
+    ...(deps.topicSaveFile === undefined ? {} : { saveFile: deps.topicSaveFile }),
+    ...(deps.searchHits === undefined ? {} : { searchHits: deps.searchHits }),
+    ...(deps.searchScope === undefined ? {} : { searchScope: deps.searchScope }),
+    ...(deps.scheduleOpen === undefined ? {} : { scheduleOpen: deps.scheduleOpen }),
+    ...(deps.memoryResetBackup === undefined ? {} : { memoryResetBackup: deps.memoryResetBackup }),
+    ...(deps.documentVisible === undefined ? {} : { visible: deps.documentVisible }),
+    ...(deps.observeSchedule === undefined ? {} : { observeSchedule: deps.observeSchedule }),
+    ...(deps.observeDream === undefined ? {} : { observeDream: deps.observeDream }),
+  });
 
   // 7. The three actions two documents can press at once, and the summarizer's
   //    channel in front of which the fence sits. Its own channel rather than the
@@ -557,136 +314,18 @@ export function createPageLink(
   deps.statusPosters.set(pageId, instanceKey, mine);
   deps.prefsPosters.set(pageId, instanceKey, post);
 
-  /**
-   * Answer a send this host will not pass to the engine.
-   *
-   * The page that minted a call id is waiting for the answer that carries it and
-   * cannot leave its `sending` state without one, so a refusal that drops the id
-   * disables the box for good. The id is therefore echoed whenever it can be read,
-   * and the reader's text is never touched here: a message that did not leave is
-   * still theirs to retry.
-   *
-   * An ask with no readable id is answered without one. That is the order-based
-   * wire this message had before ids existed; inventing an id would answer an ask
-   * the page never made.
-   *
-   * @param callId the ask this refusal answers, when it can be named
-   * @param reason the sentence the page shows the reader
-   */
-  function refuseSend(callId: string | null, reason: string): void {
-    post({
-      kind: "conversation.send.result",
-      ...(callId === null ? {} : { callId }),
-      outcome: { kind: "failed", reason },
-    });
-  }
-
-  /**
-   * Answer the chat half of the page's vocabulary.
-   *
-   * Every branch posts something: a page whose send silently produced nothing
-   * would leave the reader looking at a disabled button with no reason. That is
-   * the one failure this section exists to prevent.
-   *
-   * A refusal is a branch of its own rather than a fall-through to the rest of
-   * the vocabulary, because a send whose text cannot leave is still a send and
-   * still owes its ask an answer.
-   */
-  function chat(raw: unknown): void {
-    // The draft family answers its own messages -- including the reads it cannot
-    // pair -- before the send half reads the same message as something else.
-    if (draftChannel.receive(raw)) return;
-
-    const send = readSendRequest(raw);
-
-    if (send?.kind === "refused") {
-      refuseSend(readSendCallId(raw), send.reason);
-
-      return;
-    }
-
-    if (send?.kind === "conversation.send") {
-      // Read once, before any refusal: every answer below names the ask it
-      // settles, or the page cannot tell which send it belongs to.
-      const callId = readSendCallId(raw);
-      const answer = callId === null ? {} : { callId };
-
-      if (deps.chat === undefined) {
-        refuseSend(callId, "This build has no engine to send the message to.");
-
-        return;
-      }
-
-      if (deps.writable?.() === false) {
-        refuseSend(callId, "Focus this conversation to send its draft.");
-
-        return;
-      }
-
-      // The files are validated here, on the side that turns them into engine
-      // content. A page that sent a shape this build cannot read is refused with
-      // the same sentence an empty message gets: the text and the files are one
-      // message, so neither leaves alone.
-      let files: MessageAttachments | undefined;
-
-      if (send.attachments !== undefined) {
-        const read = readMessageAttachments({ attachments: send.attachments });
-
-        if (read === null) {
-          refuseSend(callId, "This message's attachments could not be read.");
-
-          return;
-        }
-
-        files = read;
-      }
-
-      const target = deps.conversation.identity;
-      const finish = deps.draftSync?.beginSend(target);
-
-      void deps.chat
-        .send(send.text, files)
-        .then((result) => {
-          const pair = target ?? deps.conversation.identity;
-          const outcome: SendOutcome =
-            result.kind === "failed"
-              ? { kind: "failed", reason: result.reason }
-              : { kind: result.kind };
-
-          finish?.(outcome.kind === "failed" ? null : pair);
-
-          if (!closed)
-            post({
-              kind: "conversation.send.result",
-              ...answer,
-              outcome,
-              ...(result.attachmentStored === undefined
-                ? {}
-                : { attachmentStored: result.attachmentStored }),
-            });
-        })
-        .catch(() => {
-          finish?.(null);
-          if (!closed)
-            post({
-              kind: "conversation.send.result",
-              ...answer,
-              outcome: {
-                kind: "failed",
-                reason: "The message could not be sent.",
-              },
-            });
-        });
-
-      return;
-    }
-
-    if (isKind(raw, "conversation.stop")) {
-      actions.stopTurn();
-
-      return;
-    }
-  }
+  // The chat half: send, stop and the draft the page is typing into. Built by
+  // `./page-link-chat.ts`, which states why every branch owes the page an answer.
+  const chat = createPageLinkChat({
+    post,
+    draftChannel,
+    stopTurn: () => actions.stopTurn(),
+    binding: () => deps.conversation.identity,
+    ...(deps.chat === undefined ? {} : { chat: deps.chat }),
+    ...(deps.writable === undefined ? {} : { writable: deps.writable }),
+    ...(deps.draftSync === undefined ? {} : { draftSync: deps.draftSync }),
+    isClosed: () => closed,
+  });
 
   /**
    * The command action family: the checks a run passes and the fence its answer
@@ -704,7 +343,11 @@ export function createPageLink(
     connected:
       deps.draftActivation === undefined
         ? undefined
-        : (): boolean => lastPhase === null || lastPhase === "ready",
+        : (): boolean => {
+            const phase = wire.lastPhase();
+
+            return phase === null || phase === "ready";
+          },
     writable: deps.writable,
     post,
     log: pathLog,
@@ -721,81 +364,20 @@ export function createPageLink(
           },
   });
 
-  /**
-   * Decide whether this document sends the reload it just asked for.
-   *
-   * One attempt per conversation, across every document showing it. The decision
-   * has to happen here, before the command path, because passing a losing press on
-   * and refusing it afterwards would have already sent the command -- which is the
-   * duplicate this exists to prevent.
-   *
-   * The binding is the one this link's feed resolved, never the pair the message
-   * carries: a page states what it believes it is showing, and the host replies on
-   * the binding it can vouch for.
-   *
-   * Why there is no second check on the call id
-   *   A repeated id cannot reach the command path. An attempt on the conversation
-   *   is in flight, `begin` answers `busy`, and the press is answered here before
-   *   anything is sent -- which is exactly the "never send it twice" rule. Adding
-   *   an id check would give one fact two refusals, and a reader debugging a
-   *   refused reload would have to find out which of the two said no.
-   *
-   * Why the attempt map is per link
-   *   An attempt belongs to the document that started it: this map is what lets one
-   *   document's teardown mark its own attempt as unanswered without touching the
-   *   attempt a neighbour started. A host-wide map would let either document close
-   *   the other's command.
-   *
-   * @param raw the inbound message
-   * @returns whether this message is finished with (a losing press, answered here)
-   */
-  function claimReload(raw: unknown): boolean {
-    const sync = deps.reloadSync;
-
-    if (sync === undefined) return false;
-    if (typeof raw !== "object" || raw === null) return false;
-
-    const record = raw as Record<string, unknown>;
-
-    if (record["kind"] !== "reload.invoke") return false;
-
-    const callId = record["callId"];
-
-    // A message with no usable id is the command path's to refuse: it has its own
-    // wording for a malformed intent, and answering one here would mean two readers
-    // of the same message disagreeing about which ids are usable.
-    if (typeof callId !== "string" || callId === "") return false;
-
-    const target = deps.conversation.identity;
-
-    // No confirmed binding means no attempt: the command path refuses this on its
-    // own, with the sentence that says the target could not be checked.
-    if (target === null) return false;
-
-    const begun = sync.begin(target);
-
-    if (begun.kind === "busy") {
-      outbox.postReply(callId, {
-        ok: false,
-        code: "REJECTED",
-        detail: "a reload of this conversation is already running",
-      });
-
-      return true;
-    }
-
-    attempts.set(callId, { target, token: begun.token });
-
-    return false;
-  }
-
   const handle: PanelLink = {
     receive(raw: unknown): void {
       // The reload intent is intercepted before the command path sees it, because
       // the single-flight rule has to decide whether this document sends at all.
       // A press that loses that decision must not reach the command path: letting
-      // it through and refusing afterwards would have already sent the command.
-      if (claimReload(raw)) return;
+      // it through and refusing afterwards would have already sent the command --
+      // which is the duplicate `./page-link-reload.ts` exists to prevent.
+      const reloadClaim = reload.claim(raw);
+
+      if (reloadClaim.kind === "busy") {
+        outbox.postReply(reloadClaim.callId, reloadClaim.reply);
+
+        return;
+      }
 
       // The command action family decides its own refusal: a document that asked
       // for an action this link cannot vouch for is answered here, before the
@@ -805,7 +387,7 @@ export function createPageLink(
       // The command path answers `ignored` for the message families it does not
       // own instead of refusing them, which is what leaves the rest to the
       // dispatch below.
-      commandPath.receive(raw);
+      wire.commandPath.receive(raw);
 
       // A document announces itself after every `boot`, and the answer has to
       // come from the process that owns the bridge version. Without this the
@@ -821,12 +403,12 @@ export function createPageLink(
         // to the page's own subscription: the advertisement has to exist before
         // the page asks for it, or a second document of the same conversation
         // would open on "unknown" until something clicked.
-        sessionChannel.declareReloadInterest();
+        wire.sessionChannel.declareReloadInterest();
 
         // A document that just spoke is the one thing a publish is sure to
         // reach: first load, reload and reveal all arrive here.
         deps.publishDisplayPrefs();
-        conversationChannel.publish();
+        wire.conversationChannel.publish();
 
         // The state after the pair it is filed under: a document that hears the
         // skills before it knows which conversation it shows would have to hold
@@ -834,7 +416,7 @@ export function createPageLink(
         // and the host does not repeat it until something changes, so the order
         // is what keeps the first frame from arriving behind the binding it
         // cannot be read without.
-        skills.bind();
+        wire.skills.bind();
 
         // The scope this page reads under, said again for the same reason: a
         // document that reloaded never heard the first statement, and the
@@ -842,6 +424,8 @@ export function createPageLink(
         memoryPage?.publishBinding();
         dreamPage?.publishBinding();
         schedulePage?.publishBinding();
+        concurrencyPage?.publishBinding();
+        concurrencyPage?.publishBinding();
       }
 
       // The one family here that changes what this host stores. The pair lands in
@@ -850,23 +434,23 @@ export function createPageLink(
       readers.applyDisplayPrefsChange(raw, deps.prefs, deps.publishDisplayPrefs, post, pathLog);
 
       // A page asks for its conversation's history; the channel answers its kind.
-      conversationChannel.receive(raw);
+      wire.conversationChannel.receive(raw);
 
       // A page asks for its conversation's retained workflow runs -- the footer
       // strip's reading. The request names no pair, so this answer is about the
       // binding above and nothing else.
-      workflowRunsChannel.receive(raw);
+      wire.workflowRunsChannel.receive(raw);
 
       // A page asks for session state it is not being pushed: the request goes to
       // the child, and the answer comes back as a frame through the forwarder.
-      sessionChannel.receive(raw);
+      wire.sessionChannel.receive(raw);
 
       // A page asks for one agent's usage, which the child's session store holds.
-      usageChannel.receive(raw);
+      wire.usageChannel.receive(raw);
 
       // A page asks for one conversation's topic boundaries: a capability's
       // answer, which only this process may name.
-      topicChannel.receive(raw);
+      wire.topicChannel.receive(raw);
 
       // The search page's requests and opens. Only that page built the link, so
       // every other document hands this to `null` and nothing changes.
@@ -891,6 +475,15 @@ export function createPageLink(
       // The schedule page's reads and writes. Only that page built the link, so
       // every other document hands this to `null` and nothing changes.
       schedulePage?.receive(raw);
+
+      // The concurrent-work page's readings, its one write and its transcript
+      // read. Only that page built the link, so every other document hands this
+      // to `null` and nothing changes.
+      concurrencyPage?.receive(raw);
+
+      // The context page's plan quota and memory statistics. Only that page built
+      // the link, so every other document hands this to `null` and nothing
+      // changes.
       contextPage?.receive(raw);
 
       // A page asks to compact a conversation: prepare, then commit or cancel.
@@ -924,14 +517,9 @@ export function createPageLink(
       void draftConsumption?.close();
       unreload?.();
 
-      // This document's own in-flight attempts, and only those: it is the link that
-      // carried them that is gone, so nothing will ever answer them. A successor's
-      // attempt has a different token and is therefore untouched.
-      for (const attempt of attempts.values()) {
-        deps.reloadSync?.fail(attempt.target, attempt.token);
-      }
-
-      attempts.clear();
+      // This document's own in-flight reload attempts, and only those: it is the
+      // link that carried them that is gone, so nothing will ever answer them.
+      reload.failAll();
 
       // The actions this document started have no document left to hear their
       // answers, so the ids are dropped rather than left to refuse a later ask
@@ -954,13 +542,7 @@ export function createPageLink(
       deps.statusPosters.drop(pageId, instanceKey, mine);
       deps.prefsPosters.drop(pageId, instanceKey, post);
 
-      skills.dispose();
-      forwarder.dispose();
-      commandPath.dispose();
-      conversationChannel.dispose();
-      workflowRunsChannel.dispose();
-      unstatus?.();
-      sessionChannel.dispose();
+      wire.dispose();
       modelChannel?.dispose();
       contextPendingChannel.dispose();
       contextLimitChannel.dispose();
@@ -969,7 +551,13 @@ export function createPageLink(
       topicPage?.dispose();
       dreamPage?.dispose();
       schedulePage?.dispose();
+      concurrencyPage?.dispose();
+
+      // The context page's own reading, released like every other direction: the
+      // quota and statistics channels hold subscriptions a closed document must
+      // not keep alive.
       contextPage?.dispose();
+
       revealPage?.dispose();
       actions.compaction.dispose();
     },
@@ -993,6 +581,7 @@ export function createPageLink(
   memoryPage?.publishBinding();
   dreamPage?.publishBinding();
   schedulePage?.publishBinding();
+  concurrencyPage?.publishBinding();
 
   return handle;
 }

@@ -73,6 +73,15 @@ export interface ControllerStartDeps {
   readonly postStatus: (message: StatusMessage) => void;
   /** The last status any panel was told, re-posted when a picker is dismissed. */
   readonly lastStatus: () => StatusMessage | null;
+  /**
+   * Classify the claim of the home a start is about to use, before it is used.
+   *
+   * A start that replaces a stale claim is a recovery rather than an ordinary
+   * start, and only a read taken before the start can say which it was. Absent
+   * when this build has no takeover flow; a rejection is logged here and never
+   * refuses the start.
+   */
+  readonly noteStart?: (home: string) => Promise<void>;
 }
 
 /** The entry points the assembly uses. */
@@ -273,6 +282,18 @@ export function createControllerStart(deps: ControllerStartDeps): ControllerStar
       log.event("HOST_START_AFTER_CLOSE", {});
 
       return false;
+    }
+
+    // The claim is read before the start because the start replaces it: a stale
+    // one is a recovery the reader should hear about once, and a live one is a
+    // refusal the start is about to report. A read that fails is the reader's
+    // dashboard, not the start's: the fork still runs.
+    if (deps.noteStart !== undefined) {
+      try {
+        await deps.noteStart(home);
+      } catch (error) {
+        log.failure("HOST_START_RECOVERY_FAILED", error);
+      }
     }
 
     const init: CoreHostInit = {

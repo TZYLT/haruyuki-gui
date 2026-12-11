@@ -573,6 +573,9 @@ export function createRig(options: RigOptions = {}): Rig {
       throw new Error("the workspace surfaces do not inspect homes");
     },
     selectHome: async () => ({ kind: "kept", reason: "not-configured", home }),
+    // The workspace surfaces never ask for a takeover; a case that did would
+    // read this refusal rather than reaching for another process.
+    takeOverHome: async () => ({ kind: "kept", reason: "not-configured", home }),
     close: async (): Promise<void> => undefined,
     workspace: runtime,
     loadedHomePath: () => loadedHome?.promise ?? Promise.resolve(options.loadedHome ?? home),

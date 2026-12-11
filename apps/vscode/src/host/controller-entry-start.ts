@@ -77,6 +77,14 @@ export interface EntryStartDeps {
   readonly isClosed: () => boolean;
   /** A started or stopped child changes what the window shows. */
   readonly notifyWorkspace: () => void;
+  /**
+   * Read the claim of the home a start is about to use, before it is used.
+   *
+   * The stale-recovery notice needs the claim the start replaces, and the start
+   * path cannot see it afterwards. Absent when this build has no takeover flow;
+   * a rejection is logged by the caller and never refuses the start.
+   */
+  readonly noteStart?: (home: string) => Promise<void>;
 }
 
 /** The two entry points and the snapshot built over them. */
@@ -119,6 +127,7 @@ export function createEntryStart(deps: EntryStartDeps): EntryStart {
     nextGeneration: deps.nextGeneration,
     postStatus: deps.postStatus,
     lastStatus: deps.lastStatus,
+    ...(deps.noteStart === undefined ? {} : { noteStart: deps.noteStart }),
   });
 
   function startForEntry(retry = false): Promise<void> {

@@ -29,12 +29,28 @@ import {
   type HomeTakeoverPrompt,
   type HomeTakeoverChoice,
   type HomeTakeoverConfirmation,
+  type HomeTakeoverTranslate,
   type StaleRecoveryNotice,
 } from "../takeover-home.js";
 
 const HOME = "/Users/example/Haruyuki";
 const STARTED_AT = Date.UTC(2026, 0, 2, 3, 4, 5);
 const HEARTBEAT_AT = STARTED_AT + 30_000;
+
+/**
+ * A translator that answers only the keys a case names.
+ *
+ * The shared catalogue's keys are the ones a locale lands, so a case overrides
+ * exactly the sentence it asserts and leaves every other key to the module's
+ * English default -- which is also how a locale that carries half the keys
+ * behaves.
+ *
+ * @param overrides the sentences this case translates
+ * @returns the translator the flow takes
+ */
+function translateFrom(overrides: Partial<Record<string, string>>): HomeTakeoverTranslate {
+  return (key) => overrides[key];
+}
 
 /** The claim under test; every field can be replaced per case. */
 function holderOf(overrides: Partial<HomeLockHolder> = {}): HomeLockHolder {
@@ -251,10 +267,12 @@ describe("the takeover flow", () => {
     const run = harness({ answers: ["take-over"], confirmations: [true], result: refused });
     const flow = createHomeTakeoverFlow(run.deps);
 
+    // The core's prose is the log's; the reader reads the sentence for the
+    // reason, which is the catalogue's key for this refusal.
     await expect(flow.request(HOME)).resolves.toEqual({
       outcome: "refused",
       code: "identity-not-proven",
-      detail: refused.detail,
+      detail: HOME_TAKEOVER_EN["error.runtimeHomeTakeOverIdentity"],
       home: HOME,
     });
     expect(run.events).toEqual([]);
@@ -276,7 +294,7 @@ describe("the blind-stop refusals", () => {
     expect(outcome).toEqual({
       outcome: "unavailable",
       code: "no-engine-pid",
-      detail: HOME_TAKEOVER_EN["host.takeover.blocked.noEnginePid"],
+      detail: HOME_TAKEOVER_EN["error.runtimeHomeTakeOverNoEngine"],
       home: HOME,
     });
   });
@@ -369,5 +387,157 @@ describe("the stale recovery notice", () => {
     expect(flow.noteStart(inspectionOf(null))).toBe("normal-start");
     expect(flow.noteStart(inspectionOf(holderOf({ stale: false })))).toBe("normal-start");
     expect(run.notices).toEqual([]);
+  });
+});
+
+describe("reading the lost home", () => {
+  it("reports the disconnected state when the claim names another host", async () => {
+    const run = harness({ holder: holderOf({ shell: "vscode", hostPid: 999, stale: false }) });
+    const flow = createHomeTakeoverFlow(run.deps);
+
+    const prompt = await flow.describeTakenOver({ wasServing: true, ownHostPid: 1200, home: HOME });
+
+    expect(prompt).not.toBeNull();
+    expect(prompt?.title).toBe(HOME_TAKEOVER_EN["error.runtimeHomeTakenOver"]);
+    // The facts name the holder that replaced this window, not this window.
+    expect(prompt?.fields.map((field) => field.value)).toContain("999");
+  });
+
+  it("answers nothing when this window still owns the claim or was not serving", async () => {
+    const run = harness({ holder: holderOf({ hostPid: 1200, stale: false }) });
+    const flow = createHomeTakeoverFlow(run.deps);
+
+    await expect(
+      flow.describeTakenOver({ wasServing: true, ownHostPid: 1200, home: HOME }),
+    ).resolves.toBeNull();
+    await expect(
+      flow.describeTakenOver({ wasServing: false, ownHostPid: 999, home: HOME }),
+    ).resolves.toBeNull();
+  });
+
+  it("answers nothing when the claim cannot be read, and says why in the log", async () => {
+    const codes: string[] = [];
+    const run = harness();
+    const deps: HomeTakeoverFlowDeps = {
+      ...run.deps,
+      inspect: async () => {
+        throw new Error("the lock directory could not be opened");
+      },
+      log: (code) => {
+        codes.push(code);
+      },
+    };
+
+    await expect(
+      createHomeTakeoverFlow(deps).describeTakenOver({
+        wasServing: true,
+        ownHostPid: 999,
+        home: HOME,
+      }),
+    ).resolves.toBeNull();
+    expect(codes).toEqual(["HOME_TAKEOVER_INSPECT_FAILED"]);
+  });
+
+  it("resolves the disconnected copy through the injected translator", async () => {
+    const run = harness({ holder: holderOf({ shell: "vscode", hostPid: 999, stale: false }) });
+    const deps: HomeTakeoverFlowDeps = {
+      ...run.deps,
+      translate: translateFrom({
+        "error.runtimeHomeTakenOver": "另一个窗口接管了这个目录",
+        "error.runtimeHomeTakenOverDetail": "本窗口已断开与引擎的连接。",
+        "error.runtimeHomeReconnect": "重新连接",
+      }),
+    };
+
+    const prompt = await createHomeTakeoverFlow(deps).describeTakenOver({
+      wasServing: true,
+      ownHostPid: 1200,
+      home: HOME,
+    });
+
+    expect(prompt?.title).toBe("另一个窗口接管了这个目录");
+    expect(prompt?.detail).toBe("本窗口已断开与引擎的连接。");
+    expect(prompt?.actions.reconnect).toBe("重新连接");
+    // A key the translator does not resolve keeps the module's English default.
+    expect(prompt?.actions.choose).toBe(HOME_TAKEOVER_EN["error.runtimeHomeChooseOther"]);
+  });
+
+  it("draws a shared catalogue key for the question's buttons and impact", () => {
+    const prompt = takeoverPromptOf(
+      inspectionOf(holderOf()),
+      translateFrom({
+        "error.runtimeHomeTakeOver": "接管引擎目录",
+        "error.runtimeHomeTakeOverImpact": "接管会中断另一个窗口正在进行的回答。",
+        "error.runtimeHomeChooseOther": "选择别的目录",
+        "error.runtimeHomeTakeOverCancel": "不了",
+      }),
+    );
+
+    expect(prompt?.buttons.takeOver).toBe("接管引擎目录");
+    expect(prompt?.impact).toBe("接管会中断另一个窗口正在进行的回答。");
+    expect(prompt?.detail).toContain("接管会中断另一个窗口正在进行的回答。");
+    expect(prompt?.buttons.choose).toBe("选择别的目录");
+    expect(prompt?.buttons.cancel).toBe("不了");
+    // The holder labels are this module's own keys, so they stay English.
+    expect(prompt?.fields[0]?.label).toBe(HOME_TAKEOVER_EN["host.takeover.field.shell"]);
+  });
+
+  it("draws the shared key for a withheld takeover's reason", () => {
+    const prompt = takeoverPromptOf(
+      inspectionOf(holderWithoutEngine()),
+      translateFrom({ "error.runtimeHomeTakeOverNoEngine": "没有可以停止的引擎进程。" }),
+    );
+
+    expect(prompt?.blockedReason).toBe("没有可以停止的引擎进程。");
+    expect(prompt?.detail).toContain("没有可以停止的引擎进程。");
+  });
+
+  it("shows the shared key's sentence in the second question", async () => {
+    const run = harness({ answers: ["take-over"], confirmations: [false] });
+    const deps: HomeTakeoverFlowDeps = {
+      ...run.deps,
+      translate: translateFrom({
+        "error.runtimeHomeTakeOverTitle": "要停掉另一个引擎吗？",
+        "error.runtimeHomeTakeOverConfirm": "停止并接管",
+        "error.runtimeHomeTakeOverCancel": "取消",
+      }),
+    };
+
+    await createHomeTakeoverFlow(deps).request(HOME);
+
+    expect(run.confirmations[0]?.title).toBe("要停掉另一个引擎吗？");
+    expect(run.confirmations[0]?.accept).toBe("停止并接管");
+    expect(run.confirmations[0]?.cancel).toBe("取消");
+    // The confirmation's own two sentences are this module's keys.
+    expect(run.confirmations[0]?.detail).toContain(
+      HOME_TAKEOVER_EN["host.takeover.confirm.message"].replace("{enginePid}", "4300"),
+    );
+  });
+
+  it("names a failed stop with the shared key and logs the core's prose", async () => {
+    const failed: TakeoverResult = {
+      outcome: "kill-failed",
+      code: "kill-failed",
+      detail: "terminate 4300 failed: EPERM",
+      enginePid: 4300,
+      decision: null,
+      evidence: null,
+    };
+    const codes: string[] = [];
+    const run = harness({ answers: ["take-over"], confirmations: [true], result: failed });
+    const deps: HomeTakeoverFlowDeps = {
+      ...run.deps,
+      log: (code) => {
+        codes.push(code);
+      },
+      translate: translateFrom({ "error.runtimeHomeTakeOverKillFailed": "没能停止引擎进程。" }),
+    };
+
+    await expect(createHomeTakeoverFlow(deps).request(HOME)).resolves.toEqual({
+      outcome: "kill-failed",
+      detail: "没能停止引擎进程。",
+      home: HOME,
+    });
+    expect(codes).toEqual(["HOME_TAKEOVER_REFUSED"]);
   });
 });

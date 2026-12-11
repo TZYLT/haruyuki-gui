@@ -7,9 +7,14 @@
  * pulling in the other.
  */
 
-import type { CommandCall, CommandReply, ConversationListPage } from "@haruyuki/core";
+import type {
+  CommandCall,
+  CommandReply,
+  ConversationListPage,
+  ScheduleTaskView,
+} from "@haruyuki/core";
 import type { HomeDiscovery, HomeRefusal } from "@haruyuki/core/engine";
-import type { PageId } from "@haruyuki/ui";
+import type { DreamStatusView, PageId } from "@haruyuki/ui";
 
 import type { CoreHost, FrameListener } from "./core-host.js";
 import type { EngineResolution } from "./engine-source.js";
@@ -18,6 +23,7 @@ import type { ShellLog } from "./log.js";
 import type { PanelHost, PanelLinkFactory } from "./panel.js";
 import type { PanelPrefsStore } from "./prefs.js";
 import type { StatusBar, StatusState } from "./status.js";
+import type { HomeTakeoverFlow, TakenOverPrompt } from "./takeover-home.js";
 import type { SettingsNativeSettingKey } from "../shared/settings-panel.js";
 import type { PanelCommandDispatch } from "../shared/panel-command-messages.js";
 
@@ -187,6 +193,40 @@ export interface ControllerOptions {
    */
   readonly onAction?: (action: string) => void;
   readonly conversationCommands?: () => PanelCommandDispatch | undefined;
+  /**
+   * The notification half's pull-only feeds, when this build raises notices.
+   *
+   * The schedule page reads its listing and the dream page reads its status when
+   * their own directions are asked for, and nothing polls either. Those reads are
+   * the only place a failed run or a finished dream is proved, so the pages hand
+   * them to whatever the composition root binds here -- without knowing it is the
+   * notification wiring rather than a test double.
+   */
+  readonly notificationFeeds?: {
+    readonly schedule?: (tasks: readonly ScheduleTaskView[]) => void;
+    readonly dream?: (
+      status: DreamStatusView | null,
+      scope: { readonly agentId: string | null; readonly conversationId: string | null },
+      visible: boolean,
+    ) => void;
+  };
+  /**
+   * The takeover question and the stop behind it, when this build has dialogs.
+   *
+   * Built by the entry rather than here, because the two questions are modals and
+   * the composition root binds no editor API. Absent means this build cannot
+   * offer a takeover: the conflict question is never asked, and the home cursor
+   * answers `not-configured` rather than reaching for another process.
+   */
+  readonly homeTakeover?: HomeTakeoverFlow;
+  /**
+   * Tell the reader that another shell took this window's home.
+   *
+   * A notice, not a question: the engine is already gone and the panel is already
+   * drawing the disconnected state. The entry owns it because it is the editor's
+   * own message box; absent means the takeover is only recorded in the log.
+   */
+  readonly notifyHomeTakenOver?: (prompt: TakenOverPrompt) => void;
   /** Test seam: the pipe to the child. Defaults to the real forked child. */
   readonly core?: CoreHost;
 }
@@ -211,6 +251,41 @@ export type HomeSelectionOutcome =
       readonly home: string;
       /** The child's sentence when the reason is `start-failed`. */
       readonly detail?: string;
+    };
+
+/** Why a confirmed takeover of a held home did not end in a started child. */
+export type HomeTakeoverRefusal =
+  | "closed"
+  | "busy"
+  | "not-configured"
+  | "not-current"
+  | "cancelled"
+  | "choose-directory"
+  | "no-holder"
+  | "refused"
+  | "kill-failed"
+  | "start-failed";
+
+/** What confirming a takeover of a held home did. */
+export type HomeTakeoverResult =
+  | {
+      readonly kind: "started";
+      /** The home the new child serves: the one the takeover freed. */
+      readonly home: string;
+      /** The engine process the takeover stopped, when it named one. */
+      readonly enginePid: number | null;
+      /** Whether the claim read before the takeover was stale. */
+      readonly staleRecovery: boolean;
+    }
+  | {
+      readonly kind: "kept";
+      readonly reason: HomeTakeoverRefusal;
+      /** The home still active after the attempt. */
+      readonly home: string;
+      /** The refusal sentence from the takeover flow or the start path. */
+      readonly detail?: string;
+      /** The takeover flow's stable refusal code, when it produced one. */
+      readonly code?: string;
     };
 
 /**
@@ -245,6 +320,20 @@ export interface WorkspaceRuntime {
 export interface WorkspaceController extends Controller {
   readonly workspace: WorkspaceRuntime;
   loadedHomePath(): Promise<string>;
+  /**
+   * Confirm and perform a takeover of the home another process holds, then start
+   * there.
+   *
+   * The question, the second confirmation and the evidence-gated stop belong to
+   * the takeover flow the entry built; this is only the verb an entry point calls
+   * once the reader asked for one. Only the home this window would serve next is
+   * a candidate: freeing any other directory would stop a process for a home this
+   * window is not about to use, and that is refused as `not-current`.
+   *
+   * @param home the absolute home the reader wants to use
+   * @returns whether a child started there, and why it did not
+   */
+  takeOverHome(home: string): Promise<HomeTakeoverResult>;
   panelHost(): PanelHost;
   openConversationSettings(home: string, agentId: string, conversationId: string): void;
 }

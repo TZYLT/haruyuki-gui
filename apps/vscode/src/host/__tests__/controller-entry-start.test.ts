@@ -117,7 +117,7 @@ function gate(
       canNotify: false,
       canPopout: false,
       canFloat: false,
-      canOpenExternal: false,
+      canOpenExternal: true,
       canPickFiles: false,
       canReadDroppedFiles: false,
     },

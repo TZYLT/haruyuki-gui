@@ -15,6 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  concurrencyPage,
   contextPage,
   conversationPage,
   dreamPage,
@@ -41,6 +42,7 @@ const DRAWABLE_IDS = [
   "memory",
   "topics",
   "dream",
+  "concurrency",
 ] as const;
 
 describe("createRegistry", () => {
@@ -90,7 +92,7 @@ describe("createRegistry", () => {
     const second = createRegistry();
 
     expect(second).toBe(first);
-    expect(second.list()).toHaveLength(9);
+    expect(second.list()).toHaveLength(10);
   });
 
   it("mounts the search page through the panel's own container", () => {
@@ -133,6 +135,22 @@ describe("createRegistry", () => {
     expect(registered?.component).not.toBe(topicsPage.component);
   });
 
+  it("mounts the concurrent-work page through the panel's own container", () => {
+    // The shared definition mounts the body with an injection it is handed and
+    // none is supplied, which would draw the catalogue's "nothing to read" state
+    // over the page whose purpose is the conversation's queue and its runs. This
+    // panel supplies the channel, so the registry must hand out the wrapper while
+    // keeping the shared id and title. The instance rule is the registry's own
+    // default here: the shared definition states none, and a wrapper may not
+    // invent one.
+    const registered = createRegistry().get("concurrency");
+
+    expect(registered?.id).toBe(concurrencyPage.id);
+    expect(registered?.titleKey).toBe(concurrencyPage.titleKey);
+    expect(registered?.allowMultiple).toBe(true);
+    expect(registered?.component).not.toBe(concurrencyPage.component);
+  });
+
   it("stays inside the frozen page catalogue", () => {
     expect(unknownPageDefinitions(createRegistry())).toEqual([]);
 
@@ -161,6 +179,7 @@ describe("createRegistry", () => {
     expect(registry.get("dream")?.id).toBe(dreamPage.id);
     expect(registry.get("search")?.id).toBe(searchPage.id);
     expect(registry.get("schedule")?.id).toBe(schedulePage.id);
+    expect(registry.get("concurrency")?.id).toBe(concurrencyPage.id);
   });
 
   it("hands out a registry whose entries the caller cannot reorder", () => {
@@ -170,6 +189,6 @@ describe("createRegistry", () => {
 
     // A copy per call: the order the page picker reads is the registry's, not a
     // caller's array.
-    expect(createRegistry().list()).toHaveLength(9);
+    expect(createRegistry().list()).toHaveLength(10);
   });
 });

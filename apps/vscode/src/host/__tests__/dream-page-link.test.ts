@@ -75,6 +75,8 @@ interface Harness {
   readonly calls: CommandCall[];
   readonly invoke: ReturnType<typeof vi.fn>;
   readonly log: ReturnType<typeof vi.fn>;
+  /** Every status the link handed to the notification half, with its scope. */
+  readonly observed: { readonly status: unknown; readonly scope: unknown }[];
   /** Replace the binding the link reads on the next request. */
   bind(pair: typeof PAIR | null): void;
   /** Settle on a pair the way the conversation feed announces one. */
@@ -90,6 +92,7 @@ interface Harness {
 function harness(options: { readonly reply?: (call: CommandCall) => CommandReply } = {}): Harness {
   const posted: Record<string, unknown>[] = [];
   const calls: CommandCall[] = [];
+  const observed: { readonly status: unknown; readonly scope: unknown }[] = [];
   const watchers = new Set<() => void>();
   let pair: typeof PAIR | null = PAIR;
 
@@ -114,6 +117,9 @@ function harness(options: { readonly reply?: (call: CommandCall) => CommandReply
         watchers.delete(listener);
       };
     },
+    observeStatus: (status, scope) => {
+      observed.push({ status, scope });
+    },
     log,
   });
 
@@ -123,6 +129,7 @@ function harness(options: { readonly reply?: (call: CommandCall) => CommandReply
     calls,
     invoke,
     log,
+    observed,
     bind(next): void {
       pair = next;
     },
@@ -921,5 +928,50 @@ describe("the dream page's binding announcements", () => {
 
     expect(test.posted).toHaveLength(0);
     expect(test.invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("the dream page's notification feed", () => {
+  it("hands a status reading to the notification half with the confirmed pair", async () => {
+    const test = harness();
+
+    test.link.receive({ kind: "dream.page.read", requestId: "read-1", reading: "status" });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.observed).toEqual([
+      {
+        status: { enabled: true, running: null, nextEligibleAt: null, lastRun: null },
+        scope: { agentId: PAIR.agentId, conversationId: PAIR.conversationId },
+      },
+    ]);
+  });
+
+  it("hands nothing over for a settings or note read", async () => {
+    const test = harness();
+
+    test.link.receive({ kind: "dream.page.read", requestId: "read-1", reading: "settings" });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.observed).toEqual([]);
+  });
+
+  it("hands nothing over when the reading failed", async () => {
+    const test = harness({
+      reply: () => ({ ok: false, code: "REJECTED", detail: "no dream port" }),
+    });
+
+    test.link.receive({ kind: "dream.page.read", requestId: "read-1", reading: "status" });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.observed).toEqual([]);
   });
 });

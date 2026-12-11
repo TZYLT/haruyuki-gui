@@ -104,6 +104,8 @@ interface Harness {
   readonly posted: Record<string, unknown>[];
   readonly calls: CommandCall[];
   readonly log: ReturnType<typeof vi.fn>;
+  /** Every successful listing the link handed to the notification half. */
+  readonly observed: readonly (readonly unknown[])[];
   /** Replace the pair the link reads on the next request. */
   bind(pair: typeof PAIR | null): void;
   /** Fire the feed settlement the link subscribed to, as the feed would. */
@@ -147,6 +149,7 @@ function harness(
 ): Harness {
   const posted: Record<string, unknown>[] = [];
   const calls: CommandCall[] = [];
+  const observed: unknown[][] = [];
   let pair: typeof PAIR | null = options.pair === undefined ? PAIR : options.pair;
   let listener: (() => void) | null = null;
 
@@ -171,6 +174,9 @@ function harness(
         listener = null;
       };
     },
+    observe: (tasks) => {
+      observed.push([...tasks]);
+    },
     log,
   });
 
@@ -179,6 +185,7 @@ function harness(
     posted,
     calls,
     log,
+    observed,
     bind(next): void {
       pair = next;
     },
@@ -895,5 +902,30 @@ describe("the schedule page's edit direction", () => {
         catchUp: true,
       },
     });
+  });
+});
+
+describe("the schedule page's notification feed", () => {
+  it("hands a successful listing to the notification half as the engine reported it", async () => {
+    const test = harness();
+
+    test.link.receive(request());
+
+    await waitForAnswers(test, 1);
+
+    expect(test.observed).toHaveLength(1);
+    expect(test.observed[0]?.map((task) => (task as { id: string }).id)).toEqual(["task-1"]);
+  });
+
+  it("hands nothing over when the listing failed", async () => {
+    const test = harness({
+      reply: () => refused("the schedule store is unavailable"),
+    });
+
+    test.link.receive(request());
+
+    await waitForAnswers(test, 1);
+
+    expect(test.observed).toEqual([]);
   });
 });

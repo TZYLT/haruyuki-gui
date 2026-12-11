@@ -25,15 +25,17 @@
  * pointer channel, attaches nothing.
  */
 
-import type { CommandCall, CommandReply } from "@haruyuki/core";
-import type { PageId } from "@haruyuki/ui";
+import type { CommandCall, CommandReply, ScheduleTaskView } from "@haruyuki/core";
+import type { DreamStatusView, PageId } from "@haruyuki/ui";
 
 import type { ConversationRevealDocument } from "./conversation-reveal.js";
-import type { TrustedBinding } from "./command-path.js";
-import { createDreamPageLink, type DreamPageLink } from "./dream-page-link.js";
+import type { FramePort, TrustedBinding } from "./command-path.js";
+import { createConcurrencyPageLink, type ConcurrencyPageLink } from "./concurrency-page-link.js";
+import { createDreamPageLink, type DreamPageLink, type DreamPageScope } from "./dream-page-link.js";
 import { createMemoryPageLink, type MemoryPageLink } from "./memory-page-link.js";
 import { createQuotaPageLink, type QuotaPageLink } from "./quota-page-link.js";
 import { createSchedulePageLink, type SchedulePageLink } from "./schedule-page-link.js";
+import type { ScheduleRunOpenPorts } from "./schedule-run-open.js";
 import { openSearchHit } from "./search-hit-open.js";
 import type { SearchHitWiring } from "./search-hit-wiring.js";
 import type { SearchScopeWiring } from "./search-scope-wiring.js";
@@ -68,8 +70,75 @@ export interface PageDirectionsDeps {
   readonly searchHits?: SearchHitWiring;
   /** The window's search-scope policy, when this build has one. */
   readonly searchScope?: SearchScopeWiring;
+  /**
+   * The run-history panel's "open that run" destinations, when this build opens
+   * one.
+   *
+   * One value rather than three ports: the two destinations and the agent the
+   * window shows are one decision -- a hidden record may only open where that
+   * agent's read-only reader is, and a conversation opens only through the one
+   * panel verb this window has. Absent means the schedule page draws no open
+   * control for a recorded run.
+   */
+  readonly scheduleOpen?: ScheduleRunOpenPorts;
   /** The memory page's reset backup location, when this build has one. */
   readonly memoryResetBackup?: MemoryResetBackupHost;
+  /**
+   * Carry one session request to the child, when this build has a route.
+   *
+   * The concurrent-work page reads its two lists by subscribing: the child's
+   * session store is the only side that holds the engine's queue and run list,
+   * and a subscription is how a page is told about a movement nobody asked for.
+   * Absent leaves that page's direction unbuilt, and the page draws its
+   * "nothing to read" state rather than a wait nothing can end.
+   */
+  readonly sessionRequest?: (payload: string) => boolean;
+  /**
+   * The link's shared frame subscription, when it has one.
+   *
+   * The same tap every other reading behind it uses: the concurrent-work page
+   * reads its own selector answers and the engine's departure frames from the
+   * one subscription the link already took before the child was started.
+   */
+  readonly frames?: Pick<FramePort, "onFrame">;
+  /**
+   * Observe the child's phases, when the window can report them.
+   *
+   * A restarted child has an empty subscription table, so the concurrent-work
+   * page's three selectors have to be said again to it. The transition into
+   * `ready` is that moment, and this link is the only one that subscribes for
+   * itself rather than through the panel's session channel.
+   */
+  readonly onStatus?: (listener: (status: { readonly phase: string }) => void) => () => void;
+  /**
+   * Whether this document is on screen, when the window can say.
+   *
+   * Read by the dream page's notification feed: a completion the reader is
+   * already looking at is recorded and not announced. Absent means "not known",
+   * which is treated as not visible.
+   */
+  readonly visible?: () => boolean;
+  /**
+   * Feed one successful schedule listing to the notification half.
+   *
+   * The schedule page reads on demand and nothing polls it, so the listing that
+   * just completed is the only reading that can prove a failed run. Absent means
+   * this build raises no notices for schedule runs.
+   */
+  readonly observeSchedule?: (tasks: readonly ScheduleTaskView[]) => void;
+  /**
+   * Feed one dream status reading to the notification half, with the visibility
+   * the document reported.
+   *
+   * Same rule as {@link observeSchedule}: the dream page reads its status when
+   * its direction is asked for, and that read is what proves a completion.
+   * Absent means this build raises no notices for dream runs.
+   */
+  readonly observeDream?: (
+    status: DreamStatusView | null,
+    scope: DreamPageScope,
+    visible: boolean,
+  ) => void;
   /** Diagnostic sink. */
   readonly log: PageDirectionLog;
 }
@@ -86,6 +155,8 @@ export interface PageDirections {
   readonly dreamPage: DreamPageLink | null;
   /** The schedule page's reads and writes. */
   readonly schedulePage: SchedulePageLink | null;
+  /** The concurrent-work page's readings, its one write and its transcript read. */
+  readonly concurrencyPage: ConcurrencyPageLink | null;
   /** The conversation page's inbound message pointer. */
   readonly revealPage: ConversationRevealDocument | null;
   /** The context page's plan quota and memory statistics. */
@@ -185,18 +256,42 @@ export function createPageDirections(deps: PageDirectionsDeps): PageDirections {
 
   // The dream page's own direction: its frames are the page's own family, and a
   // conversation page handing one here would read or write a dream state nobody
-  // asked for.
+  // asked for. The status reading is offered to the notification half on the way
+  // out, stamped with the visibility this document reported.
   const dreamPage: DreamPageLink | null =
     pageId === "dream"
-      ? createDreamPageLink({ post, invoke, binding, onBindingChange, log })
+      ? createDreamPageLink({
+          post,
+          invoke,
+          binding,
+          onBindingChange,
+          ...(deps.observeDream === undefined
+            ? {}
+            : {
+                observeStatus: (status, scope) => {
+                  deps.observeDream?.(status, scope, deps.visible?.() === true);
+                },
+              }),
+          log,
+        })
       : null;
 
   // The schedule page's own direction: the page's request and answer family, built
-  // for that page alone. A conversation page handing one here would read or write a
-  // schedule nobody asked for.
+  // for that page alone. A conversation page handing one here would read or write
+  // a schedule nobody asked for. A successful listing is offered to the
+  // notification half: the page reads on demand, so that is the only proof a run
+  // failed.
   const schedulePage: SchedulePageLink | null =
     pageId === "schedule"
-      ? createSchedulePageLink({ post, invoke, binding, onBindingChange, log })
+      ? createSchedulePageLink({
+          post,
+          invoke,
+          binding,
+          onBindingChange,
+          ...(deps.observeSchedule === undefined ? {} : { observe: deps.observeSchedule }),
+          ...(deps.scheduleOpen === undefined ? {} : { openRun: deps.scheduleOpen }),
+          log,
+        })
       : null;
 
   // The conversation page's one inbound pointer. The channel is the window's, so
@@ -208,12 +303,35 @@ export function createPageDirections(deps: PageDirectionsDeps): PageDirections {
       ? deps.searchHits.reveal.connect(revealPair, post)
       : null;
 
+  // The concurrent-work page's own direction: the queue behind this conversation
+  // and the runs delegated from it, both read by subscription, plus the one write
+  // the page may send and its read-only transcript route. Built only for that
+  // page: the family belongs to one document, and a conversation page handing a
+  // frame here would remove a row nobody asked about. A build without a session
+  // request route or a frame tap cannot read the two lists at all, so no
+  // direction is built and the page keeps its "not wired" state rather than
+  // offering a removal it could not follow.
+  const concurrencyPage: ConcurrencyPageLink | null =
+    pageId === "concurrency" && deps.sessionRequest !== undefined && deps.frames !== undefined
+      ? createConcurrencyPageLink({
+          post,
+          invoke,
+          binding,
+          sessionRequest: deps.sessionRequest,
+          frames: deps.frames,
+          ...(deps.onStatus === undefined ? {} : { onStatus: deps.onStatus }),
+          log,
+          ...(onBindingChange === undefined ? {} : { onBindingChange }),
+        })
+      : null;
+
   return {
     searchPage,
     memoryPage,
     topicPage,
     dreamPage,
     schedulePage,
+    concurrencyPage,
     revealPage,
     contextPage,
   };

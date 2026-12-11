@@ -97,12 +97,25 @@
  *   owns only the pending calls and the shape checks. The id, title and
  *   single-instance rule again stay the shared definition's.
  *
+ * Why the concurrent-work page carries one too
+ *
+ *   The shared definition mounts the body with an injection it is handed and
+ *   none is supplied, so a reader would get the catalogue's "nothing to read"
+ *   state over a page whose whole purpose is the queue behind the conversation
+ *   and the runs delegated from it. The wrapper supplies this document's channel
+ *   and the sentences the catalogue carries, so the body reaches the host's
+ *   confirmed conversation: the host subscribes to the engine's queue and run
+ *   list, answers the one command the page may send, and forwards the engine's
+ *   reason a queued row left. The id, title and single-instance rule stay the
+ *   shared definition's.
+ *
  * Module scope is the right lifetime because a webview document is one panel
  * session: a reload gets a fresh module instance and a fresh registry, which is
  * the rule the panel's transport follows too. Nothing here outlives the panel.
  */
 
 import {
+  concurrencyPage,
   contextPage,
   conversationPage,
   createPageRegistry,
@@ -119,6 +132,7 @@ import {
 
 import { PANEL_PAGE_DECLARATIONS, type PanelPageId } from "../shared/panel-pages.js";
 import { SETTINGS_PAGE_AVAILABLE } from "../shared/settings-panel.js";
+import { withConcurrencyPageContainer } from "./concurrency-page-container.js";
 import { withConversationRevealHost } from "./conversation-reveal-host.js";
 import { withDreamPageContainer } from "./dream-page-container.js";
 import { withMemoryPageContainer } from "./memory-page-container.js";
@@ -185,6 +199,7 @@ const PANEL_PAGE_DEFINITIONS: Readonly<Record<PanelPageId, PageDefinition>> = {
   memory: withMemoryPageContainer(memoryPage),
   topics: withTopicPageContainer(topicsPage),
   dream: withDreamPageContainer(dreamPage),
+  concurrency: withConcurrencyPageContainer(concurrencyPage),
 };
 
 /** The pages every build draws, in declaration order. */

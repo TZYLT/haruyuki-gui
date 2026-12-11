@@ -167,6 +167,10 @@ export function createWorkspaceFeature(
     actions,
     live: session.live,
     readConversation,
+    // The four facts the sidebar draws, exposed so the notification half can
+    // follow the approvals reading instead of re-reading the same store. One
+    // owner of the discipline, two readers.
+    statusFacts: facts,
     normalOpen,
     showUnavailable,
     dispose() {

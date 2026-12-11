@@ -110,8 +110,17 @@ export type VSCodeHostCapabilities = {
   readonly canPopout: false;
   /** A floating/pinned window is a desktop window operation. */
   readonly canFloat: false;
-  /** `env.openExternal` is not wired in this build, so nothing may offer a link. */
-  readonly canOpenExternal: false;
+  /**
+   * The release page can be opened from here.
+   *
+   * The implementation is the `haruyuki.openReleasePage` command, whose handler
+   * calls `vscode.env.openExternal`; the composition root binds that call and the
+   * command is contributed in the manifest. Reporting `true` is therefore a
+   * promise that the action exists, and a build that stops registering the
+   * command must report `false` again rather than leave a button that does
+   * nothing.
+   */
+  readonly canOpenExternal: true;
   /**
    * Only a directory picker exists (the engine folder). The file picker this
    * flag names is not wired, and reporting it would offer an action that cannot
@@ -137,7 +146,7 @@ export const VSCODE_HOST_CAPABILITIES: VSCodeHostCapabilities = Object.freeze({
   canNotify: true,
   canPopout: false,
   canFloat: false,
-  canOpenExternal: false,
+  canOpenExternal: true,
   canPickFiles: false,
   canReadDroppedFiles: false,
 });

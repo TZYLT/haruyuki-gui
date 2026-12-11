@@ -1,13 +1,13 @@
 /**
- * Registration of the three domain page commands.
+ * Registration of the four domain page commands.
  *
  * Why this file exists
- *   The activation is a composition root with a line budget. The three commands
+ *   The activation is a composition root with a line budget. The four commands
  *   are built the same way -- one entry reads the window's confirmed place, one
  *   command module turns a refusal into a sentence, and the editor's command API
- *   registers the handler -- so repeating the same five arguments three times
- *   there would spend the budget on a list that only grows. Here the three are
- *   one call, and a fourth domain page is one row.
+ *   registers the handler -- so repeating the same five arguments four times
+ *   there would spend the budget on a list that only grows. Here the four are
+ *   one call, and a fifth domain page is one row.
  *
  * Why the registration call is injected
  *   Registering needs the editor's command API, and this module is reachable
@@ -15,19 +15,22 @@
  *   decides which ids exist is the one module that never imports `vscode`.
  *
  * Why one controller and one opener
- *   The three entries ask the workspace scope the same four questions and end in
- *   the same open-page call. Handing all three the same objects is also their
- *   agreement: the schedule, memory and topics commands cannot disagree about
- *   which conversation the window is on, because they were given one answer.
+ *   The four entries ask the workspace scope the same four questions and end in
+ *   the same open-page call. Handing all four the same objects is also their
+ *   agreement: the schedule, memory, topics and concurrent-work commands cannot
+ *   disagree about which conversation the window is on, because they were given
+ *   one answer.
  */
 
 import type { PageId } from "@haruyuki/ui";
 
 import {
+  COMMAND_OPEN_CONCURRENCY,
   COMMAND_OPEN_MEMORY,
   COMMAND_OPEN_SCHEDULE,
   COMMAND_OPEN_TOPICS,
 } from "../shared/channels.js";
+import { createConcurrencyCommand } from "./concurrency-command.js";
 import type { ShellLog } from "./log.js";
 import { createMemoryCommand } from "./memory-command.js";
 import { createScheduleCommand } from "./schedule-command.js";
@@ -90,7 +93,7 @@ export interface DomainCommandOptions {
 }
 
 /**
- * Build and register the schedule, memory and topics commands.
+ * Build and register the schedule, memory, topics and concurrent-work commands.
  *
  * @param options the editor's registration call, the shared scope, the page
  *   opener, the notification surface and the log
@@ -108,5 +111,9 @@ export function registerDomainCommands(
     ),
     options.register(COMMAND_OPEN_MEMORY, createMemoryCommand(controller, openPage, notify, log)),
     options.register(COMMAND_OPEN_TOPICS, createTopicsCommand(controller, openPage, notify, log)),
+    options.register(
+      COMMAND_OPEN_CONCURRENCY,
+      createConcurrencyCommand(controller, openPage, notify, log),
+    ),
   ];
 }

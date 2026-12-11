@@ -123,14 +123,16 @@ describe("the VSCode host port", () => {
 
     // Notifications are the one flag this shell now answers `true`: the editor
     // message path in `notifications.ts` is the implementation, so an entry point
-    // that offers a notice is offering something that exists. The window
-    // operations stay `false` on purpose, and the file picker this flag names is
-    // still not wired -- only the directory picker is.
+    // that offers a notice is offering something that exists. Opening an external
+    // page is the second: the release-page command is registered in the manifest
+    // and its handler calls `env.openExternal`. The window operations stay
+    // `false` on purpose, and the file picker this flag names is still not wired
+    // -- only the directory picker is.
     expect(port.capabilities).toEqual({
       canNotify: true,
       canPopout: false,
       canFloat: false,
-      canOpenExternal: false,
+      canOpenExternal: true,
       canPickFiles: false,
       canReadDroppedFiles: false,
     });

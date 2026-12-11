@@ -4,11 +4,12 @@
  * ## What this module owns
  *
  * The shared body in `packages/ui/src/page/schedule` reaches everything through
- * one injected `SchedulePageActions`: a list, a read-back, a run history, a create
- * line and five verbs. This module is that port inside a panel document. Each call
- * posts one request frame, waits for the answer that names it, and hands the page
- * the host's result -- or the host's sentence when the host could not answer. What
- * a frame means is the state module's job; this one owns the channel and the ids.
+ * one injected `SchedulePageActions`: a list, a read-back, a run history, a
+ * create line and the verbs a shell mounts. This module is that port inside a
+ * panel document. Each call posts one request frame, waits for the answer that
+ * names it, and hands the page the host's result -- or the host's sentence when
+ * the host could not answer. What a frame means is the state module's job; this
+ * one owns the channel and the ids.
  *
  * ## Why a late answer is dropped
  *
@@ -51,6 +52,8 @@ import type {
   SchedulePageFailure,
   SchedulePageReadInput,
   SchedulePageResult,
+  SchedulePageRunOpenOutcome,
+  SchedulePageRunOpenRequest,
   SchedulePageRunPage,
   SchedulePageRunQuery,
   SchedulePageTask,
@@ -66,6 +69,7 @@ import {
   readCreateAnswer,
   readDeleteReceipt,
   readRunPage,
+  readRunOpenOutcome,
   readSchedulePageAnswer,
   readTask,
   readTriggerOutcome,
@@ -324,6 +328,11 @@ export function useSchedulePageActions(
           ...(payload.line === undefined ? {} : { line: payload.line }),
           ...(payload.input === undefined ? {} : { input: payload.input }),
           ...(payload.query === undefined ? {} : { query: payload.query }),
+          ...(payload.conversationId === undefined
+            ? {}
+            : { conversationId: payload.conversationId }),
+          ...(payload.agentId === undefined ? {} : { agentId: payload.agentId }),
+          ...(payload.runId === undefined ? {} : { runId: payload.runId }),
         });
       });
     },
@@ -407,6 +416,22 @@ export function useSchedulePageActions(
     const remove = async (taskId: string): Promise<SchedulePageResult<SchedulePageDeleteReceipt>> =>
       valueOf(await ask("delete", { taskId }), readDeleteReceipt);
 
+    // The run-history panel draws its per-row control only when the port carries
+    // this verb, so it is supplied unconditionally: a document with no host
+    // settles it as the same stale failure every other call gets, which the panel
+    // draws as the host's sentence rather than as a control that does nothing.
+    const openRun = async (
+      request: SchedulePageRunOpenRequest,
+    ): Promise<SchedulePageResult<SchedulePageRunOpenOutcome>> =>
+      valueOf(
+        await ask("openRun", {
+          conversationId: request.conversationId,
+          agentId: request.agentId,
+          runId: request.runId,
+        }),
+        readRunOpenOutcome,
+      );
+
     const actions: SchedulePageActions = {
       list,
       get,
@@ -417,6 +442,7 @@ export function useSchedulePageActions(
       pause,
       resume,
       delete: remove,
+      openRun,
     };
 
     return { actions, generation };

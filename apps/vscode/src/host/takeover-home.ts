@@ -35,8 +35,13 @@
  * The dialogs and the stop are ports: the editor's modal API and the core
  * takeover primitive are injected, so the module is a table of decisions in a
  * test and needs neither an editor nor a real process. The copy is a set of
- * domain keys with English defaults (`HOME_TAKEOVER_EN`), resolved through an
- * injected translator when the shell has one.
+ * keys with English defaults (`HOME_TAKEOVER_EN`), resolved through an injected
+ * translator when the shell has one. A sentence the shared UI catalogue names
+ * is addressed by that catalogue's key, so a locale that carries it translates
+ * the dialogs; the sentences the catalogue does not name keep a `host.takeover.*`
+ * key of this module's own, and a key that is nowhere translated reads the
+ * English default. Nothing here reads the catalogue itself: the translator is
+ * the shell's, and this module only knows the names.
  */
 
 import { inspectHomeLock, type HomeLockHolder, type HomeLockInspection } from "@haruyuki/core";
@@ -47,8 +52,38 @@ import {
   type TakeoverSubject,
 } from "@haruyuki/core/supervision";
 
-/** Message keys this module reads; the English defaults live in this module. */
+/**
+ * Message keys the takeover flow and its command read.
+ *
+ * A sentence both shells say is named by the shared catalogue's
+ * `error.runtimeHome*` key, so a locale that carries one translates this flow
+ * without the editor knowing which language it is in: the two dialogs, the
+ * refused stop, the lost connection and the recovery notice all resolve there.
+ * What stays under `host.takeover.*` is the copy no shared key covers -- the
+ * holder facts and their labels, the shell names, the "not recorded" stand-in,
+ * the confirmation's own two sentences, the stale detail and the already-gone
+ * line. Keeping both kinds in one union is what lets a caller hand over a single
+ * translator instead of a table per surface; the few sentences the command
+ * answers with that name no event of their own stay beside the branch that
+ * answers them.
+ */
 export type HomeTakeoverKey =
+  | "error.runtimeHomeTakenOver"
+  | "error.runtimeHomeTakenOverDetail"
+  | "error.runtimeHomeTakeOver"
+  | "error.runtimeHomeTakeOverTitle"
+  | "error.runtimeHomeTakeOverImpact"
+  | "error.runtimeHomeTakeOverConfirm"
+  | "error.runtimeHomeTakeOverCancel"
+  | "error.runtimeHomeTakeOverRefused"
+  | "error.runtimeHomeTakeOverIdentity"
+  | "error.runtimeHomeTakeOverNoEngine"
+  | "error.runtimeHomeTakeOverEngineIsHost"
+  | "error.runtimeHomeTakeOverKillFailed"
+  | "error.runtimeHomeTakeOverStartFailed"
+  | "error.runtimeHomeStaleRecovered"
+  | "error.runtimeHomeChooseOther"
+  | "error.runtimeHomeReconnect"
   | "host.takeover.title"
   | "host.takeover.summary"
   | "host.takeover.field.shell"
@@ -61,26 +96,44 @@ export type HomeTakeoverKey =
   | "host.takeover.shell.unknown"
   | "host.takeover.notRecorded"
   | "host.takeover.stale"
-  | "host.takeover.impact"
-  | "host.takeover.blocked.noEnginePid"
-  | "host.takeover.blocked.enginePidIsHost"
-  | "host.takeover.button.takeOver"
-  | "host.takeover.button.choose"
-  | "host.takeover.button.cancel"
-  | "host.takeover.confirm.title"
   | "host.takeover.confirm.message"
   | "host.takeover.confirm.detail"
-  | "host.takeover.confirm.accept"
-  | "host.takeover.confirm.cancel"
-  | "host.takeover.stale.title"
   | "host.takeover.stale.detail"
-  | "host.takeover.alreadyGone"
-  | "host.takeover.takenOver.title"
-  | "host.takeover.takenOver.detail"
-  | "host.takeover.takenOver.reconnect";
+  | "host.takeover.alreadyGone";
 
-/** English defaults for {@link HomeTakeoverKey}; a translator may override any. */
+/**
+ * English defaults for {@link HomeTakeoverKey}; a translator may override any.
+ *
+ * The catalogue is the override source, not this table: a key the catalogue
+ * carries wins, and a key it does not carry keeps the sentence here. For the
+ * shared keys the default is the sentence this module has always shown, so a
+ * window whose catalogue has not landed the key reads the same words it read
+ * before. The four refusals that had no sentence of their own before take the
+ * catalogue's English, because there was nothing earlier to preserve.
+ */
 export const HOME_TAKEOVER_EN: Readonly<Record<HomeTakeoverKey, string>> = {
+  "error.runtimeHomeTakenOver": "Another Haruyuki took over this directory",
+  "error.runtimeHomeTakenOverDetail":
+    "This window is no longer connected to the engine because another window took the directory over. Reconnect, or choose another directory.",
+  "error.runtimeHomeTakeOver": "Take over",
+  "error.runtimeHomeTakeOverTitle": "Stop the other engine and take over?",
+  "error.runtimeHomeTakeOverImpact":
+    "Taking over disconnects the other Haruyuki, can lose unsaved input in that window, and interrupts any answer or tool run in progress.",
+  "error.runtimeHomeTakeOverConfirm": "Stop the engine and take over",
+  "error.runtimeHomeTakeOverCancel": "Cancel",
+  "error.runtimeHomeTakeOverRefused": "The engine directory could not be taken over.",
+  "error.runtimeHomeTakeOverIdentity":
+    "The evidence does not identify that process, so its engine was not stopped.",
+  "error.runtimeHomeTakeOverNoEngine":
+    "The claim records no engine process, so there is nothing this shell can safely stop. Close the other Haruyuki, or choose another directory.",
+  "error.runtimeHomeTakeOverEngineIsHost":
+    "The claim names its host process as the engine, so a takeover could stop another application. Choose another directory.",
+  "error.runtimeHomeTakeOverKillFailed": "The engine process could not be stopped.",
+  "error.runtimeHomeTakeOverStartFailed":
+    "The directory was taken over, but the engine did not start again.",
+  "error.runtimeHomeStaleRecovered": "Recovered a stale lock",
+  "error.runtimeHomeChooseOther": "Choose another directory",
+  "error.runtimeHomeReconnect": "Reconnect",
   "host.takeover.title": "This engine directory is in use",
   "host.takeover.summary": "Another Haruyuki window is using this directory.",
   "host.takeover.field.shell": "Shell",
@@ -93,30 +146,13 @@ export const HOME_TAKEOVER_EN: Readonly<Record<HomeTakeoverKey, string>> = {
   "host.takeover.shell.unknown": "Unknown shell",
   "host.takeover.notRecorded": "Not recorded",
   "host.takeover.stale": "The holder stopped responding; its claim can be reclaimed.",
-  "host.takeover.impact":
-    "Taking over disconnects the other Haruyuki, can lose unsaved input in that window, and interrupts any answer or tool run in progress.",
-  "host.takeover.blocked.noEnginePid":
-    "The claim records no engine process, so there is nothing this shell can safely stop. Close the other Haruyuki, or choose another directory.",
-  "host.takeover.blocked.enginePidIsHost":
-    "The claim names its host process as the engine, so a takeover could stop another application. Choose another directory.",
-  "host.takeover.button.takeOver": "Take over",
-  "host.takeover.button.choose": "Choose another directory",
-  "host.takeover.button.cancel": "Cancel",
-  "host.takeover.confirm.title": "Stop the other engine and take over?",
   "host.takeover.confirm.message": "This stops engine process {enginePid}.",
   "host.takeover.confirm.detail":
     "The other Haruyuki loses its engine connection, unsaved input there can be lost, and any answer in progress will be interrupted.",
-  "host.takeover.confirm.accept": "Stop the engine and take over",
-  "host.takeover.confirm.cancel": "Cancel",
-  "host.takeover.stale.title": "Recovered a stale lock",
   "host.takeover.stale.detail":
     "The previous Haruyuki stopped responding, and its leftover claim was reclaimed.",
   "host.takeover.alreadyGone":
     "The recorded engine is already gone; the directory can be used now.",
-  "host.takeover.takenOver.title": "Another Haruyuki took over this directory",
-  "host.takeover.takenOver.detail":
-    "This window is no longer connected to the engine because another window took the directory over. Reconnect, or choose another directory.",
-  "host.takeover.takenOver.reconnect": "Reconnect",
 };
 
 /** Resolve one key, preferring the injected translator and falling back to English. */
@@ -242,6 +278,16 @@ export interface HomeTakeoverFlowDeps {
   readonly notify?: (notice: StaleRecoveryNotice) => void;
 }
 
+/** What the lost-home probe needs beyond the claim it reads itself. */
+export interface TakenOverProbeInput {
+  /** Whether this window's child had reached `ready` before the engine went away. */
+  readonly wasServing: boolean;
+  /** This shell's own process id, as the claim records the host that holds it. */
+  readonly ownHostPid: number;
+  /** The home this window was serving. */
+  readonly home: string;
+}
+
 /** The handle the composition root keeps. */
 export interface HomeTakeoverFlow {
   /** Ask, confirm, and only then stop. */
@@ -251,29 +297,52 @@ export interface HomeTakeoverFlow {
    * once per session when a stale claim was replaced.
    */
   noteStart(inspection: HomeLockInspection): StartRecovery;
+  /**
+   * Read the claim of a home this window was serving and report the lost one.
+   *
+   * The status listener that learns the engine is gone cannot await a read, so
+   * the caller asks this after the phase change and replaces a crash sentence
+   * with the disconnected one when the claim now names another host. A claim
+   * that is still ours, or that has gone, answers `null`: the ordinary failure
+   * the child reported is the true one in both cases.
+   */
+  describeTakenOver(input: TakenOverProbeInput): Promise<TakenOverPrompt | null>;
 }
 
-/** The resolved copy for one flow. */
-function say(key: HomeTakeoverKey, translate?: HomeTakeoverTranslate): string {
+/**
+ * Resolve one of the flow's sentences.
+ *
+ * The injected translator wins when it answers, and the module's English
+ * default answers otherwise -- including when the shell has no translator at
+ * all. That is the whole rule, kept in one place so a surface that only shows a
+ * notice resolves copy the same way the dialogs do, instead of growing a second
+ * fallback that can disagree with this one.
+ *
+ * @param key the sentence to resolve
+ * @param translate the injected translator, when the shell has one
+ * @returns the sentence to show
+ */
+export function takeoverSentence(key: HomeTakeoverKey, translate?: HomeTakeoverTranslate): string {
   return translate?.(key) ?? HOME_TAKEOVER_EN[key];
 }
 
 /** The holder's shell in words. */
 function shellNameOf(holder: HomeLockHolder, translate?: HomeTakeoverTranslate): string {
-  if (holder.shell === "desktop") return say("host.takeover.shell.desktop", translate);
-  if (holder.shell === "vscode") return say("host.takeover.shell.vscode", translate);
+  if (holder.shell === "desktop") return takeoverSentence("host.takeover.shell.desktop", translate);
+  if (holder.shell === "vscode") return takeoverSentence("host.takeover.shell.vscode", translate);
 
-  return say("host.takeover.shell.unknown", translate);
+  return takeoverSentence("host.takeover.shell.unknown", translate);
 }
 
 /** One instant as text; an unreadable instant is reported as absent. */
 function instantTextOf(at: number | null, translate?: HomeTakeoverTranslate): string {
-  if (at === null || !Number.isFinite(at)) return say("host.takeover.notRecorded", translate);
+  if (at === null || !Number.isFinite(at))
+    return takeoverSentence("host.takeover.notRecorded", translate);
 
   try {
     return new Date(at).toISOString();
   } catch {
-    return say("host.takeover.notRecorded", translate);
+    return takeoverSentence("host.takeover.notRecorded", translate);
   }
 }
 
@@ -289,21 +358,27 @@ export function takeoverFieldsOf(
   translate?: HomeTakeoverTranslate,
 ): readonly TakeoverField[] {
   return [
-    { label: say("host.takeover.field.shell", translate), value: shellNameOf(holder, translate) },
-    { label: say("host.takeover.field.hostPid", translate), value: String(holder.hostPid) },
     {
-      label: say("host.takeover.field.enginePid", translate),
+      label: takeoverSentence("host.takeover.field.shell", translate),
+      value: shellNameOf(holder, translate),
+    },
+    {
+      label: takeoverSentence("host.takeover.field.hostPid", translate),
+      value: String(holder.hostPid),
+    },
+    {
+      label: takeoverSentence("host.takeover.field.enginePid", translate),
       value:
         holder.enginePid === undefined
-          ? say("host.takeover.notRecorded", translate)
+          ? takeoverSentence("host.takeover.notRecorded", translate)
           : String(holder.enginePid),
     },
     {
-      label: say("host.takeover.field.startedAt", translate),
+      label: takeoverSentence("host.takeover.field.startedAt", translate),
       value: instantTextOf(holder.startedAt, translate),
     },
     {
-      label: say("host.takeover.field.heartbeatAt", translate),
+      label: takeoverSentence("host.takeover.field.heartbeatAt", translate),
       value: instantTextOf(holder.heartbeatAt, translate),
     },
   ];
@@ -352,6 +427,38 @@ export function takeoverSubjectOf(holder: HomeLockHolder): TakeoverSubject | nul
 }
 
 /**
+ * The sentence for a stop that was withheld or did not complete.
+ *
+ * The core reports a code and an English sentence written for the log; the
+ * reader gets the catalogue's sentence for the reason, so a window in another
+ * language does not switch back to English at the one moment it is explaining
+ * why nothing was stopped. A code this flow does not expect answers with the
+ * generic refusal rather than borrowing a neighbour's wording -- a new reason
+ * has to be given its own sentence, not silently reuse one.
+ *
+ * @param code the reason the core reported, or `null` when it named none
+ * @param translate the injected translator, when the shell has one
+ * @returns the sentence to show for that reason
+ */
+function takeoverRefusalOf(
+  code: TakeoverRefusalCode | null,
+  translate?: HomeTakeoverTranslate,
+): string {
+  switch (code) {
+    case "no-engine-pid":
+      return takeoverSentence("error.runtimeHomeTakeOverNoEngine", translate);
+    case "engine-pid-is-host":
+      return takeoverSentence("error.runtimeHomeTakeOverEngineIsHost", translate);
+    case "identity-not-proven":
+      return takeoverSentence("error.runtimeHomeTakeOverIdentity", translate);
+    case "kill-failed":
+      return takeoverSentence("error.runtimeHomeTakeOverKillFailed", translate);
+    default:
+      return takeoverSentence("error.runtimeHomeTakeOverRefused", translate);
+  }
+}
+
+/**
  * Build the first question from a claim, or answer `null` when nobody holds it.
  *
  * @param inspection the claim read before the start
@@ -367,39 +474,42 @@ export function takeoverPromptOf(
   const holder = inspection.holder;
   const blocked = takeoverBlockOf(holder);
   const fields = takeoverFieldsOf(holder, translate);
-  const impact = say("host.takeover.impact", translate);
+  const impact = takeoverSentence("error.runtimeHomeTakeOverImpact", translate);
   const blockedReason =
     blocked === null
       ? null
-      : say(
+      : takeoverSentence(
           blocked === "no-engine-pid"
-            ? "host.takeover.blocked.noEnginePid"
-            : "host.takeover.blocked.enginePidIsHost",
+            ? "error.runtimeHomeTakeOverNoEngine"
+            : "error.runtimeHomeTakeOverEngineIsHost",
           translate,
         );
   const fieldLines = fields.map((field) => `${field.label}: ${field.value}`).join("\n");
-  const staleLine = holder.stale ? `\n${say("host.takeover.stale", translate)}` : "";
+  const staleLine = holder.stale ? `\n${takeoverSentence("host.takeover.stale", translate)}` : "";
   const detail = [
-    say("host.takeover.summary", translate),
+    takeoverSentence("host.takeover.summary", translate),
     `${fieldLines}${staleLine}`,
     impact,
     ...(blockedReason === null ? [] : [blockedReason]),
   ].join("\n\n");
 
   return {
-    title: say("host.takeover.title", translate),
+    title: takeoverSentence("host.takeover.title", translate),
     detail,
     fields,
-    summary: say("host.takeover.summary", translate),
+    summary: takeoverSentence("host.takeover.summary", translate),
     impact,
     blocked,
     blockedReason,
     takeOverEnabled: blocked === null,
     enginePid: holder.enginePid ?? null,
     buttons: {
-      takeOver: say("host.takeover.button.takeOver", translate),
-      choose: say("host.takeover.button.choose", translate),
-      cancel: say("host.takeover.button.cancel", translate),
+      takeOver: takeoverSentence("error.runtimeHomeTakeOver", translate),
+      choose: takeoverSentence("error.runtimeHomeChooseOther", translate),
+      // One cancel sentence for both questions: the shared catalogue names the
+      // answer to a takeover once, and a locale should not have to translate
+      // two spellings of the same button.
+      cancel: takeoverSentence("error.runtimeHomeTakeOverCancel", translate),
     },
   };
 }
@@ -416,14 +526,14 @@ export function takeoverConfirmationOf(
   translate?: HomeTakeoverTranslate,
 ): HomeTakeoverConfirmation {
   return {
-    title: say("host.takeover.confirm.title", translate),
-    detail: `${say("host.takeover.confirm.message", translate).replace(
+    title: takeoverSentence("error.runtimeHomeTakeOverTitle", translate),
+    detail: `${takeoverSentence("host.takeover.confirm.message", translate).replace(
       "{enginePid}",
       String(enginePid),
-    )}\n\n${say("host.takeover.confirm.detail", translate)}`,
+    )}\n\n${takeoverSentence("host.takeover.confirm.detail", translate)}`,
     enginePid,
-    accept: say("host.takeover.confirm.accept", translate),
-    cancel: say("host.takeover.confirm.cancel", translate),
+    accept: takeoverSentence("error.runtimeHomeTakeOverConfirm", translate),
+    cancel: takeoverSentence("error.runtimeHomeTakeOverCancel", translate),
   };
 }
 
@@ -457,12 +567,12 @@ export function takenOverPromptOf(
   if (holder.hostPid === input.ownHostPid) return null;
 
   return {
-    title: say("host.takeover.takenOver.title", translate),
-    detail: say("host.takeover.takenOver.detail", translate),
+    title: takeoverSentence("error.runtimeHomeTakenOver", translate),
+    detail: takeoverSentence("error.runtimeHomeTakenOverDetail", translate),
     fields: takeoverFieldsOf(holder, translate),
     actions: {
-      reconnect: say("host.takeover.takenOver.reconnect", translate),
-      choose: say("host.takeover.button.choose", translate),
+      reconnect: takeoverSentence("error.runtimeHomeReconnect", translate),
+      choose: takeoverSentence("error.runtimeHomeChooseOther", translate),
     },
     stale: holder.stale,
   };
@@ -508,8 +618,8 @@ export function createHomeTakeoverFlow(deps: HomeTakeoverFlowDeps): HomeTakeover
     staleNoticeShown = true;
     deps.notify?.({
       kind: "stale-lock-reclaimed",
-      title: say("host.takeover.stale.title", translate),
-      detail: say("host.takeover.stale.detail", translate),
+      title: takeoverSentence("error.runtimeHomeStaleRecovered", translate),
+      detail: takeoverSentence("host.takeover.stale.detail", translate),
     });
   }
 
@@ -563,7 +673,7 @@ export function createHomeTakeoverFlow(deps: HomeTakeoverFlowDeps): HomeTakeover
         return {
           outcome: "unavailable",
           code: "no-engine-pid",
-          detail: say("host.takeover.blocked.noEnginePid", translate),
+          detail: takeoverRefusalOf("no-engine-pid", translate),
           home,
         };
       }
@@ -590,9 +700,11 @@ export function createHomeTakeoverFlow(deps: HomeTakeoverFlowDeps): HomeTakeover
       } catch (error) {
         logFailure(deps, "HOME_TAKEOVER_FAILED", error);
 
+        // The throw's message names a syscall or an errno; that belongs in the
+        // log line above, and the reader gets the sentence for what it means.
         return {
           outcome: "kill-failed",
-          detail: error instanceof Error ? error.message : String(error),
+          detail: takeoverRefusalOf("kill-failed", translate),
           home,
         };
       }
@@ -600,11 +712,14 @@ export function createHomeTakeoverFlow(deps: HomeTakeoverFlowDeps): HomeTakeover
       if (result.outcome === "refused" || result.outcome === "kill-failed") {
         const code = result.code ?? "kill-failed";
 
+        // The core's `detail` is English prose written for the log -- it names
+        // the pid it examined and what it compared. It stays in this log line;
+        // the reader is given the sentence for the reason instead.
         logFailure(deps, "HOME_TAKEOVER_REFUSED", `${code}: ${result.detail}`);
 
         return code === "kill-failed"
-          ? { outcome: "kill-failed", detail: result.detail, home }
-          : { outcome: "refused", code, detail: result.detail, home };
+          ? { outcome: "kill-failed", detail: takeoverRefusalOf(code, translate), home }
+          : { outcome: "refused", code, detail: takeoverRefusalOf(code, translate), home };
       }
 
       if (staleRecovery) noteStaleRecovery();
@@ -630,7 +745,7 @@ export function createHomeTakeoverFlow(deps: HomeTakeoverFlowDeps): HomeTakeover
             outcome: "already-gone",
             enginePid,
             staleRecovery,
-            detail: say("host.takeover.alreadyGone", translate),
+            detail: takeoverSentence("host.takeover.alreadyGone", translate),
             home,
           };
     },
@@ -641,6 +756,29 @@ export function createHomeTakeoverFlow(deps: HomeTakeoverFlowDeps): HomeTakeover
       if (recovery === "stale-lock-reclaimed") noteStaleRecovery();
 
       return recovery;
+    },
+
+    async describeTakenOver(input: TakenOverProbeInput): Promise<TakenOverPrompt | null> {
+      let inspection: HomeLockInspection;
+
+      try {
+        inspection = await inspect(input.home);
+      } catch (error) {
+        // The claim could not be read, so this window cannot prove it was taken
+        // over. The child's own failure is still the fact worth showing.
+        logFailure(deps, "HOME_TAKEOVER_INSPECT_FAILED", error);
+
+        return null;
+      }
+
+      return takenOverPromptOf(
+        {
+          wasServing: input.wasServing,
+          ownHostPid: input.ownHostPid,
+          inspection,
+        },
+        translate,
+      );
     },
   };
 }

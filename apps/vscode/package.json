@@ -24,8 +24,16 @@
     "onCommand:haruyuki.openSchedule",
     "onCommand:haruyuki.openMemory",
     "onCommand:haruyuki.openTopics",
+    "onCommand:haruyuki.openConcurrency",
     "onCommand:haruyuki.openSettings",
     "onCommand:haruyuki.reconnect",
+    "onCommand:haruyuki.takeOverHome",
+    "onCommand:haruyuki.openTerminal",
+    "onCommand:haruyuki.openMemoryFolder",
+    "onCommand:haruyuki.openFileInEditor",
+    "onCommand:haruyuki.openDiff",
+    "onCommand:haruyuki.openReleasePage",
+    "onCommand:haruyuki.checkForUpdates",
     "onView:haruyuki.workspace",
     "onView:haruyuki.launcher",
     "onWebviewPanel:haruyuki.panel"
@@ -70,6 +78,11 @@
         "category": "Haruyuki"
       },
       {
+        "command": "haruyuki.openConcurrency",
+        "title": "Concurrent Work",
+        "category": "Haruyuki"
+      },
+      {
         "command": "haruyuki.openSettings",
         "title": "Open Haruyuki Settings"
       },
@@ -87,6 +100,41 @@
       {
         "command": "haruyuki.reconnect",
         "title": "Reconnect",
+        "category": "Haruyuki"
+      },
+      {
+        "command": "haruyuki.takeOverHome",
+        "title": "Take Over This Engine Directory",
+        "category": "Haruyuki"
+      },
+      {
+        "command": "haruyuki.openTerminal",
+        "title": "Open Terminal in Session Directory",
+        "category": "Haruyuki"
+      },
+      {
+        "command": "haruyuki.openMemoryFolder",
+        "title": "Open Agent Memory Folder",
+        "category": "Haruyuki"
+      },
+      {
+        "command": "haruyuki.openFileInEditor",
+        "title": "Open File in Editor",
+        "category": "Haruyuki"
+      },
+      {
+        "command": "haruyuki.openDiff",
+        "title": "Open File Diff",
+        "category": "Haruyuki"
+      },
+      {
+        "command": "haruyuki.openReleasePage",
+        "title": "Open Haruyuki Release Page",
+        "category": "Haruyuki"
+      },
+      {
+        "command": "haruyuki.checkForUpdates",
+        "title": "Check for Updates",
         "category": "Haruyuki"
       },
       {
@@ -179,6 +227,14 @@
       ],
       "commandPalette": [
         {
+          "command": "haruyuki.openFileInEditor",
+          "when": "false"
+        },
+        {
+          "command": "haruyuki.openDiff",
+          "when": "false"
+        },
+        {
           "command": "haruyuki.openConversationInGroup",
           "when": "false"
         },
@@ -221,7 +277,7 @@
         },
         "haruyuki.notifications.enabled": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "scope": "window",
           "description": "Whether Haruyuki can show notifications when notification delivery is available."
         },

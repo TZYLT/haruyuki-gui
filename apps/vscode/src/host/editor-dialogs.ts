@@ -191,6 +191,30 @@ export interface EditorHomeTakeoverOptions {
   readonly translate?: HomeTakeoverTranslate;
 }
 
+/** The catalogue's raw message map for one locale. */
+type MessageTable = Readonly<Record<string, string | undefined>>;
+
+/**
+ * Resolve the takeover module's copy from the catalogue's raw sentences.
+ *
+ * The module declares its own closed key set and its English defaults, exactly
+ * as the desktop shell's takeover page does, and accepts one override per key.
+ * A host with a locale translates by projecting the raw table here: a key the
+ * catalogue carries is used, and a key it does not carry falls back to the
+ * module's English default rather than to a half-translated dialog. The raw
+ * template is handed over rather than a formatted sentence because the module
+ * owns the one placeholder it fills (`{enginePid}`).
+ *
+ * @param input the resolved locale's table and the English one
+ * @returns a translator over the module's keys
+ */
+export function createCatalogueTakeoverTranslate(input: {
+  readonly locale: MessageTable;
+  readonly fallback: MessageTable;
+}): HomeTakeoverTranslate {
+  return (key) => input.locale[key] ?? input.fallback[key];
+}
+
 /**
  * Build the takeover flow over this editor's modals.
  *

@@ -347,6 +347,9 @@ describe("extension entry: activation", () => {
     expect(editor.commands.has("haruyuki.openPanel")).toBe(true);
     expect(editor.commands.has("haruyuki.openPage")).toBe(true);
     expect(editor.commands.has("haruyuki.openSettings")).toBe(true);
+    // The conflict command is the palette's way into the takeover flow; it is
+    // registered at activation and asks its questions only when invoked.
+    expect(editor.commands.has("haruyuki.takeOverHome")).toBe(true);
     expect(called(["createTreeView"])).toHaveLength(1);
     expect(called(["registerWebviewViewProvider"])[0]?.args[0]).toBe("haruyuki.workspace");
     expect(called(["registerWebviewPanelSerializer"])[0]?.args[0]).toBe("haruyuki.panel");
@@ -364,6 +367,21 @@ describe("extension entry: activation", () => {
 
     expect(openInstance).toHaveBeenCalledWith("settings", {});
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it("answers the conflict command with one sentence when nobody holds the home", async () => {
+    extension.activate(context() as never);
+
+    const handler = editor.commands.get("haruyuki.takeOverHome");
+
+    expect(handler).toBeDefined();
+    // The claim is read with the real inspection over a home that does not
+    // exist, so the flow asks nothing and the command reports the free directory
+    // in the editor's own chrome instead of opening a dialog.
+    await expect(handler?.()).resolves.toBeUndefined();
+    expect(called(["showWarningMessage"]).map((call) => call.args[0])).toEqual([
+      "No other Haruyuki is using this engine directory.",
+    ]);
   });
 
   it("does not open the panel until the command is invoked", () => {

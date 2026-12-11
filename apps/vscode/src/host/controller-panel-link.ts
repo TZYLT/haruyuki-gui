@@ -47,6 +47,7 @@ import {
   type StatusMessage,
 } from "./panel-messages.js";
 import { createPageLink, type ConversationPageLinkDeps, type PageLinkDeps } from "./page-link.js";
+import type { ScheduleRunOpenPorts } from "./schedule-run-open.js";
 import type { PagePosters } from "./page-posters.js";
 import { pageTargetOf, type PageTarget } from "./page-target.js";
 import type { PanelLink, PanelLinkFactory } from "./panel.js";
@@ -107,6 +108,8 @@ export interface ControllerPanelLinkOptions {
   readonly lastCoreStatus: () => CoreStatusSnapshot | undefined;
   /** The window's search-result opener and pointer channel, when it has one. */
   readonly searchHits?: SearchHitWiring;
+  /** The schedule page's "open that run" destinations, when this build opens one. */
+  readonly scheduleOpen?: ScheduleRunOpenPorts;
   /** The window's search-scope policy, when this build has one. */
   readonly searchScope?: SearchScopeWiring;
   /** The memory page's reset backup location, when this build has one. */
@@ -117,6 +120,8 @@ export interface ControllerPanelLinkOptions {
   readonly editor: ControllerEditor | undefined;
   /** Say the settings page's subject again, before its first action. */
   readonly notifySettings: () => void;
+  /** The notification half's pull-only feeds, when this build raises notices. */
+  readonly notificationFeeds?: ControllerOptions["notificationFeeds"];
 }
 
 type SettingsConcrete = Parameters<typeof createSettingsLink>[1];
@@ -272,10 +277,21 @@ export function createControllerPanelLink(options: ControllerPanelLinkOptions): 
           writeDraft: (text) => options.chats.chatFor(target).writeDraft(text),
         }),
         ...(options.searchHits === undefined ? {} : { searchHits: options.searchHits }),
+        ...(options.scheduleOpen === undefined ? {} : { scheduleOpen: options.scheduleOpen }),
         ...(options.searchScope === undefined ? {} : { searchScope: options.searchScope }),
         ...(options.memoryResetBackup === undefined
           ? {}
           : { memoryResetBackup: options.memoryResetBackup }),
+        // A page the reader is looking at is not news when its own read proves a
+        // completion: the panel is the only thing that knows whether the document
+        // is on screen, so the visibility is read from it here.
+        documentVisible: () => concrete.visible === true,
+        ...(options.notificationFeeds?.schedule === undefined
+          ? {}
+          : { observeSchedule: options.notificationFeeds.schedule }),
+        ...(options.notificationFeeds?.dream === undefined
+          ? {}
+          : { observeDream: options.notificationFeeds.dream }),
       },
       {
         announcementOf: bridgeAnnouncementOf,

@@ -97,6 +97,20 @@ export interface StatusBarOptions {
   readonly log?: StatusLog;
 }
 
+/**
+ * The notification record set, as this item draws it.
+ *
+ * Structurally `notificationSummary`'s answer: the state word stays the item's
+ * text, so a count is not a state, and the summary is one more line of the
+ * tooltip a reader opens to find out what happened.
+ */
+export interface StatusNotificationSummary {
+  /** The line naming how many records exist. */
+  readonly text: string;
+  /** The newest message, plus how many of the records were muted. */
+  readonly detail: string;
+}
+
 /** The handle the composition root keeps. */
 export interface StatusBar {
   /** The state last rendered. */
@@ -107,6 +121,14 @@ export interface StatusBar {
   set(state: StatusState, details?: StatusDetails): void;
   /** Apply one status snapshot from the core verbatim. */
   apply(snapshot: CoreStatusSnapshot): void;
+  /**
+   * Merge the notification record set into the item.
+   *
+   * A record set is not a state: the text keeps saying what the engine is doing,
+   * and the summary is a tooltip line. `null` removes the line, which is what a
+   * record set with nothing in it draws.
+   */
+  setNotifications(summary: StatusNotificationSummary | null): void;
   /** The text this module renders for a state, without rendering it. */
   textFor(state: StatusState): string;
 }
@@ -191,6 +213,16 @@ function sameDetails(a: StatusDetails, b: StatusDetails): boolean {
   return a.engineVersion === b.engineVersion && a.source === b.source && a.cwd === b.cwd;
 }
 
+/** @param a one summary @param b another @returns whether they render the same line */
+function sameNotificationSummary(
+  a: StatusNotificationSummary | null,
+  b: StatusNotificationSummary | null,
+): boolean {
+  if (a === null || b === null) return a === b;
+
+  return a.text === b.text && a.detail === b.detail;
+}
+
 /**
  * Build the status bar.
  *
@@ -212,6 +244,7 @@ export function createStatusBar(options: StatusBarOptions): StatusBar {
 
   let state: StatusState = "inactive";
   let details: StatusDetails = {};
+  let notifications: StatusNotificationSummary | null = null;
   let shown = false;
 
   /**
@@ -224,7 +257,7 @@ export function createStatusBar(options: StatusBarOptions): StatusBar {
    * @returns the tooltip text
    */
   function tooltip(): string {
-    return [
+    const lines = [
       `Haruyuki: ${labelOf(t, state)}`,
       "",
       `App version: ${appVersion}`,
@@ -234,7 +267,16 @@ export function createStatusBar(options: StatusBarOptions): StatusBar {
       t("common.engine.tooltip.cwd", { cwd: details.cwd ?? "unknown" }),
       "",
       t("common.engine.tooltip.open"),
-    ].join("\n");
+    ];
+
+    // The record set is not a state, so it is a line of its own and never a
+    // replacement for the word above it. It is written only while something is
+    // recorded: a window that heard nothing says nothing extra.
+    if (notifications !== null) {
+      lines.push("", `Notifications: ${notifications.text} — ${notifications.detail}`);
+    }
+
+    return lines.join("\n");
   }
 
   /**
@@ -296,6 +338,18 @@ export function createStatusBar(options: StatusBarOptions): StatusBar {
       }
 
       render(next, nextDetails);
+    },
+
+    setNotifications(summary: StatusNotificationSummary | null): void {
+      // A repeat of the same record set is a no-op: the summary is drawn from a
+      // snapshot, and a rewrite makes a hovered tooltip flicker for no news.
+      if (sameNotificationSummary(summary, notifications)) return;
+
+      notifications = summary;
+
+      // The text, the shown flag and the command are the state's; only the
+      // tooltip carries the summary, so nothing here re-renders the state.
+      item.tooltip = tooltip();
     },
 
     textFor(candidate: StatusState): string {

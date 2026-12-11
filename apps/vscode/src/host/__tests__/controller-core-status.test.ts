@@ -67,6 +67,9 @@ function harness(overrides: Partial<CoreReportDeps> = {}): Harness {
     abandonPendingCommands: () => calls.push("abandon-pending"),
     notifySettings: () => calls.push("notify-settings"),
     postStatus: (message) => posted.push(message),
+    // The window had a live child in every existing case; the taken-over case
+    // overrides this to pin what the probe is told.
+    serving: () => true,
     ...overrides,
   };
 
@@ -135,5 +138,96 @@ describe("the log listener", () => {
 
     expect(calls).toEqual(["write"]);
     expect(written).toEqual(["[core] engine ready in 10 ms"]);
+  });
+});
+
+/** Wait for the one asynchronous step the taken-over probe adds. */
+async function settle(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+describe("the taken-over ending", () => {
+  const prompt = {
+    title: "Another Haruyuki took over this directory",
+    detail:
+      "This window is no longer connected to the engine because another window took the directory over. Reconnect, or choose another directory.",
+    fields: [],
+    actions: { reconnect: "Reconnect", choose: "Choose another directory" },
+    stale: false,
+  };
+
+  it("posts the disconnected state instead of the crash the child reported", async () => {
+    const notified: unknown[] = [];
+    const { listeners, posted, logLines } = harness({
+      takenOver: async (wasServing) => {
+        expect(wasServing).toBe(true);
+
+        return prompt;
+      },
+      notifyTakenOver: (value) => notified.push(value),
+    });
+
+    listeners.onStatus({ phase: "failed", failure: { kind: "crash", detail: "the child exited" } });
+
+    expect(posted).toEqual([]);
+
+    await settle();
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0]?.failure).toEqual({ kind: "engine-lost", detail: prompt.detail });
+    expect(notified).toEqual([prompt]);
+    expect(logLines).toContainEqual({
+      code: "CORE_STATUS_TAKEN_OVER",
+      fields: { home: "/engine/home", stale: false },
+    });
+  });
+
+  it("keeps the child's own failure when the claim is still this window's", async () => {
+    const notified: unknown[] = [];
+    const failure = { kind: "crash" as const, detail: "the child exited" };
+    const { listeners, posted } = harness({
+      takenOver: async () => null,
+      notifyTakenOver: (value) => notified.push(value),
+    });
+
+    listeners.onStatus({ phase: "failed", failure });
+
+    await settle();
+
+    expect(posted[0]?.failure).toEqual(failure);
+    expect(notified).toEqual([]);
+  });
+
+  it("keeps the child's own failure when the claim cannot be read, and logs why", async () => {
+    const { listeners, posted, calls } = harness({
+      takenOver: async () => {
+        throw new Error("the lock directory could not be opened");
+      },
+    });
+
+    listeners.onStatus({ phase: "stopped" });
+
+    await settle();
+
+    expect(posted[0]?.failure).toBeUndefined();
+    expect(calls).toContain("CORE_STATUS_TAKEN_OVER_FAILED");
+  });
+
+  it("tells the probe this window was not serving after a refused start", async () => {
+    const seen: boolean[] = [];
+    const { listeners } = harness({
+      serving: () => false,
+      takenOver: async (wasServing) => {
+        seen.push(wasServing);
+
+        return null;
+      },
+    });
+
+    listeners.onStatus({ phase: "failed", failure: { kind: "start-failed", detail: "no engine" } });
+
+    await settle();
+
+    expect(seen).toEqual([false]);
   });
 });

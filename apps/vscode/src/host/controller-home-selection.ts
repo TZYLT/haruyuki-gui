@@ -19,7 +19,7 @@ import { isAbsolute } from "node:path";
 
 import { decideHomeSelection, type HomeDiscovery } from "@haruyuki/core/engine";
 
-import type { HomeSelectionOutcome } from "./controller-contract.js";
+import type { HomeSelectionOutcome, HomeTakeoverResult } from "./controller-contract.js";
 import type { HomeSettingsPort } from "./home-settings.js";
 import type { ShellLog } from "./log.js";
 import type { HomeTakeoverFlow } from "./takeover-home.js";
@@ -80,41 +80,6 @@ export interface HomeSelectionDeps {
    */
   readonly takeover?: Pick<HomeTakeoverFlow, "request">;
 }
-
-/** Why a confirmed takeover of a held home did not end in a started child. */
-export type HomeTakeoverRefusal =
-  | "closed"
-  | "busy"
-  | "not-configured"
-  | "not-current"
-  | "cancelled"
-  | "choose-directory"
-  | "no-holder"
-  | "refused"
-  | "kill-failed"
-  | "start-failed";
-
-/** What confirming a takeover of a held home did. */
-export type HomeTakeoverResult =
-  | {
-      readonly kind: "started";
-      /** The home the new child serves: the one the takeover freed. */
-      readonly home: string;
-      /** The engine process the takeover stopped, when it named one. */
-      readonly enginePid: number | null;
-      /** Whether the claim read before the takeover was stale. */
-      readonly staleRecovery: boolean;
-    }
-  | {
-      readonly kind: "kept";
-      readonly reason: HomeTakeoverRefusal;
-      /** The home still active after the attempt. */
-      readonly home: string;
-      /** The refusal sentence from the takeover flow or the start path. */
-      readonly detail?: string;
-      /** The takeover flow's stable refusal code, when it produced one. */
-      readonly code?: string;
-    };
 
 /** The home verbs the composition root exposes. */
 export interface HomeSelection {

@@ -86,6 +86,19 @@ export const COMMAND_OPEN_MEMORY = "haruyuki.openMemory";
 export const COMMAND_OPEN_TOPICS = "haruyuki.openTopics";
 
 /**
+ * Command that opens the concurrent-work page at the conversation the window is on.
+ *
+ * Declared in `package.json` like the ones above, and for the same reason: it is
+ * not a second spelling of {@link COMMAND_OPEN_PAGE}. The page command opens a
+ * page a caller names with whatever params the caller has; this one reads which
+ * Agent and conversation the window is on and refuses when it cannot confirm
+ * them, because a queue and a run list opened over an unconfirmed scope would
+ * belong to nobody in particular -- and the page's one verb writes to that
+ * conversation's queue.
+ */
+export const COMMAND_OPEN_CONCURRENCY = "haruyuki.openConcurrency";
+
+/**
  * Command that opens one page, or offers the page picker when it is given no id.
  *
  * Declared in `package.json` `contributes.commands`. The palette calls it with no

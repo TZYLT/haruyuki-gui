@@ -105,6 +105,7 @@ import {
   pageWriteReceiptOf,
   parseCreateLine,
 } from "./schedule-page-port.js";
+import { createScheduleRunOpen, type ScheduleRunOpenPorts } from "./schedule-run-open.js";
 
 /* ------------------------------------------------------------------------- */
 /* What the page link supplies                                               */
@@ -126,6 +127,19 @@ export interface SchedulePageLinkDeps {
    * settles, so the page can be told there is now something to read.
    */
   readonly onBindingChange?: (listener: () => void) => () => void;
+  /**
+   * Feed one successful listing to the notification half, when this build has
+   * one.
+   *
+   * The schedule page reads its listing on demand and nothing polls it, so a
+   * run that failed or was skipped is only ever noticed by a reader who opens
+   * the page. The listing that just completed is handed over as the engine
+   * reported it, so the notification half compares rows rather than re-reading
+   * anything. Absent means this build raises no notices for schedule runs.
+   */
+  readonly observe?: (tasks: readonly ScheduleTaskView[]) => void;
+  /** The destinations and the window's shown agent, when this build opens runs. */
+  readonly openRun?: ScheduleRunOpenPorts;
   /** Diagnostic sink: codes only, never a task id, a body or a binding. */
   readonly log: (code: string, detail?: Record<string, unknown>) => void;
 }
@@ -172,6 +186,9 @@ const DELETE_UNCONFIRMED =
 /** The sentence for an edit whose frame does not describe an update input. */
 const UNREADABLE_UPDATE = "The edit could not be read as an update of one scheduled task.";
 
+/** An open of a recorded run that arrived in a build with no such verb. */
+const NO_RUN_OPEN = "This build cannot open a recorded run.";
+
 /* ------------------------------------------------------------------------- */
 /* The link                                                                  */
 /* ------------------------------------------------------------------------- */
@@ -198,6 +215,8 @@ export function createSchedulePageLink(deps: SchedulePageLinkDeps): SchedulePage
   let closed = false;
 
   const actions: ScheduleActions = createSchedulePlane(deps.invoke);
+
+  const openRun = deps.openRun === undefined ? null : createScheduleRunOpen(deps.openRun);
 
   /**
    * Post one message, without letting a released panel throw into a flow.
@@ -417,6 +436,12 @@ export function createSchedulePageLink(deps: SchedulePageLinkDeps): SchedulePage
 
       return;
     }
+
+    // The rows the engine reported, offered to the notification half before the
+    // page is answered: a run whose retries are exhausted is news whether or not
+    // the reader has the schedule open, and this reading is the only one that
+    // carries it.
+    deps.observe?.(settled.value);
 
     // An empty listing is the engine's answer that nothing is scheduled for this
     // pair. It travels as a successful value: the page draws its empty state, and
@@ -927,6 +952,19 @@ export function createSchedulePageLink(deps: SchedulePageLinkDeps): SchedulePage
 
     if (request.kind === "runs") {
       void runRuns(request.requestId, binding, request.taskId, request.query);
+
+      return;
+    }
+
+    if (request.kind === "open-run") {
+      // The verb answers its own failures; only a build without one answers here.
+      if (openRun === null) {
+        answerFailure(request.requestId, binding, hostFailure(NO_RUN_OPEN));
+      } else {
+        void openRun(request.request).then((result) => {
+          answer(request.requestId, binding, result);
+        });
+      }
 
       return;
     }

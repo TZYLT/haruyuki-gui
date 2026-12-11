@@ -11,12 +11,13 @@
  */
 
 import { join } from "node:path";
-import { listConversationPage } from "@haruyuki/core";
+import { inspectHomeLock, listConversationPage } from "@haruyuki/core";
 
 import { createControllerPanelLink } from "./controller-panel-link.js";
 import { openSearchHit } from "./search-hit-open.js";
 import { createSearchHitWiring } from "./search-hit-wiring.js";
 import { createSearchScopeWiring } from "./search-scope-wiring.js";
+import type { ScheduleRunOpenPorts } from "./schedule-run-open.js";
 import { createMemoryResetBackupHost } from "./memory-backup-store.js";
 import { createPagePosters } from "./page-posters.js";
 import { createSettingsSession } from "./settings-origin.js";
@@ -136,7 +137,33 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     notifyWorkspace: () => workspace.notify(),
     notifySettings: () => settings.notify(),
     runtime: homeRuntime,
+    // The question, the stop and the recovery notice are the entry's: the
+    // composition root binds no editor API, so a build without one passes
+    // nothing here and the cursor answers `not-configured`.
+    ...(options.homeTakeover === undefined ? {} : { takeover: options.homeTakeover }),
   });
+
+  /**
+   * Read the claim of a home before a start reads it, and show the recovery
+   * notice once when the start is about to replace a stale one.
+   *
+   * The start path cannot see the claim it replaced, so this reads it first. A
+   * failure here is the inspection's, never the start's: an unreadable claim is
+   * not a reason to refuse a start, so the error is logged and the start runs.
+   *
+   * @param targetHome the home the child is about to use
+   */
+  async function noteStartOf(targetHome: string): Promise<void> {
+    const flow = options.homeTakeover;
+
+    if (flow === undefined) return;
+
+    try {
+      flow.noteStart(await inspectHomeLock(targetHome));
+    } catch (error) {
+      log.failure("HOST_HOME_TAKEOVER_INSPECT_FAILED", error);
+    }
+  }
 
   // The port is built once: it holds the secret store and the shutdown callbacks
   // for the whole session, and a second one would be a second store.
@@ -307,6 +334,54 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     log: (code, detail) => log.event(code, detail),
   });
 
+  /** The page open verb, filled once the controller handle below exists. */
+  let openScheduleRunPage:
+    ((pageId: PageId, params: Readonly<Record<string, unknown>>) => void) | null = null;
+
+  /** How many hidden-record entries this window has asked for. */
+  let recordsEntrySeq = 0;
+
+  /**
+   * The schedule page's "open that run" verb, as this window can perform it.
+   *
+   * A recorded run wrote into a conversation, and the panel frame owns the two
+   * destinations: a conversation page pinned to that pair, or the settings page's
+   * read-only hidden-records reader. The verb itself decides which one a record
+   * is -- this object only states where each one is and which agent the window
+   * shows, because a hidden record is read per agent and the settings page is
+   * bound to the one in front.
+   */
+  const scheduleOpen: ScheduleRunOpenPorts = {
+    invoke: (call) => core.invoke(call),
+    shownAgentId: () => settings.context().scope?.agentId ?? null,
+    openConversation: (target) => {
+      openScheduleRunPage?.("conversation", {
+        agentId: target.agentId,
+        conversationId: target.conversationId,
+      });
+    },
+    openRecords: () => {
+      if (openScheduleRunPage === null) return false;
+
+      recordsEntrySeq += 1;
+
+      try {
+        openScheduleRunPage("settings", {
+          section: "records",
+          request: `schedule-run-${String(recordsEntrySeq)}`,
+        });
+      } catch (error) {
+        log.failure("SCHEDULE_RUN_OPEN_RECORDS_FAILED", error);
+
+        return false;
+      }
+
+      // This shell's opener reports no instance id, so "reached" is the weaker
+      // fact this side can honestly state: the panel host accepted the request.
+      return true;
+    },
+  };
+
   // Check the page's compaction scope against the current workspace connection.
   const compaction = createCompactionSettingsDispatch({
     source: workspace,
@@ -376,6 +451,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     lastStatus: () => lastStatus,
     isClosed,
     notifyWorkspace: () => workspace.notify(),
+    noteStart: (targetHome) => noteStartOf(targetHome),
   });
   const start = entry.start;
 
@@ -483,8 +559,15 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     notifySettings: () => settings.notify(),
     searchHits,
     searchScope,
+    scheduleOpen,
     memoryResetBackup: createMemoryResetBackupHost(options.storageRoot),
+    ...(options.notificationFeeds === undefined
+      ? {}
+      : { notificationFeeds: options.notificationFeeds }),
   });
+
+  /** The takeover question, read once: the entry builds it or passes nothing. */
+  const takeoverFlow = options.homeTakeover;
 
   /** The two listeners that turn the child's reports into the shell's facts. */
   const reports = createCoreReportListeners({
@@ -502,6 +585,23 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     abandonPendingCommands: () => windowSyncs.failAll(),
     notifySettings: () => settings.notify(),
     postStatus,
+    // Both halves are the entry's absence-aware seam: without a takeover flow
+    // there is no way to tell a taken-over window from a stopped one, and the
+    // child's own failure is then the whole truth.
+    serving: () => coreStarted,
+    ...(takeoverFlow === undefined
+      ? {}
+      : {
+          takenOver: (wasServing: boolean) =>
+            takeoverFlow.describeTakenOver({
+              wasServing,
+              ownHostPid: process.pid,
+              home: home.served(),
+            }),
+        }),
+    ...(options.notifyHomeTakenOver === undefined
+      ? {}
+      : { notifyTakenOver: options.notifyHomeTakenOver }),
   });
 
   installed.push({ dispose: core.onStatus(reports.onStatus) });
@@ -531,6 +631,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
 
     inspectHomes: (pickedHome?: string) => home.inspect(pickedHome),
     selectHome: (targetHome: string) => home.select(targetHome),
+    takeOverHome: (targetHome: string) => home.takeOver(targetHome),
 
     open(
       pageId: PageId = "conversation",
@@ -646,6 +747,10 @@ export function createController(options: ControllerOptions): WorkspaceControlle
   settingsPageHandle = controllerHandle;
   openConversationPage = (target) => {
     controllerHandle.open("conversation", target);
+  };
+
+  openScheduleRunPage = (pageId, params) => {
+    controllerHandle.open(pageId, params);
   };
 
   return controllerHandle;

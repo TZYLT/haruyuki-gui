@@ -41,6 +41,7 @@ import {
 import type { ApprovalEntity, ContextView, Frame, FrameChannel } from "@haruyuki/protocol";
 
 import { installCatalogWindowStore } from "./catalog-window.js";
+import { queueDeparturesFrame } from "./queue-departures-frame.js";
 
 /** Where one assembled frame goes on its way to the extension host. */
 export type SessionFrameEmit = (channel: FrameChannel, frame: Frame) => void;
@@ -301,6 +302,20 @@ export function createSessionChannel(options: SessionChannelOptions): SessionCha
     ...createBurstScheduler(),
     onReloadAdvertisement: (contact) => {
       advert = contact;
+    },
+    // The reason a queued row left is a transition, and the snapshot's queue
+    // entity only ever holds what is still waiting. The store reports the reading
+    // here and this process forwards it as one control frame, so the panel can
+    // draw a removal outcome with the engine's own word for why rather than its
+    // neutral sentence. The frame carries zeros for its revision and epoch: it is
+    // not a selector answer and must not be compared as one.
+    onQueueDepartures: (reading) => {
+      try {
+        options.emit("control", { ...queueDeparturesFrame(reading), seq: nextSeq() });
+      } catch {
+        // A frame route that throws costs the panel the reason a row left, not
+        // the merge that already applied it.
+      }
     },
     // The mod catalog is created with the device projector, which the store owns.
     // The child's mod command route reads the same instance the `view.modCommands`
