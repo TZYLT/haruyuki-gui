@@ -1,32 +1,12 @@
 /**
  * The "Reset the vector space" block of the vector-index settings section.
- *
- * ## What this block draws
- *
- * One target choice, the preview the engine returned, one confirmation, and then
- * what the engine reported. The order is the engine's contract: the preview
- * deletes nothing, the confirmation names exactly the spaces the preview listed,
- * and the destructive call is made only after the host's own confirmation.
- *
- * ## Why the matched spaces are drawn at all
- *
- * "Delete every space for this agent" is a sentence a reader cannot check. The
- * rows are the check: each matched space and the model its metadata recorded. A
- * space whose model could not be read says so instead of showing a plausible model
- * the engine never reported.
- *
- * ## What it deliberately does not draw
- *
- * It never says an index is ready or that a search will now work: removing spaces
- * is not a build, and the only claim this block makes about the result is the one
- * the engine's own counts and flags carry. When the engine refused because the
- * target changed, the block repeats its sentence and both id sets and claims no
- * deletion, because the engine refused the whole call.
  */
 
 import { useId, type ReactElement } from "react";
 
+import { Alert, Button, Input } from "../../components/index.js";
 import type { EmbeddingCopy } from "./embedding-copy.js";
+import { ensureEmbeddingSettingsStyles } from "./embedding-styles.js";
 import type {
   EmbeddingActions,
   EmbeddingResetReadingView,
@@ -51,10 +31,8 @@ export interface EmbeddingResetBlockProps {
   readonly onApplied?: EmbeddingResetOptions["onApplied"];
 }
 
-/** One target choice and the sentence that names it. */
 const TARGETS = ["current", "model", "all"] as const;
 
-/** The sentence for one target choice. */
 function targetLabel(copy: EmbeddingCopy, target: (typeof TARGETS)[number]): string {
   switch (target) {
     case "current":
@@ -66,12 +44,10 @@ function targetLabel(copy: EmbeddingCopy, target: (typeof TARGETS)[number]): str
   }
 }
 
-/** The id list a changed-target refusal stated, as one line. */
 function idLine(ids: readonly string[]): string {
   return ids.length === 0 ? "—" : ids.join(", ");
 }
 
-/** The notice line, when the last step reported something. */
 function ResetNoticeLine({
   copy,
   notice,
@@ -93,20 +69,14 @@ function ResetNoticeLine({
   const alert = notice.kind === "refused" || notice.kind === "stale" || notice.kind === "failed";
 
   return (
-    <p
-      role={alert ? "alert" : "status"}
-      data-testid="embedding-reset-notice"
-      data-kind={notice.kind}
-    >
-      {engineWords && notice.message !== "" ? notice.message : sentences[notice.kind]}{" "}
-      <button type="button" onClick={onDismiss}>
-        {copy.noticeDismiss}
-      </button>
-    </p>
+    <div data-testid="embedding-reset-notice" data-kind={notice.kind}>
+      <Alert tone={alert ? "danger" : "warning"} onDismiss={onDismiss}>
+        {engineWords && notice.message !== "" ? notice.message : sentences[notice.kind]}
+      </Alert>
+    </div>
   );
 }
 
-/** The matched spaces, or the sentence for an empty match. */
 function MatchedBlock({
   copy,
   preview,
@@ -116,7 +86,7 @@ function MatchedBlock({
 }): ReactElement {
   if (preview.reading.matched.length === 0) {
     return (
-      <p data-testid="embedding-reset-matched-empty">
+      <p className="hz-embedding-card__hint" data-testid="embedding-reset-matched-empty">
         {copy.resetMatchedEmpty}
         {preview.reading.nothingDeleted ? ` ${copy.resetNothingDeleted}` : null}
       </p>
@@ -124,27 +94,30 @@ function MatchedBlock({
   }
 
   return (
-    <table data-testid="embedding-reset-matched">
-      <caption>{copy.resetMatchedTitle}</caption>
-      <thead>
-        <tr>
-          <th>{copy.resetMatchedSpace}</th>
-          <th>{copy.resetMatchedModel}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {preview.reading.matched.map((fact) => (
-          <tr key={fact.spaceId} data-testid="embedding-reset-matched-row">
-            <td>{fact.spaceId}</td>
-            <td>{fact.model === null ? copy.unreported : fact.model}</td>
+    <div className="hz-embedding-table-wrap">
+      <table className="hz-embedding-table" data-testid="embedding-reset-matched">
+        <caption>{copy.resetMatchedTitle}</caption>
+        <thead>
+          <tr>
+            <th>{copy.resetMatchedSpace}</th>
+            <th>{copy.resetMatchedModel}</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {preview.reading.matched.map((fact) => (
+            <tr key={fact.spaceId} data-testid="embedding-reset-matched-row">
+              <td className="hz-embedding-table__mono">{fact.spaceId}</td>
+              <td className="hz-embedding-table__mono">
+                {fact.model === null ? copy.unreported : fact.model}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
-/** What the engine reported for a confirmed call, and for a preview's counts. */
 function ResultBlock({
   copy,
   reading,
@@ -155,41 +128,56 @@ function ResultBlock({
   readonly confirmed: boolean;
 }): ReactElement {
   return (
-    <div data-testid="embedding-reset-result" data-confirmed={confirmed ? "true" : "false"}>
+    <div
+      className="hz-embedding-card__divider hz-embedding-form"
+      data-testid="embedding-reset-result"
+      data-confirmed={confirmed ? "true" : "false"}
+    >
       {confirmed ? null : (
-        <p data-testid="embedding-reset-preview-text">
+        <p className="hz-embedding-card__hint" data-testid="embedding-reset-preview-text">
           {copy.resetPreviewText}: {reading.preview ?? copy.unreported}
         </p>
       )}
       {reading.nothingDeleted ? (
-        <p data-testid="embedding-reset-result-nothing-deleted">{copy.resetNothingDeleted}</p>
+        <p className="hz-embedding-card__hint" data-testid="embedding-reset-result-nothing-deleted">
+          {copy.resetNothingDeleted}
+        </p>
       ) : null}
-      <dl>
-        <dt>{copy.resetRemovedLabel}</dt>
-        <dd data-testid="embedding-reset-removed">{reading.removedSpaces}</dd>
-        <dt>{copy.resetFailedLabel}</dt>
-        <dd data-testid="embedding-reset-failed">{reading.failedSpaces}</dd>
+      <dl className="hz-embedding-facts">
+        <div className="hz-embedding-fact">
+          <dt>{copy.resetRemovedLabel}</dt>
+          <dd data-testid="embedding-reset-removed">{reading.removedSpaces}</dd>
+        </div>
+        <div className="hz-embedding-fact">
+          <dt>{copy.resetFailedLabel}</dt>
+          <dd data-testid="embedding-reset-failed">{reading.failedSpaces}</dd>
+        </div>
         {reading.failedSpaceIds.length === 0 ? null : (
-          <div data-testid="embedding-reset-failed-ids">
+          <div className="hz-embedding-fact" data-testid="embedding-reset-failed-ids">
             <dt>{copy.resetFailedIdsLabel}</dt>
             <dd>{idLine(reading.failedSpaceIds)}</dd>
           </div>
         )}
-        <dt>{copy.resetRemainingLabel}</dt>
-        <dd data-testid="embedding-reset-remaining">{reading.remainingSpaces}</dd>
-        <dt>{copy.resetCurrentExistsLabel}</dt>
-        <dd data-testid="embedding-reset-current-exists">
-          {reading.currentSpaceExists ? copy.deviceYes : copy.deviceNo}
-        </dd>
+        <div className="hz-embedding-fact">
+          <dt>{copy.resetRemainingLabel}</dt>
+          <dd data-testid="embedding-reset-remaining">{reading.remainingSpaces}</dd>
+        </div>
+        <div className="hz-embedding-fact">
+          <dt>{copy.resetCurrentExistsLabel}</dt>
+          <dd data-testid="embedding-reset-current-exists">
+            {reading.currentSpaceExists ? copy.deviceYes : copy.deviceNo}
+          </dd>
+        </div>
       </dl>
       {reading.requiresRebuild ? (
-        <p data-testid="embedding-reset-rebuild">{copy.resetRebuildRequired}</p>
+        <div data-testid="embedding-reset-rebuild">
+          <Alert tone="warning">{copy.resetRebuildRequired}</Alert>
+        </div>
       ) : null}
     </div>
   );
 }
 
-/** The two id sets a changed-target refusal stated. */
 function ChangedBlock({
   copy,
   change,
@@ -200,26 +188,30 @@ function ChangedBlock({
   readonly onPreviewAgain: () => void;
 }): ReactElement {
   return (
-    <div role="alert" data-testid="embedding-reset-changed">
-      <p>{copy.resetTargetChanged}</p>
-      <dl>
-        <dt>{copy.resetTargetChangedExpected}</dt>
-        <dd data-testid="embedding-reset-changed-expected">{idLine(change.expectedSpaces)}</dd>
-        <dt>{copy.resetTargetChangedCurrent}</dt>
-        <dd data-testid="embedding-reset-changed-current">{idLine(change.currentSpaces)}</dd>
-      </dl>
-      <button type="button" onClick={onPreviewAgain}>
-        {copy.resetPreviewAgain}
-      </button>
+    <div data-testid="embedding-reset-changed">
+      <Alert tone="danger" title={copy.resetTargetChanged}>
+        <dl className="hz-embedding-facts">
+          <div className="hz-embedding-fact">
+            <dt>{copy.resetTargetChangedExpected}</dt>
+            <dd data-testid="embedding-reset-changed-expected">{idLine(change.expectedSpaces)}</dd>
+          </div>
+          <div className="hz-embedding-fact">
+            <dt>{copy.resetTargetChangedCurrent}</dt>
+            <dd data-testid="embedding-reset-changed-current">{idLine(change.currentSpaces)}</dd>
+          </div>
+        </dl>
+        <div className="hz-embedding-actions">
+          <Button type="button" variant="secondary" size="sm" onClick={onPreviewAgain}>
+            {copy.resetPreviewAgain}
+          </Button>
+        </div>
+      </Alert>
     </div>
   );
 }
 
 /**
  * Draw the reset block for one scope.
- *
- * @param props the wording, the scope, the host's verbs and the generation
- * @returns the block
  */
 export function EmbeddingResetBlock({
   copy,
@@ -228,6 +220,7 @@ export function EmbeddingResetBlock({
   generation,
   onApplied,
 }: EmbeddingResetBlockProps): ReactElement {
+  ensureEmbeddingSettingsStyles();
   const controller = useEmbeddingReset(scope, actions, generation, {
     ...(onApplied === undefined ? {} : { onApplied }),
   });
@@ -236,14 +229,16 @@ export function EmbeddingResetBlock({
   const modelInputId = useId();
 
   return (
-    <section data-testid="embedding-reset">
-      <h3>{copy.resetTitle}</h3>
-      <p>{copy.resetDescription}</p>
+    <section className="hz-embedding-card hz-embedding-card--danger" data-testid="embedding-reset">
+      <div className="hz-embedding-card__head">
+        <h3 className="hz-embedding-card__title">{copy.resetTitle}</h3>
+      </div>
+      <p className="hz-embedding-card__hint">{copy.resetDescription}</p>
 
-      <fieldset>
+      <fieldset className="hz-embedding-fieldset">
         <legend>{copy.resetTargetLabel}</legend>
         {TARGETS.map((target) => (
-          <label key={target} htmlFor={`${groupName}-${target}`}>
+          <label key={target} className="hz-embedding-radio-row" htmlFor={`${groupName}-${target}`}>
             <input
               id={`${groupName}-${target}`}
               type="radio"
@@ -259,14 +254,14 @@ export function EmbeddingResetBlock({
       </fieldset>
 
       {state.target === "model" ? (
-        <label htmlFor={modelInputId}>
-          {copy.resetModelLabel}
-          <input
+        <label className="hz-embedding-field" htmlFor={modelInputId}>
+          <span className="hz-embedding-field__label">{copy.resetModelLabel}</span>
+          <Input
             id={modelInputId}
             type="text"
             value={state.model}
             disabled={controller.busy}
-            onChange={(event) => controller.setModel(event.target.value)}
+            onChange={controller.setModel}
           />
         </label>
       ) : null}
@@ -280,33 +275,55 @@ export function EmbeddingResetBlock({
       )}
 
       {state.preview === null ? (
-        // Nothing has been previewed, so this is the only control: it asks the
-        // engine what the target matches and deletes nothing.
-        <button type="button" disabled={controller.busy} onClick={controller.preview}>
-          {controller.busy ? copy.resetPreviewing : copy.resetPreviewAction}
-        </button>
+        <div className="hz-embedding-actions">
+          <Button
+            type="button"
+            variant="danger"
+            size="sm"
+            disabled={controller.busy}
+            onClick={controller.preview}
+          >
+            {controller.busy ? copy.resetPreviewing : copy.resetPreviewAction}
+          </Button>
+        </div>
       ) : (
-        <div role="group" data-testid="embedding-reset-confirm">
+        <div
+          role="group"
+          className="hz-embedding-confirm-box"
+          data-testid="embedding-reset-confirm"
+        >
           <MatchedBlock copy={copy} preview={state.preview} />
           {state.preview.reading.preview === null ? null : (
-            <p data-testid="embedding-reset-preview-text">
+            <p className="hz-embedding-card__hint" data-testid="embedding-reset-preview-text">
               {copy.resetPreviewText}: {state.preview.reading.preview}
             </p>
           )}
           {state.preview.reading.nothingDeleted ? (
-            <p data-testid="embedding-reset-nothing-deleted">{copy.resetNothingDeleted}</p>
+            <p className="hz-embedding-card__hint" data-testid="embedding-reset-nothing-deleted">
+              {copy.resetNothingDeleted}
+            </p>
           ) : null}
-          <p>{copy.resetConfirmAsk}</p>
-          <button
-            type="button"
-            disabled={controller.busy}
-            onClick={() => void controller.confirm()}
-          >
-            {controller.busy ? copy.resetWorking : copy.resetConfirmAction}
-          </button>
-          <button type="button" disabled={controller.busy} onClick={controller.cancel}>
-            {copy.resetConfirmKeep}
-          </button>
+          <p className="hz-embedding-card__hint">{copy.resetConfirmAsk}</p>
+          <div className="hz-embedding-actions">
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              disabled={controller.busy}
+              onClick={() => void controller.confirm()}
+            >
+              {controller.busy ? copy.resetWorking : copy.resetConfirmAction}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={controller.busy}
+              onClick={controller.cancel}
+            >
+              {copy.resetConfirmKeep}
+            </Button>
+          </div>
         </div>
       )}
 
