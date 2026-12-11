@@ -121,4 +121,36 @@ export const pageRecall = {
     "The engine returned data outside the requested scope, so nothing is shown.",
   "page.hidden.updatedLabel": "Updated",
   "page.hidden.messagesLabel": "Messages",
+  // The hidden-record reader: the origin filter, the run status it reports, the
+  // cursor that loads more, and the two targets a deep link can miss. A record
+  // that the reader may not see is not a transport failure, so the missing target
+  // sentences say which target is gone.
+  "page.hidden.filter.label": "Show records from",
+  "page.hidden.filter.all": "All",
+  "page.hidden.filter.reflection": "Reflections",
+  "page.hidden.filter.dream": "Dream runs",
+  "page.hidden.filter.other": "Other",
+  "page.hidden.filterEmpty": "No hidden record matches this filter.",
+  "page.hidden.loadMore": "Load more records",
+  "page.hidden.loadingMore": "Reading more records…",
+  "page.hidden.loadMoreStalled":
+    "The host returned no further records, so the list ends here even though it reported another page.",
+  "page.hidden.loadMoreFailed": "More records could not be read.",
+  "page.hidden.origin.reflection": "Reflection",
+  "page.hidden.origin.dream": "Dream",
+  "page.hidden.origin.background": "Background",
+  "page.hidden.origin.external": "External",
+  "page.hidden.origin.unknown": "Origin not recorded",
+  "page.hidden.status.running": "Running",
+  "page.hidden.status.succeeded": "Succeeded",
+  "page.hidden.status.failed": "Failed",
+  "page.hidden.status.timeout": "Timed out",
+  "page.hidden.status.cancelled": "Cancelled",
+  "page.hidden.status.budgetExhausted": "Out of budget",
+  "page.hidden.status.unfinished": "Unfinished",
+  "page.hidden.runLabel": "Run",
+  "page.hidden.target.missingRecord":
+    "That record is not among this agent's hidden records; it may have been deleted or unhidden.",
+  "page.hidden.target.missingRun":
+    "No hidden record matches that run; it may have been deleted or unhidden.",
 };

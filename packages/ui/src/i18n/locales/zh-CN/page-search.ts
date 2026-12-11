@@ -45,4 +45,17 @@ export const pageSearch = {
   "page.search.unattributed": "有 {count} 条结果无法归属到具体 agent 与会话。",
   "page.search.errorTitle": "搜索失败",
   "page.search.refusedTitle": "引擎拒绝了本次搜索",
+  // 日期边界，以及复述一次读取所依据条件的句子。无法读成日期的输入会被拒绝，
+  // 不会被猜测；起止颠倒的一对会说明哪一端在前。
+  "page.search.dateStartLabel": "起始日期",
+  "page.search.dateEndLabel": "结束日期",
+  "page.search.dateClear": "清除日期",
+  "page.search.dateUnreadable": "无法读取该日期。请输入日历日期，例如 2026-01-31。",
+  "page.search.dateReversed": "起始日期晚于结束日期。",
+  "page.search.conditionsQuery": "搜索词：{query}",
+  "page.search.conditionsScope": "范围：{scope}",
+  "page.search.conditionsDatesRange": "日期：{start} 至 {end}",
+  "page.search.conditionsDatesFrom": "日期：自 {start} 起",
+  "page.search.conditionsDatesUntil": "日期：截至 {end}",
+  "page.search.conditionsDatesNone": "日期：无",
 };

@@ -32,6 +32,9 @@ import { pageSettings } from "./zh-CN/page-settings.js";
 import { pageRecall } from "./zh-CN/page-recall.js";
 import { pageCommand } from "./zh-CN/page-command.js";
 import { pageSamples } from "./zh-CN/page-samples.js";
+import { pageFiles } from "./zh-CN/page-files.js";
+import { pageConcurrency } from "./zh-CN/page-concurrency.js";
+import { pageViewer } from "./zh-CN/page-viewer.js";
 import { error } from "./zh-CN/error.js";
 
 /** The Chinese catalogue, assembled from its parts; keyed exactly like the English one. */
@@ -52,5 +55,8 @@ export const zhCN = {
   ...pageRecall,
   ...pageCommand,
   ...pageSamples,
+  ...pageFiles,
+  ...pageConcurrency,
+  ...pageViewer,
   ...error,
 } as const satisfies Record<keyof typeof en, string> & LocaleMessages;

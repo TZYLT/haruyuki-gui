@@ -42,6 +42,37 @@ export const error = {
   "error.runtimeHomeInUse": "This directory is already in use by another Haruyuki.",
   "error.runtimeHomeChoose": "Choose another directory",
   "error.runtimeHomeQuit": "Quit",
+  // Taking the directory over, and the two ends of that event. A takeover is
+  // asked for twice -- the action, then the confirmation that names what it
+  // stops -- and the window that loses the directory reads the other end. Every
+  // sentence a reflection of one of those moments is here rather than beside the
+  // screen that draws it, because the native dialog and the page say the same
+  // thing and two copies would drift.
+  "error.runtimeHomeTakenOver": "Another Haruyuki took over this directory.",
+  "error.runtimeHomeTakenOverDetail":
+    "This window disconnected from that directory when another Haruyuki took it over. Reconnect, or choose another directory.",
+  "error.runtimeHomeTakeOver": "Take over this engine directory",
+  "error.runtimeHomeTakeOverTitle": "Take over this directory?",
+  "error.runtimeHomeTakeOverImpact":
+    "Taking over disconnects the other Haruyuki from the engine, can lose unsaved input in that window, and interrupts any answer or tool run in progress.",
+  "error.runtimeHomeTakeOverConfirm": "Stop the engine and take over",
+  "error.runtimeHomeTakeOverCancel": "Cancel",
+  // The refusals, one sentence per reason a takeover can decline. They are named
+  // by the reason, not by the answer, so a new code cannot borrow a neighbour's
+  // wording.
+  "error.runtimeHomeTakeOverRefused": "The engine directory could not be taken over.",
+  "error.runtimeHomeTakeOverNoEngine":
+    "The claim records no engine process, so there is no safe process to stop.",
+  "error.runtimeHomeTakeOverEngineIsHost":
+    "The claim names its host process as the engine, so a takeover could stop another application.",
+  "error.runtimeHomeTakeOverIdentity":
+    "The evidence does not identify that process, so its engine was not stopped.",
+  "error.runtimeHomeTakeOverKillFailed": "The engine process could not be stopped.",
+  "error.runtimeHomeTakeOverStartFailed":
+    "The directory was taken over, but the engine did not start again.",
+  "error.runtimeHomeStaleRecovered": "A stale claim on the engine directory was reclaimed.",
+  "error.runtimeHomeChooseOther": "Choose another directory",
+  "error.runtimeHomeReconnect": "Reconnect",
   // What the editor shell says when it cannot bring the interface up. Each
   // sentence names the thing that is wrong and what the reader can do about it;
   // none of them promises that a retry will work, because whether it does

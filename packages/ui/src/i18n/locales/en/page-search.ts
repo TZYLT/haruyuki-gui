@@ -49,4 +49,19 @@ export const pageSearch = {
     "{count} results could not be attributed to an agent and a conversation.",
   "page.search.errorTitle": "The search failed",
   "page.search.refusedTitle": "The engine refused the search",
+  // The date bounds and the sentence that repeats the conditions a reading was
+  // asked under. A typed bound that does not read as a date is refused, never
+  // guessed, and a reversed pair says which way round it is.
+  "page.search.dateStartLabel": "From date",
+  "page.search.dateEndLabel": "To date",
+  "page.search.dateClear": "Clear dates",
+  "page.search.dateUnreadable":
+    "That date could not be read. Enter a calendar date such as 2026-01-31.",
+  "page.search.dateReversed": "The start date is after the end date.",
+  "page.search.conditionsQuery": "Searched for {query}",
+  "page.search.conditionsScope": "Scope: {scope}",
+  "page.search.conditionsDatesRange": "Dates: {start} to {end}",
+  "page.search.conditionsDatesFrom": "Dates: from {start}",
+  "page.search.conditionsDatesUntil": "Dates: until {end}",
+  "page.search.conditionsDatesNone": "Dates: none",
 };

@@ -91,9 +91,12 @@ function runGate(keys: readonly string[], files: FixtureFiles = {}): GateRun {
 }
 
 /** The search body's shape: catalogue keys are the table's values. */
-function searchTable(entries: readonly [string, string][]): string {
+function searchTable(
+  entries: readonly [string, string][],
+  identifier = "SEARCH_MESSAGE_KEYS",
+): string {
   return [
-    "export const SEARCH_MESSAGE_KEYS = Object.freeze({",
+    `export const ${identifier} = Object.freeze({`,
     ...entries.map(([name, key]) => `  ${name}: "${key}",`),
     "} as const);",
   ].join("\n");
@@ -119,20 +122,27 @@ function keyArray(identifier: string, keys: readonly string[]): string {
 
 describe("i18n gate: registered page key tables", () => {
   it("counts every registered table shape as references", () => {
-    // One key per shape: the search table's values, the schedule and topic
-    // tables' property names, the memory array's elements, and the dream
-    // mapping whose property names are page-relative and must not count.
+    // One key per shape: the search tables' values (two tables in one file, as
+    // the search body keeps its merged keys beside the ones both catalogues
+    // carried), the schedule and topic tables' property names, the memory
+    // array's elements, and the dream mapping whose property names are
+    // page-relative and must not count.
     const run = runGate(
       [
         "page.search.title",
         "page.search.label",
+        "page.search.dateClear",
         "page.schedule.action.load",
         "page.memory.filesTitle",
         "page.topic.modeLabel",
         "page.dream.status.heading",
       ],
       {
-        "packages/ui/src/page/search/copy.ts": searchTable([["label", "page.search.label"]]),
+        "packages/ui/src/page/search/copy.ts": [
+          searchTable([["label", "page.search.label"]]),
+          "",
+          searchTable([["dateClear", "page.search.dateClear"]], "SEARCH_DEFAULT_ONLY_KEYS"),
+        ].join("\n"),
         "packages/ui/src/page/schedule/copy.ts": propertyTable("SCHEDULE_PAGE_COPY", [
           "page.schedule.action.load",
         ]),

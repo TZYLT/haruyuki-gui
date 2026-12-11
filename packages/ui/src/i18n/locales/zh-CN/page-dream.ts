@@ -36,6 +36,13 @@ export const pageDream = {
   "page.dream.status.nextEligibleAt": "{at}",
   "page.dream.status.noNextEligible": "暂无到期的空闲窗口",
   "page.dream.status.refresh": "刷新状态",
+  // 打开上次运行的记录。记录是隐藏会话，打开后即为只读；记录已不存在的运行会
+  // 明说，而不是画出一份空记录。
+  "page.dream.status.openRun": "打开该次运行",
+  "page.dream.status.opening": "正在打开…",
+  "page.dream.status.openedRun": "已打开该次运行的记录。该记录为只读：其中内容无法发送或审批。",
+  "page.dream.status.openMissing": "没有与此运行匹配的隐藏记录；它可能已被删除，或已不再隐藏。",
+  "page.dream.status.openFailed": "无法打开该次运行的记录。",
   "page.dream.settings.heading": "设置",
   "page.dream.settings.enabled": "允许该 agent 运行梦境",
   "page.dream.settings.budget": "每次运行的 token 预算",

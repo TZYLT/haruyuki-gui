@@ -40,6 +40,16 @@ export const pageDream = {
   "page.dream.status.nextEligibleAt": "{at}",
   "page.dream.status.noNextEligible": "No idle window is due",
   "page.dream.status.refresh": "Refresh status",
+  // Opening the record of the last run. The record is a hidden conversation, so
+  // it is read-only once open; a run whose record is gone says so instead of
+  // drawing an empty one.
+  "page.dream.status.openRun": "Open that run",
+  "page.dream.status.opening": "Opening…",
+  "page.dream.status.openedRun":
+    "Opened the run's record. It is read-only: nothing there can be sent or approved.",
+  "page.dream.status.openMissing":
+    "No hidden record matches that run; it may have been deleted or may no longer be hidden.",
+  "page.dream.status.openFailed": "The run's record could not be opened.",
   "page.dream.settings.heading": "Settings",
   "page.dream.settings.enabled": "Allow dream runs for this agent",
   "page.dream.settings.budget": "Per-run token budget",

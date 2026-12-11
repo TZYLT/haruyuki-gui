@@ -42,6 +42,9 @@
  * - `page-recall` - `page.recall`, `page.hidden`
  * - `page-command` - `page.command`
  * - `page-samples` - `page.patterns`, `page.commandSample`, `page.terminal`, `page.error`
+ * - `page-files` - `page.files`
+ * - `page-concurrency` - `page.concurrency`
+ * - `page-viewer` - `page.viewer`
  * - `error` - `error.*`
  *
  * A part is listed in this file once, and the aggregate spreads them in that
@@ -65,6 +68,9 @@ import { pageSettings } from "./en/page-settings.js";
 import { pageRecall } from "./en/page-recall.js";
 import { pageCommand } from "./en/page-command.js";
 import { pageSamples } from "./en/page-samples.js";
+import { pageFiles } from "./en/page-files.js";
+import { pageConcurrency } from "./en/page-concurrency.js";
+import { pageViewer } from "./en/page-viewer.js";
 import { error } from "./en/error.js";
 
 /** The English catalogue, assembled from the parts above. Also the shape all other catalogues must match. */
@@ -85,6 +91,9 @@ export const en = {
   ...pageRecall,
   ...pageCommand,
   ...pageSamples,
+  ...pageFiles,
+  ...pageConcurrency,
+  ...pageViewer,
   ...error,
 } satisfies LocaleMessages;
 

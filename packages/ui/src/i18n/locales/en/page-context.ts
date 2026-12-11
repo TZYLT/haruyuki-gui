@@ -145,4 +145,76 @@ export const pageContext = {
   // The title-band chip's accessible name. Its visible text is a figure, so the
   // name has to say what pressing the chip opens rather than repeat the number.
   "a11y.contextChip.open": "Open the context and cost page",
+  // The plan quota section. A window that reported no figure is not a window with
+  // zero usage, so "not reported" is its own sentence, and an account with no
+  // metered window says that instead of drawing a 0%.
+  "page.context.quota.heading": "Plan quota",
+  "page.context.quota.source": "Source: the ChatGPT plan usage read (usage.chatgpt).",
+  "page.context.quota.loading": "Reading the plan usage…",
+  "page.context.quota.plan": "Plan",
+  "page.context.quota.planUnknown": "Plan not reported",
+  "page.context.quota.limitReached": "Limit reached",
+  "page.context.quota.rateLimitedBy": "Limited by {type}",
+  "page.context.quota.windowUsed": "Used",
+  "page.context.quota.windowReset": "Resets",
+  "page.context.quota.windowLength": "Window length",
+  "page.context.quota.notReported": "Not reported",
+  "page.context.quota.percent": "{value}%",
+  "page.context.quota.durationMinutes": "{count} min",
+  "page.context.quota.durationHours": "{count} h",
+  "page.context.quota.durationDays": "{count} d",
+  "page.context.quota.incomplete":
+    "No window reported a complete figure. The lines below carry what the account did report.",
+  "page.context.quota.unbilled":
+    "The account reports no metered quota window, so there is no usage figure to measure.",
+  "page.context.quota.credits": "Credits",
+  "page.context.quota.creditsUnlimited": "Unlimited",
+  "page.context.quota.creditsAvailable": "{count} available",
+  "page.context.quota.creditsBalance": "Balance {balance}",
+  "page.context.quota.creditsNone": "None available",
+  "page.context.quota.individualLimit": "Spend limit",
+  "page.context.quota.individualLimitValue": "{used} of {limit}",
+  "page.context.quota.individualRemainingLabel": "Remaining",
+  "page.context.quota.individualRemaining": "{percent}% remaining",
+  "page.context.quota.notConnectedTitle": "No ChatGPT account is connected",
+  "page.context.quota.notConnectedDescription":
+    "Connect a ChatGPT account for this provider store to see how much of its plan is used.",
+  "page.context.quota.unsupportedTitle": "This target cannot report plan quota",
+  "page.context.quota.unsupportedDescription":
+    "The engine answers that the provider store this read names does not serve the plan usage read.",
+  "page.context.quota.refusedTitle": "The plan usage read was refused",
+  "page.context.quota.errorTitle": "The plan usage could not be read",
+  // The pending-changes section. "Nothing is waiting" is a measured answer, not an
+  // absent one, and the two are separate titles; a memory half that could not be
+  // read says so rather than counting as clean.
+  "page.context.pending.heading": "Pending context changes",
+  "page.context.pending.loading": "Checking what is waiting to apply…",
+  "page.context.pending.waitingTitle": "Changes are waiting to apply",
+  "page.context.pending.waitingDescription":
+    "The conversation registered changes that its frozen context prefix has not applied yet.",
+  "page.context.pending.clearTitle": "Nothing waiting to apply",
+  "page.context.pending.clearDescription":
+    "The frozen context prefix and the live declarations agree.",
+  "page.context.pending.noSnapshotTitle": "No frozen context prefix yet",
+  "page.context.pending.noSnapshotDescription":
+    "This conversation has not frozen a context prefix, so there is nothing to compare a registered change against.",
+  "page.context.pending.toolsHeading": "Tool declarations",
+  "page.context.pending.toolsChanged": "The live tool declarations differ from the frozen ones.",
+  "page.context.pending.toolsUnchanged": "The tool declarations match the frozen ones.",
+  "page.context.pending.toolsAdded": "Added: {names}",
+  "page.context.pending.toolsRemoved": "Removed: {names}",
+  "page.context.pending.memoryHeading": "Memory",
+  "page.context.pending.memoryPending": "A memory change is registered.",
+  "page.context.pending.memoryClean": "No memory change is registered.",
+  "page.context.pending.memoryUnknown":
+    "The memory half could not be read, so the difference is unknown.",
+  "page.context.pending.memoryUnattributed":
+    "The report does not say whether the waiting change is in the memory half.",
+  "page.context.pending.memoryOff":
+    "Memory is off for this agent, so it is not part of this report.",
+  "page.context.pending.dirty":
+    "The memory working tree has uncommitted changes. These are not counted as pending.",
+  "page.context.pending.unansweredTitle": "Nobody answered the pending read",
+  "page.context.pending.unsupportedTitle": "This backend cannot report pending changes",
+  "page.context.pending.refusedTitle": "The engine refused the pending read",
 };

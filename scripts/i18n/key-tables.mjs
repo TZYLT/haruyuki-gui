@@ -62,8 +62,14 @@ function read(absolute) {
  * catalogue actually declares.
  */
 const KEY_TABLE_SOURCES = [
-  // The search body keeps the catalogue keys as the table's values.
-  { file: "packages/ui/src/page/search/copy.ts", shape: "values", tables: ["SEARCH_MESSAGE_KEYS"] },
+  // The search body keeps the catalogue keys as the table's values. Two tables
+  // are registered: the keys both catalogues already carried, and the ones the
+  // body drew from its English defaults until they were merged.
+  {
+    file: "packages/ui/src/page/search/copy.ts",
+    shape: "values",
+    tables: ["SEARCH_MESSAGE_KEYS", "SEARCH_DEFAULT_ONLY_KEYS"],
+  },
   // The schedule body's English table uses the keys as its property names.
   {
     file: "packages/ui/src/page/schedule/copy.ts",
@@ -82,6 +88,45 @@ const KEY_TABLE_SOURCES = [
     shape: "properties",
     tables: ["TOPIC_COPY_DEFAULTS"],
   },
+  // The viewer body's defaults use the keys as property names.
+  {
+    file: "packages/ui/src/page/viewer/copy.ts",
+    shape: "properties",
+    tables: ["DEFAULT_VIEWER_COPY"],
+  },
+  // The concurrent-work page's defaults use the keys as property names.
+  {
+    file: "packages/ui/src/page/concurrency/copy.ts",
+    shape: "properties",
+    tables: ["CONCURRENCY_COPY_DEFAULTS"],
+  },
+  // The shared file tree's defaults use the keys as property names.
+  {
+    file: "packages/ui/src/page/files/copy.ts",
+    shape: "properties",
+    tables: ["DEFAULT_FILES_COPY"],
+  },
+  // The desktop shell's file-surface sentences share the `page.files` namespace
+  // with the tree above; this table holds only the four the shell adds.
+  {
+    file: "apps/desktop/src/renderer/files-tree-copy.ts",
+    shape: "properties",
+    tables: ["DEFAULT_FILES_SURFACE_COPY"],
+  },
+  // The context page's injected quota/pending sections use the keys as property
+  // names.
+  {
+    file: "packages/ui/src/page/context/copy.ts",
+    shape: "properties",
+    tables: ["CONTEXT_COPY_DEFAULTS"],
+  },
+  // The recall settings bodies' defaults use the keys as property names; the
+  // `page.hidden` entries of the hidden-records reader live in the same table.
+  {
+    file: "packages/ui/src/page/settings-recall/copy.ts",
+    shape: "properties",
+    tables: ["DEFAULT_RECALL_COPY"],
+  },
   // The dream page's page-relative keys, addressed in the shared catalogue.
   {
     file: "packages/ui/src/page/pages/domain-copy.ts",
@@ -95,6 +140,22 @@ const KEY_TABLE_SOURCES = [
     file: "packages/ui/src/page/pages/conversation-workflow-runs-copy.ts",
     shape: "elements",
     tables: ["WORKFLOW_RUNS_COPY_KEYS"],
+  },
+  // The conflict screen and the native takeover dialog say the same sentences, so
+  // each keeps the catalogue keys as the property names of the English defaults it
+  // falls back to. A host resolves them through a projection (`catalogueCopyOf`,
+  // an injected translator) rather than a `t("...")` literal, which is exactly the
+  // shape I6 cannot see; the keys are registered here so the sentences the two
+  // surfaces share are not reported dead.
+  {
+    file: "apps/desktop/src/renderer/home-conflict-page.tsx",
+    shape: "properties",
+    tables: ["HOME_CONFLICT_COPY_EN"],
+  },
+  {
+    file: "apps/desktop/src/main/supervision/takeover-dialog.ts",
+    shape: "properties",
+    tables: ["TAKEOVER_DIALOG_COPY_EN"],
   },
 ];
 

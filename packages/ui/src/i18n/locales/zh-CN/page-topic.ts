@@ -91,4 +91,14 @@ export const pageTopic = {
   "page.topic.mark.failedTitle": "标记写入未能完成",
   "page.topic.mark.unavailable": "此宿主未提供写入标记的动作，因此不显示写入表单。",
   "page.topic.mark.readOnly": "该会话为只读，因此无法在此写入标记。",
+  // 从标记跳转到它的消息。四种答复分开：跳转进行中、跳转完成、落在话题边界而
+  // 非标记处，以及会话已不再持有该标记。
+  "page.topic.row.jumpAction": "打开",
+  "page.topic.row.jumpName": "在会话中打开 {label}",
+  "page.topic.jump.pending": "正在打开该话题处的会话…",
+  "page.topic.jump.landed": "会话已打开到该话题处。",
+  "page.topic.jump.boundary": "该标记的锚点不在当前页，因此使用了话题边界。",
+  "page.topic.jump.unavailableTitle": "此话题已无法打开",
+  "page.topic.jump.unavailableFallback": "会话已不再持有此话题指向的消息。",
+  "page.topic.jump.failedTitle": "无法打开该话题",
 };

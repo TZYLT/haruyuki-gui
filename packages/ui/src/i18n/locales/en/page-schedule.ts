@@ -117,4 +117,47 @@ export const pageSchedule = {
   "page.schedule.runs.paused":
     "The engine paused this task after repeated failures; the records below are its runs.",
   "page.schedule.runs.notWired": "Run records are not available in this build.",
+  // The editor. Only the fields a reader changes are sent, so a task keeps
+  // everything the engine has that the form did not touch; an empty field is
+  // left alone rather than cleared.
+  "page.schedule.action.openRun": "Open that run",
+  "page.schedule.action.edit": "Edit",
+  "page.schedule.edit.title": "Edit {name}",
+  "page.schedule.edit.body":
+    "Change the fields below; only the fields you change are sent, so everything else stays as the engine has it.",
+  "page.schedule.edit.hint":
+    "An empty field is left alone. The time zone is checked before the change is sent, and a refused change is never written.",
+  "page.schedule.edit.submit": "Save the changes",
+  "page.schedule.edit.done": "Saved {name}.",
+  "page.schedule.edit.nothing": "Nothing has been changed yet.",
+  "page.schedule.edit.name": "Name",
+  "page.schedule.edit.description": "Description",
+  "page.schedule.edit.cron": "Schedule expression",
+  "page.schedule.edit.timezone": "Time zone (IANA)",
+  "page.schedule.edit.recurring": "This task repeats",
+  "page.schedule.edit.conversation": "Conversation",
+  "page.schedule.edit.permission": "Permission",
+  "page.schedule.edit.permissionKeep": "Keep the current permission",
+  "page.schedule.edit.catchUp": "Catch up a missed run",
+  "page.schedule.edit.timeout": "Timeout (minutes)",
+  "page.schedule.edit.wait": "Wait before starting (minutes)",
+  "page.schedule.edit.prompt": "Prompt",
+  "page.schedule.edit.payload": "Command",
+  "page.schedule.edit.minutesHint": "Whole minutes; leave empty to keep the current value.",
+  // The task row's last-run line: the four outcomes are separate sentences, and
+  // "no last run recorded" is not one of them.
+  "page.schedule.lastRun.success": "Last run succeeded",
+  "page.schedule.lastRun.failed": "Last run failed",
+  "page.schedule.lastRun.skipped": "Last run was skipped",
+  "page.schedule.lastRun.none": "No last run recorded",
+  "page.schedule.lastRun.at": "at {when}",
+  "page.schedule.lastRun.failedCount": "{count} failed run(s) counted on this task",
+  "page.schedule.unattended.note":
+    "Scheduled runs are unattended: a tool that needs approval is refused.",
+  // Opening the record of a run the history lists. The engine's record is hidden,
+  // which is why it is read-only once opened.
+  "page.schedule.runs.openSucceeded": "Opened that run's record.",
+  "page.schedule.runs.openReadOnly":
+    "It is a hidden record, so it is read-only: nothing there can be sent or approved.",
+  "page.schedule.runs.openFailed": "That run's record could not be opened.",
 };

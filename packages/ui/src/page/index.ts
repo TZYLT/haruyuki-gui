@@ -341,6 +341,29 @@ export {
   type SchedulePageWriteReceipt,
 } from "./schedule/index.js";
 
+/*
+ * The schedule editor and the last-run sentence.
+ *
+ * A shell that lets a reader change a task, or that words the task row's last
+ * run, needs the form, the draft and change readers and the four-way last-run
+ * state. They are published beside the body for the same reason the body is:
+ * a host draws them without reaching into the page's directory.
+ */
+export {
+  ScheduleEditForm,
+  scheduleEditDraftOf,
+  scheduleEditInputOf,
+  scheduleLastRunStateOf,
+  scheduleMinutesOf,
+  type ScheduleEditDraft,
+  type ScheduleEditFormProps,
+  type SchedulePageEditView,
+  type SchedulePageLastRun,
+  type SchedulePageLastRunState,
+  type SchedulePageRunOpenOutcome,
+  type SchedulePageRunOpenRequest,
+} from "./schedule/index.js";
+
 export {
   createMemoryTranslator,
   MemoryGraphPanel,
@@ -394,6 +417,50 @@ export {
   type MemoryWriteActions,
 } from "./memory/index.js";
 
+/*
+ * The memory version panel and the diff it draws.
+ *
+ * A host that mounts the panel supplies the selection hook and the copy map, so
+ * the hook, the copy resolver, the two drawing choices and the diff reader are
+ * published here as one surface. The diff vocabulary is included because a shell
+ * that forwards a split diff to another surface needs the same reading a host
+ * would hand the panel.
+ */
+export {
+  DEFAULT_MEMORY_VERSION_COPY,
+  MEMORY_DIFF_LAYOUTS,
+  MEMORY_DIFF_RANGES,
+  MemoryVersionPanel,
+  memoryDiffFilesFor,
+  memoryDiffSplitOf,
+  memoryDiffStateOf,
+  memoryDiffTextOf,
+  memoryVersionKeyOf,
+  memoryVersionStateOf,
+  parseMemoryDiff,
+  resolveMemoryVersionCopy,
+  useMemoryVersions,
+  type MemoryDiffFile,
+  type MemoryDiffHunk,
+  type MemoryDiffLayout,
+  type MemoryDiffLine,
+  type MemoryDiffRange,
+  type MemoryDiffRead,
+  type MemoryDiffResult,
+  type MemoryDiffSplit,
+  type MemoryDiffState,
+  type MemoryVersionContent,
+  type MemoryVersionController,
+  type MemoryVersionCopy,
+  type MemoryVersionCopyOverrides,
+  type MemoryVersionPanelProps,
+  type MemoryVersionRead,
+  type MemoryVersionReader,
+  type MemoryVersionResult,
+  type MemoryVersionState,
+  type MemoryVersionsHookInput,
+} from "./memory/index.js";
+
 export {
   DreamPage,
   type DreamCopyKey,
@@ -414,6 +481,15 @@ export {
   type DreamStatusView,
   type DreamTranslate,
 } from "./dream/index.js";
+
+/*
+ * Opening the record of a dream run.
+ *
+ * The page asks its host to open one run's record and words the four answers
+ * (opening, opened, missing, failed). A shell that wires that verb needs the
+ * request and the outcome, so both are published beside the page's other props.
+ */
+export type { DreamRunOpenRequest, DreamRunOpenView } from "./dream/index.js";
 
 export {
   TopicPageBody,
@@ -448,6 +524,25 @@ export {
   type TopicTranslator,
   type TopicUnreadableConversationView,
 } from "./topic/index.js";
+
+/*
+ * The project file viewer body.
+ *
+ * Its own entry (`./viewer/index.js`) already decides what a shell needs: the
+ * body, its props, the reader port, the failure vocabulary, the copy package and
+ * the stylesheet. Forwarding the entry keeps that decision in one place instead
+ * of repeating it here.
+ */
+export * from "./viewer/index.js";
+
+/*
+ * The concurrent-work page.
+ *
+ * The queue and the subagent-run list are usable without the page (a conversation
+ * footer draws the queue alone), so the domain entry publishes each half and the
+ * page that binds them together. Forwarding the entry keeps that split here.
+ */
+export * from "./concurrency/index.js";
 
 export {
   CONTEXT_PAGE_LAYER,
@@ -494,6 +589,67 @@ export {
   type UsageSnapshot,
   type UsageState,
 } from "./context/index.js";
+
+/*
+ * The rest of the context page's sections.
+ *
+ * The quota, over-budget and memory-statistics sections each own a reading, the
+ * rules that read the host's answer and the words they draw. The page's own
+ * block above forwards the shell-facing core; this block adds the three sections
+ * and the copy package a host injects, because a shell that mounts a section on
+ * its own needs the same boundary readers it would get from the page.
+ */
+export {
+  CONTEXT_COPY_DEFAULTS,
+  CONTEXT_MEMFS_EMPTY_REASONS,
+  CONTEXT_MEMFS_RECENT_WINDOW_DAYS,
+  CONTEXT_MEMFS_UNAVAILABLE_REASONS,
+  CONTEXT_PAGE_CSS,
+  CONTEXT_USAGE_SECTION_ID,
+  MemfsSection,
+  PendingSection,
+  QUOTA_UNAVAILABLE_REASONS,
+  QuotaSection,
+  USAGE_BUCKET_NAMES,
+  USAGE_COST_CURRENCY,
+  USAGE_COST_STEP,
+  bucketFigure,
+  contextTranslator,
+  contextUsageSectionId,
+  costText,
+  costToShow,
+  durationOf,
+  fillContextTemplate,
+  measuredWindowsOf,
+  memfsBytesText,
+  pendingSummaryOf,
+  printedPercent,
+  quotaWindowsOf,
+  resetInstantOf,
+  useContextCopy,
+  windowIsMeasured,
+  type ContextCopyKey,
+  type ContextCopyOverrides,
+  type ContextCopyValues,
+  type ContextMemfsEmptyReason,
+  type ContextMemfsReading,
+  type ContextMemfsUnavailableReason,
+  type ContextPageSection,
+  type ContextTranslator,
+  type PendingHeadline,
+  type PendingMemoryVerdict,
+  type PendingSummary,
+  type QuotaCredits,
+  type QuotaDuration,
+  type QuotaDurationUnit,
+  type QuotaIndividualLimit,
+  type QuotaReading,
+  type QuotaUnavailableReason,
+  type QuotaWindow,
+  type UsageBucketName,
+  type UsageBucketsReading,
+} from "./context/index.js";
+
 export {
   AutostartSection,
   DEFAULT_EMBEDDING_COPY,
@@ -635,6 +791,49 @@ export {
   type ToolsetChoice,
   type ToolsetList,
 } from "./settings/index.js";
+
+/*
+ * The hidden-records reader in the recall settings body.
+ *
+ * A hidden conversation is addressed by a run and a record, filtered by where it
+ * came from, and read through a cursor. A shell that draws that panel needs the
+ * target, filter and state vocabulary the settings entry publishes; forwarding it
+ * here keeps the panel reachable from the same entry as the rest of the settings
+ * surface without making the settings barrel re-export it twice.
+ */
+export {
+  HIDDEN_ORIGIN_KEYS,
+  HIDDEN_PAGE_STALLED,
+  HIDDEN_RUN_STATUS_KEYS,
+  HIDDEN_SCOPE_MISMATCH,
+  HIDDEN_TARGET_TIME_WINDOW_MS,
+  HiddenRecordsPanel,
+  appendedHiddenListState,
+  filteredConversations,
+  hiddenListStateOf,
+  hiddenTranscriptStateOf,
+  initialHiddenRecordsState,
+  matchesOriginFilter,
+  nextCursorOf,
+  originOf,
+  resolveHiddenTarget,
+  runStatusKey,
+  useHiddenRecords,
+  type HiddenConversationOrigin,
+  type HiddenListState,
+  type HiddenOriginFilter,
+  type HiddenPageAppend,
+  type HiddenRecordsController,
+  type HiddenRecordsPanelProps,
+  type HiddenRecordsState,
+  type HiddenRecordsTarget,
+  type HiddenTargetMatch,
+  type HiddenTargetMiss,
+  type HiddenTargetResolution,
+  type HiddenTargetState,
+  type HiddenTranscriptState,
+} from "./settings-recall/index.js";
+
 export {
   autostartStateText,
   autostartStatusOutcome,
