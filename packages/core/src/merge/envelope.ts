@@ -17,7 +17,12 @@
  *   closes.
  */
 
-import type { EngineEventFrame } from "../engine/client/index.js";
+// The frame type lives in the engine client's types module, which is a leaf (it
+// imports only the protocol's capability names and the client's error type).
+// Importing it through the client barrel would make this module - which the
+// hidden-listing reader imports - pull the whole transport chain into any page
+// bundle that reads a hidden record, and would close a cycle through the barrel.
+import type { EngineEventFrame } from "../engine/client/types.js";
 
 /** The envelope facts one frame contributes, with `null` for "not present". */
 export type EnvelopeFacts = {

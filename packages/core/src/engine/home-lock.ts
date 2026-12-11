@@ -23,13 +23,6 @@
  * - `heartbeat`: an empty file whose mtime is refreshed every 2 s while the claim
  *   is held.
  *
- * The heartbeat file's mtime is the authoritative beat: one `utimes` is one
- * metadata update a reader can never observe half-written, and every build
- * understands it. `holder.json` mirrors that beat in `heartbeatAt` for a
- * structured reader, and the mirror is written with an atomic rename, which a
- * crash cannot leave truncated either. A reader prefers the file's mtime and
- * falls back to the mirrored field when the heartbeat file is unreadable.
- *
  * Host and engine
  * ---------------
  * The claim names two processes: `hostPid` claimed the home and keeps it fresh,
@@ -43,13 +36,9 @@
  * Staleness
  * ---------
  * A claim is stale when its pid no longer exists, or when its heartbeat is older
- * than {@link DEFAULT_STALE_AFTER_MS}. That threshold is 60 s against a 2 s
- * beat: 30 missed beats comfortably exceed a blocking filesystem call, a 5 s
- * stop budget and a long GC pause, so a slow owner is not robbed of its home,
- * while a process that has genuinely stopped making progress stops blocking the
- * product forever. A live-but-silent owner is still reported with `alive: true`,
- * so "hung" and "crashed" are distinguishable in the refusal even though both
- * are reclaimable.
+ * than the documented threshold (60 s against a 2 s beat). The rule itself, and
+ * the passive read that applies it, live in `home-lock-stale.ts`; this module
+ * only acts on the answer.
  *
  * Reclaim protocol
  * ----------------
@@ -59,7 +48,7 @@
  * believing they own the home: the loser of the guard re-reads the claim, sees
  * the winner's fresh heartbeat and is refused. The guard is held for a few
  * filesystem operations only; a guard left behind by a crashed reclaimer is
- * removed after {@link GUARD_STALE_MS}, so a reclaim cannot wedge permanently.
+ * removed after its own threshold, so a reclaim cannot wedge permanently.
  *
  * Release
  * -------
@@ -86,63 +75,72 @@
  * child will actually use; this module never derives a default home of its own,
  * because a second derivation can disagree with the child about which directory
  * is at stake.
+ *
+ * Where the parts live
+ * --------------------
+ * `home-lock-files.ts` owns paths and reads, `home-lock-stale.ts` owns the
+ * staleness rule, `home-lock-record.ts` serialises holder writes and records the
+ * engine pid, `home-lock-heartbeat.ts` owns the beat, and `home-lock-contract.ts`
+ * declares the values and types a caller sees. The lifecycle - acquire, reclaim,
+ * release - is the only thing this file owns.
  */
 
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rmdir, stat, unlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import {
-  createHolderRecord,
-  HOLDER_FILE_NAME,
-  HOLDER_TEMP_FILE_NAME,
-  holderConflictMessage,
-  holderView,
-  isHomeLockShell,
-  isUsablePid,
-  parseHolderRecord,
-  writeHolderRecord,
-} from "./home-lock-holder";
+  delay,
+  guardDirectory,
+  HEARTBEAT_FILE_NAME,
+  isAlreadyExists,
+  lockDirectory,
+  readHolder,
+  removeClaimFiles,
+  statOrNull,
+} from "./home-lock-files";
+import { startHeartbeat, stopHeartbeat } from "./home-lock-heartbeat";
+import { recordEnginePid, settleWrites } from "./home-lock-record";
+import {
+  positive,
+  readSnapshot,
+  resolveClaimIdentity,
+  resolveReadSettings,
+} from "./home-lock-stale";
+import type { ReadSettings, Snapshot } from "./home-lock-stale";
+import { createHolderRecord, holderView, writeHolderRecord } from "./home-lock-holder";
+import type { HomeLockHolder, HomeLockIdentity } from "./home-lock-holder";
+import { HomeLockHeldError, isHomeLockHeldError } from "./home-lock-contract";
 import type {
-  HolderRecord,
-  HomeLockHolder,
-  HomeLockIdentity,
-  HomeLockShell,
-} from "./home-lock-holder";
-import { isProcessAlive } from "../supervision/reclaim";
-
-/**
- * The holder view and its identity types are declared beside the record they
- * describe (`home-lock-holder.ts`) and are republished here, where callers
- * already import the lock from.
- */
-export type { HomeLockHolder, HomeLockIdentity, HomeLockShell } from "./home-lock-holder";
+  HomeLockHandle,
+  HomeLockInspection,
+  HomeLockOptions,
+  HomeLockReadOptions,
+  HomeLockReclaimEvent,
+} from "./home-lock-contract";
 
 /** Environment variable through which the child learns its engine home. */
 export const ENGINE_HOME_ENV = "HARUYUKI_HOME";
 
-/** Name of the claim directory inside the engine home. */
-export const HOME_LOCK_DIR_NAME = ".haruyuki-engine-home-lock";
-
-/** Stable code carried by {@link HomeLockHeldError}. */
-export const HOME_LOCK_HELD = "HOME_LOCK_HELD";
-
-const HEARTBEAT_FILE_NAME = "heartbeat";
-const GUARD_DIR_SUFFIX = ".reclaim";
+/**
+ * The holder view, the claim name and the public contract are declared beside
+ * the record they describe and are republished here, where callers already
+ * import the lock from.
+ */
+export { HOME_LOCK_DIR_NAME } from "./home-lock-files";
+export type { HomeLockHolder, HomeLockIdentity, HomeLockShell } from "./home-lock-holder";
+export { HOME_LOCK_HELD, HomeLockHeldError, isHomeLockHeldError } from "./home-lock-contract";
+export type {
+  HomeLockHandle,
+  HomeLockInspection,
+  HomeLockMode,
+  HomeLockOptions,
+  HomeLockReadOptions,
+  HomeLockReclaimEvent,
+} from "./home-lock-contract";
 
 /** How often a held claim refreshes its heartbeat. */
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 2_000;
-
-/**
- * How old a heartbeat may be before its claim counts as stale.
- *
- * Deliberately 30 times the beat: a live owner that merely stalls must survive,
- * and the product only wants to reclaim a home nothing is actively using.
- */
-const DEFAULT_STALE_AFTER_MS = 60_000;
-
-/** A claim directory younger than this may still be writing its holder file. */
-const SETUP_GRACE_MS = 2_000;
 
 /** A guard directory older than this was left behind by a crashed reclaimer. */
 const GUARD_STALE_MS = 10_000;
@@ -158,133 +156,6 @@ const RELEASE_GUARD_ATTEMPTS = 10;
 
 /** Pause between release attempts to take the reclaim guard. */
 const RELEASE_GUARD_WAIT_MS = 50;
-
-/**
- * A stale claim this process replaced.
- *
- * A reclaim is a normal start-up path, not an error, but it is the moment one
- * instance takes a home away from a previous one, so it is reported as a value:
- * the caller can log it, count it or ignore it, and a test can observe it
- * without reading logs. Nothing in this module renders a message for it - the
- * surface that decides whether to tell the user lives in the shells.
- */
-export type HomeLockReclaimEvent = {
-  readonly kind: "stale-lock-reclaimed";
-  /** Resolved home whose claim was replaced. */
-  readonly home: string;
-  /** `Date.now()` when the old claim was dropped and the new one created. */
-  readonly at: number;
-  /** The holder that was replaced, or `null` when its record was unreadable. */
-  readonly previous: HomeLockHolder | null;
-};
-
-/** How a handle relates to the claim it returned. */
-export type HomeLockMode = "owner" | "reentry" | "noop";
-
-/**
- * One claim reference.
- *
- * A handle is idempotent on release and safe to drop on any teardown path. An
- * `owner` handle created the claim, a `reentry` handle shares an owner in this
- * process, and a `noop` handle guards nothing because the caller named no home.
- */
-export type HomeLockHandle = {
-  /** Resolved home that was claimed, or `null` for a no-op handle. */
-  readonly home: string | null;
-  readonly mode: HomeLockMode;
-  /** The holder at acquire time, or `null` for a no-op handle. */
-  readonly holder: HomeLockHolder | null;
-  /** What this acquire reclaimed, or `null` when it created a fresh claim. */
-  readonly reclaimed: HomeLockReclaimEvent | null;
-  /**
-   * Record the spawn pid of the child engine on this claim.
-   *
-   * The claim exists before the child does, so the engine pid arrives later. The
-   * file is rewritten atomically, and ownership is verified first: a handle whose
-   * claim was already reclaimed records nothing and returns `false`. The first
-   * pid recorded wins, because one claim holds one engine tree; a second engine
-   * in the same process joins the same claim without changing who a takeover
-   * would target.
-   */
-  recordEnginePid(enginePid: number): Promise<boolean>;
-  release(): Promise<void>;
-};
-
-/** Timing overrides; the defaults are the documented production values. */
-export type HomeLockOptions = {
-  heartbeatIntervalMs?: number;
-  staleAfterMs?: number;
-  /** Clock used for staleness; injectable so a test does not have to wait. */
-  now?: () => number;
-  /**
-   * Who is claiming, recorded in `holder.json`.
-   *
-   * Both shells should pass `shell` and the pid of the process that owns the
-   * claim; `enginePid` is normally recorded later with
-   * {@link HomeLockHandle.recordEnginePid} because the child does not exist yet.
-   */
-  identity?: HomeLockIdentity;
-};
-
-/** Read-only options for {@link inspectHomeLock}. */
-export type HomeLockReadOptions = Pick<HomeLockOptions, "staleAfterMs" | "now">;
-
-/**
- * What a reader learns about a home without claiming it.
- *
- * This is the structured answer the refusal error also carries: identity of the
- * host and its engine, the last beat, liveness, staleness and whether the record
- * came from an older build. A shell renders a conflict page from these fields
- * instead of parsing a sentence.
- */
-export type HomeLockInspection = {
-  /** Resolved home that was read, or `null` when the caller named no home. */
-  readonly home: string | null;
-  /** Whether a claim directory exists. */
-  readonly present: boolean;
-  /** The holder, or `null` when there is no claim or its record is unreadable. */
-  readonly holder: HomeLockHolder | null;
-  /** Whether the claim is reclaimable by the caller's threshold. */
-  readonly stale: boolean;
-};
-
-/**
- * The structured refusal of {@link acquireHomeLock}.
- *
- * Carries the stable {@link HOME_LOCK_HELD} code and the holder's identity, so a
- * caller can branch and render a message without parsing prose. `message` is the
- * human sentence, and it names the remedy ("choose another directory") because
- * the product must not take the home over from the first process.
- */
-export class HomeLockHeldError extends Error {
-  readonly code = HOME_LOCK_HELD;
-
-  readonly home: string;
-
-  readonly holder: HomeLockHolder | null;
-
-  constructor(home: string, holder: HomeLockHolder | null) {
-    super(holderConflictMessage(home, holder));
-    this.name = "HomeLockHeldError";
-    this.home = home;
-    this.holder = holder;
-  }
-}
-
-/** Guard for the structured refusal, usable on an unknown thrown value. */
-export function isHomeLockHeldError(value: unknown): value is HomeLockHeldError {
-  if (value instanceof HomeLockHeldError) {
-    return true;
-  }
-
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-
-  const record = value as { code?: unknown; home?: unknown };
-
-  return record.code === HOME_LOCK_HELD && typeof record.home === "string";
-}
 
 /**
  * Claim `home`, or throw {@link HomeLockHeldError} when another process owns it.
@@ -357,11 +228,6 @@ export async function acquireHomeLock(
 
 // --- process-wide registry --------------------------------------------------
 
-type ReadSettings = {
-  readonly staleAfterMs: number;
-  readonly now: () => number;
-};
-
 type Settings = ReadSettings & {
   readonly heartbeatIntervalMs: number;
   readonly identity: HomeLockIdentity | undefined;
@@ -422,10 +288,7 @@ function releaseClaim(claim: ProcessClaim): Promise<void> {
     return claim.releasing;
   }
 
-  if (claim.timer !== null) {
-    clearInterval(claim.timer);
-    claim.timer = null;
-  }
+  stopHeartbeat(claim);
 
   if (processClaims.get(claim.home) === claim) {
     processClaims.delete(claim.home);
@@ -460,11 +323,6 @@ type Claim = {
   readonly holder: HomeLockHolder;
   readonly nonce: string;
   readonly reclaimed: HomeLockReclaimEvent | null;
-};
-
-type Snapshot = {
-  readonly holder: HomeLockHolder | null;
-  readonly stale: boolean;
 };
 
 async function claimHome(home: string, settings: Settings): Promise<Claim> {
@@ -569,44 +427,6 @@ async function tryCreateClaim(
   };
 }
 
-async function readSnapshot(home: string, settings: ReadSettings): Promise<Snapshot | null> {
-  const directory = lockDirectory(home);
-  const directoryStat = await statOrNull(directory);
-
-  if (directoryStat === null) {
-    return null;
-  }
-
-  const record = await readHolder(directory);
-  const heartbeatAt =
-    (await statOrNull(path.join(directory, HEARTBEAT_FILE_NAME)))?.mtimeMs ?? null;
-
-  if (record === null) {
-    // The holder file is missing or unreadable. A fresh directory is still being
-    // set up, and a fresh heartbeat proves a live owner even when the record
-    // cannot be read this instant (a read racing an atomic replacement); only a
-    // directory with neither is a claim nobody explains.
-    const beat = heartbeatAt ?? directoryStat.mtimeMs;
-    const age = settings.now() - directoryStat.mtimeMs;
-    const sinceBeat = settings.now() - beat;
-
-    return {
-      holder: null,
-      stale: age > SETUP_GRACE_MS && sinceBeat > settings.staleAfterMs,
-    };
-  }
-
-  const hostPid = record.hostPid ?? record.pid;
-  const beat = heartbeatAt ?? record.heartbeatAt ?? directoryStat.mtimeMs;
-  const alive = isProcessAlive(hostPid);
-  const stale = !alive || settings.now() - beat > settings.staleAfterMs;
-
-  return {
-    holder: holderView(record, { heartbeatAt, alive, stale }),
-    stale,
-  };
-}
-
 /**
  * Read the current holder of `home` without claiming it.
  *
@@ -624,11 +444,7 @@ export async function inspectHomeLock(
   }
 
   const resolved = path.resolve(home);
-  const settings: ReadSettings = {
-    staleAfterMs: positive(options.staleAfterMs, DEFAULT_STALE_AFTER_MS),
-    now: options.now ?? (() => Date.now()),
-  };
-  const snapshot = await readSnapshot(resolved, settings);
+  const snapshot: Snapshot | null = await readSnapshot(resolved, resolveReadSettings(options));
 
   return {
     home: resolved,
@@ -748,251 +564,12 @@ async function deleteOwnedClaim(claim: ProcessClaim): Promise<void> {
   }
 }
 
-// --- heartbeat --------------------------------------------------------------
-
-function startHeartbeat(claim: ProcessClaim, settings: Settings): NodeJS.Timeout {
-  const timer = setInterval(() => {
-    void beat(claim, settings);
-  }, settings.heartbeatIntervalMs);
-
-  // A held claim must never keep the host process alive on its own.
-  timer.unref();
-
-  return timer;
-}
-
-/**
- * Refresh one beat: the heartbeat file's mtime first, then the JSON mirror.
- *
- * The mtime is written first because it is the signal every build understands; a
- * failure there means the claim is gone or being released, so the beat stops and
- * the reclaim/release path owns the outcome. The mirror is written only after
- * re-reading the record and confirming the nonce, so a handle whose claim was
- * reclaimed while it was silent can never overwrite the new owner's record.
- */
-function beat(claim: ProcessClaim, settings: Settings): Promise<void> {
-  return enqueueWrite(claim, async () => {
-    const at = settings.now();
-    const directory = lockDirectory(claim.home);
-
-    try {
-      const when = new Date(at);
-      await utimes(path.join(directory, HEARTBEAT_FILE_NAME), when, when);
-    } catch {
-      stopHeartbeat(claim);
-      return;
-    }
-
-    const current = await readHolder(directory);
-
-    if (current === null || current.nonce !== claim.nonce) {
-      stopHeartbeat(claim);
-      return;
-    }
-
-    try {
-      await writeHolderRecord(directory, { ...current, heartbeatAt: at });
-    } catch {
-      // A heartbeat is best effort; the next beat retries and release settles the
-      // queue, so a failed mirror cannot block teardown.
-      return;
-    }
-
-    claim.holder = holderView(current, { heartbeatAt: at, alive: true, stale: false });
-  });
-}
-
-/** Stop beating: the claim this handle refers to is no longer ours. */
-function stopHeartbeat(claim: ProcessClaim): void {
-  if (claim.timer !== null) {
-    clearInterval(claim.timer);
-    claim.timer = null;
-  }
-}
-
-/**
- * Record the spawned engine's pid on the claim.
- *
- * Owned by the handle rather than the acquire call because the claim exists
- * before the child does. The record is re-read first: a claim that was reclaimed
- * in the meantime belongs to another process and must not be rewritten. The
- * first engine pid wins, because one claim is one engine tree; recording a
- * different one later would change which process a takeover targets.
- */
-function recordEnginePid(claim: ProcessClaim, enginePid: number): Promise<boolean> {
-  if (!isUsablePid(enginePid) || enginePid === claim.holder.hostPid) {
-    return Promise.resolve(false);
-  }
-
-  // A release already started deleting this claim; a rewrite queued now could
-  // recreate the holder file after the delete and leave a claim nobody beats.
-  if (claim.releasing !== null) {
-    return Promise.resolve(false);
-  }
-
-  return enqueueWrite(claim, async () => {
-    if (claim.holder.enginePid !== undefined) {
-      return claim.holder.enginePid === enginePid;
-    }
-
-    const directory = lockDirectory(claim.home);
-    const current = await readHolder(directory);
-
-    if (current === null || current.nonce !== claim.nonce) {
-      return false;
-    }
-
-    if (current.enginePid !== undefined) {
-      claim.holder = { ...claim.holder, enginePid: current.enginePid };
-      return current.enginePid === enginePid;
-    }
-
-    try {
-      await writeHolderRecord(directory, { ...current, enginePid });
-    } catch {
-      return false;
-    }
-
-    claim.holder = { ...claim.holder, enginePid };
-    return true;
-  });
-}
-
-/**
- * Serialise the holder-file writes of one claim.
- *
- * The heartbeat mirror and {@link recordEnginePid} both read-modify-write the
- * same file; without a queue a beat that read before a recorded engine pid could
- * write it back away, and a takeover would lose its target.
- */
-function enqueueWrite<T>(claim: ProcessClaim, task: () => Promise<T>): Promise<T> {
-  const run = claim.writes.then(
-    () => task(),
-    () => task(),
-  );
-  claim.writes = run.then(
-    () => undefined,
-    () => undefined,
-  );
-
-  return run;
-}
-
-/** Wait for the queued holder writes of `claim` to settle. */
-async function settleWrites(claim: ProcessClaim): Promise<void> {
-  await claim.writes;
-}
-
-// --- filesystem helpers -----------------------------------------------------
-
-function lockDirectory(home: string): string {
-  return path.join(home, HOME_LOCK_DIR_NAME);
-}
-
-function guardDirectory(home: string): string {
-  return `${lockDirectory(home)}${GUARD_DIR_SUFFIX}`;
-}
-
-async function readHolder(directory: string): Promise<HolderRecord | null> {
-  const file = path.join(directory, HOLDER_FILE_NAME);
-  let text: string;
-
-  try {
-    text = await readFile(file, "utf8");
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") {
-      return null;
-    }
-
-    // A record is replaced atomically, so a transient open failure (a scanner
-    // holding the file, a rename in flight) must not read as "no holder". One
-    // retry, then report unknown; the caller treats that as unreadable, not as
-    // an owner that never existed.
-    try {
-      text = await readFile(file, "utf8");
-    } catch {
-      return null;
-    }
-  }
-
-  return parseHolderRecord(text);
-}
-
-/** Delete the files this module owns, including a leftover temporary, then the directory. */
-async function removeClaimFiles(home: string): Promise<void> {
-  const directory = lockDirectory(home);
-
-  await unlink(path.join(directory, HOLDER_FILE_NAME)).catch(() => undefined);
-  await unlink(path.join(directory, HOLDER_TEMP_FILE_NAME)).catch(() => undefined);
-  await unlink(path.join(directory, HEARTBEAT_FILE_NAME)).catch(() => undefined);
-  await rmdir(directory).catch(() => undefined);
-}
-
-async function statOrNull(target: string): Promise<{ mtimeMs: number } | null> {
-  try {
-    return await stat(target);
-  } catch {
-    return null;
-  }
-}
-
-function isAlreadyExists(error: unknown): boolean {
-  return errorCode(error) === "EEXIST";
-}
-
-function errorCode(error: unknown): string | undefined {
-  if (typeof error !== "object" || error === null || !("code" in error)) {
-    return undefined;
-  }
-
-  const code = (error as { code?: unknown }).code;
-  return typeof code === "string" ? code : undefined;
-}
-
-// --- settings and messages --------------------------------------------------
-
-/**
- * Who this claim belongs to.
- *
- * An invalid pid falls back to this process rather than failing the acquire: the
- * lock's job is exclusivity, and a claim that cannot name its host is still a
- * valid claim. An `enginePid` equal to the host pid is dropped here because the
- * record must never point a takeover at the host itself.
- */
-function resolveClaimIdentity(identity: HomeLockIdentity | undefined): {
-  hostPid: number;
-  shell: HomeLockShell | null;
-  enginePid: number | undefined;
-} {
-  const hostPid = isUsablePid(identity?.hostPid) ? identity.hostPid : process.pid;
-  const shell = isHomeLockShell(identity?.shell) ? identity.shell : null;
-  const enginePid =
-    isUsablePid(identity?.enginePid) && identity.enginePid !== hostPid
-      ? identity.enginePid
-      : undefined;
-
-  return { hostPid, shell, enginePid };
-}
+// --- settings ---------------------------------------------------------------
 
 function resolveSettings(options: HomeLockOptions): Settings {
   return {
+    ...resolveReadSettings(options),
     heartbeatIntervalMs: positive(options.heartbeatIntervalMs, DEFAULT_HEARTBEAT_INTERVAL_MS),
-    staleAfterMs: positive(options.staleAfterMs, DEFAULT_STALE_AFTER_MS),
-    now: options.now ?? (() => Date.now()),
     identity: options.identity,
   };
-}
-
-function positive(value: number | undefined, fallback: number): number {
-  if (value === undefined || !Number.isFinite(value) || value <= 0) {
-    return fallback;
-  }
-
-  return Math.trunc(value);
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
 }

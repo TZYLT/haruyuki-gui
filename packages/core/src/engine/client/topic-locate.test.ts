@@ -98,6 +98,7 @@ describe("locating one topic", () => {
       anchorMessageId: `ui-msg-${number}`,
       anchorIndex,
       createdAt: "2026-12-01T10:00:00.000Z",
+      boundaryMessageId: null,
     });
     const markers = [rows(2, 0), rows(1, null), rows(3, 1)];
     expect(orderTopicMarkersByContext(markers).map((marker) => marker.number)).toEqual([1, 2, 3]);

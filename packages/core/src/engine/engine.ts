@@ -50,7 +50,7 @@ import { versionDegradations } from "./degradations";
 import { toEngineError } from "./errors";
 import { requestAppServerInfo } from "./handshake";
 import { acquireHomeLock, ENGINE_HOME_ENV, isHomeLockHeldError } from "./home-lock";
-import type { HomeLockHandle } from "./home-lock";
+import type { HomeLockHandle, HomeLockIdentity } from "./home-lock";
 import { waitForWsUrl } from "./port-discovery";
 import { Teardown } from "./shutdown";
 import { SocketSession } from "./socket-session";
@@ -117,6 +117,16 @@ export type EngineStartOptions = {
   portTimeoutMs?: number;
   /** Handshake budget; 5 s by default. */
   handshakeTimeoutMs?: number;
+  /**
+   * Who is starting the engine, recorded on the home claim.
+   *
+   * A shell names itself (`desktop` or `vscode`) and the pid of the process that
+   * owns the claim, so a later start can tell which shell holds a home and
+   * whether its host is still alive. `enginePid` is deliberately not set here:
+   * the child does not exist yet, and this facade records it as soon as it does.
+   * Omitted identity keeps the claim's defaults (this process, no shell).
+   */
+  identity?: HomeLockIdentity;
 };
 
 /** Options of {@link Engine.attach}; mirrors section 3.3 (c). */
@@ -351,7 +361,7 @@ export class Engine {
 
       // Before the token file and before the child: a home another process owns
       // must be refused without creating anything in it.
-      await this.claimHome(options.spawnSpec);
+      await this.claimHome(options.spawnSpec, options.identity);
 
       const token = generateToken();
       const tokenFile = await this.tokens.write(options.tokenDir, token);
@@ -360,6 +370,13 @@ export class Engine {
       const child = this.children.spawn(options.spawnSpec, tokenFile.path);
       this.children.watch(child, fault, this.childHost);
       this.watchdog.watch(child, options.spawnSpec);
+
+      // The claim now names the child. `enginePid` is the only pid a later forced
+      // takeover may kill, so leaving it unrecorded would strand a crashed host's
+      // claim with no safe target while the engine keeps writing the home.
+      if (this.homeLock !== null && child.pid !== undefined) {
+        await this.homeLock.recordEnginePid(child.pid);
+      }
 
       if (child.stdout === null) {
         throw new EngineStartError(
@@ -706,10 +723,19 @@ export class Engine {
   /**
    * Claim the engine home carried by the spawn spec, after any release fired by
    * an earlier teardown has settled.
+   *
+   * `identity` is what the claiming shell knows about itself; the engine pid is
+   * not part of it because the child does not exist until after the claim.
    */
-  private async claimHome(spec: EngineSpawnSpec): Promise<void> {
+  private async claimHome(
+    spec: EngineSpawnSpec,
+    identity: HomeLockIdentity | undefined,
+  ): Promise<void> {
     await this.settleHomeLockRelease();
-    this.homeLock = await acquireHomeLock(engineHomeOf(spec));
+    this.homeLock = await acquireHomeLock(
+      engineHomeOf(spec),
+      identity === undefined ? {} : { identity },
+    );
   }
 
   /** Join a release that a synchronous teardown path could not await. */

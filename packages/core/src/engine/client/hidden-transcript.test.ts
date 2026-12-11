@@ -60,6 +60,15 @@ function rowOf(overrides: Record<string, unknown> = {}): Record<string, unknown>
   };
 }
 
+/** The provenance fields a row without a run block reads as. */
+const NO_PROVENANCE = {
+  origin: "unknown",
+  runId: null,
+  runStatus: null,
+  startedAt: null,
+  endedAt: null,
+} as const;
+
 /** One answered reply. */
 function answered(data: unknown): CommandResult {
   return { ok: true, data, raw: data };
@@ -156,7 +165,15 @@ describe("list", () => {
 
     expect(sender.sent(0)).toEqual({
       capability: "conversation.list",
-      body: { query: { agent_id: AGENT, hidden_only: true, limit: HIDDEN_LIST_LIMIT } },
+      body: {
+        query: {
+          agent_id: AGENT,
+          hidden_only: true,
+          // One row over the page is the lookahead the cursor needs.
+          limit: HIDDEN_LIST_LIMIT + 1,
+          order: "desc",
+        },
+      },
       timeoutMs: defaultTimeoutMs("conversation.list"),
     });
     // Unscoped on the wire: the agent filter is the query, not a runtime.
@@ -169,6 +186,7 @@ describe("list", () => {
     expect(result).toEqual({
       ok: true,
       agentId: AGENT,
+      nextCursor: null,
       conversations: [
         {
           id: RECORD,
@@ -177,6 +195,7 @@ describe("list", () => {
           updatedAt: "2026-11-29T05:42:27.590Z",
           lastMessageAt: "2026-11-29T05:42:27.508Z",
           contextMessageCount: 0,
+          ...NO_PROVENANCE,
         },
       ],
     });
@@ -205,6 +224,7 @@ describe("list", () => {
     expect(result).toEqual({
       ok: true,
       agentId: AGENT,
+      nextCursor: null,
       conversations: [
         {
           id: RECORD,
@@ -213,6 +233,7 @@ describe("list", () => {
           updatedAt: null,
           lastMessageAt: null,
           contextMessageCount: null,
+          ...NO_PROVENANCE,
         },
       ],
     });
@@ -280,7 +301,8 @@ describe("list", () => {
     const run = actions.list({ agentId: AGENT });
 
     await flush();
-    const rows = Array.from({ length: HIDDEN_LIST_LIMIT + 1 }, (_, index) =>
+    // The page plus the lookahead is allowed; one more than that is not.
+    const rows = Array.from({ length: HIDDEN_LIST_LIMIT + 2 }, (_, index) =>
       rowOf({ id: `local-conv-${String(index)}` }),
     );
     sender.answerNext(answered({ conversations: rows }));
@@ -297,7 +319,7 @@ describe("list", () => {
     await flush();
     sender.answerNext(answered({ conversations: [] }));
 
-    expect(await run).toEqual({ ok: true, agentId: AGENT, conversations: [] });
+    expect(await run).toEqual({ ok: true, agentId: AGENT, conversations: [], nextCursor: null });
   });
 
   it("refuses a request with no agent before sending anything", async () => {
@@ -381,6 +403,7 @@ describe("read", () => {
         updatedAt: "2026-11-29T05:42:27.590Z",
         lastMessageAt: "2026-11-29T05:42:27.508Z",
         contextMessageCount: 0,
+        ...NO_PROVENANCE,
       },
       page,
     });
@@ -535,5 +558,179 @@ describe("scope and bounds", () => {
     expect(one.ok && one.agentId).toBe("agent-a");
     expect(two.ok && two.agentId).toBe("agent-b");
     expect(two.ok && two.conversations[0]?.agentId).toBe("agent-b");
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Provenance                                                                */
+/* ------------------------------------------------------------------------- */
+
+/** The dream run block one row may carry. */
+const DREAM_BLOCK = {
+  runId: "run-dream-1",
+  triggerSource: "idle",
+  agentId: AGENT,
+  conversationId: RECORD,
+  startedAt: 1_790_000_000_000,
+  endedAt: 1_790_000_600_000,
+  status: "succeeded",
+};
+
+/** The reflection run block one row may carry. */
+const REFLECTION_BLOCK = {
+  runId: "run-reflection-1",
+  triggerSource: "scheduled",
+  parentConversationId: "local-conv-0",
+  startedAt: 1_790_000_000_000,
+  deadlineAt: 1_790_000_120_000,
+  status: "timeout",
+};
+
+describe("provenance", () => {
+  it("reads a dream run record onto the row it produced", async () => {
+    const { actions, sender } = harness();
+    const run = actions.list({ agentId: AGENT });
+
+    await flush();
+    sender.answerNext(
+      answered({ conversations: [rowOf({ origin: "dream", dream: DREAM_BLOCK })] }),
+    );
+
+    const result = await run;
+
+    expect(result.ok && result.conversations[0]).toMatchObject({
+      origin: "dream",
+      runId: "run-dream-1",
+      runStatus: "succeeded",
+      startedAt: DREAM_BLOCK.startedAt,
+      endedAt: DREAM_BLOCK.endedAt,
+    });
+  });
+
+  it("reads a reflection record, without inventing an end it never stated", async () => {
+    const { actions, sender } = harness();
+    const run = actions.list({ agentId: AGENT });
+
+    await flush();
+    sender.answerNext(
+      answered({ conversations: [rowOf({ origin: "reflection", reflection: REFLECTION_BLOCK })] }),
+    );
+
+    const result = await run;
+
+    expect(result.ok && result.conversations[0]).toMatchObject({
+      origin: "reflection",
+      runId: "run-reflection-1",
+      runStatus: "timeout",
+      startedAt: REFLECTION_BLOCK.startedAt,
+      // A deadline is not an end, so the row reports no end at all.
+      endedAt: null,
+    });
+  });
+
+  it("reads neither a run id nor a status off a malformed block, and still lists the row", async () => {
+    const { actions, sender } = harness();
+    const run = actions.list({ agentId: AGENT });
+
+    await flush();
+    sender.answerNext(
+      answered({ conversations: [rowOf({ origin: "dream", dream: { status: "succeeded" } })] }),
+    );
+
+    const result = await run;
+
+    expect(result.ok && result.conversations[0]).toMatchObject({
+      id: RECORD,
+      origin: "dream",
+      runId: null,
+      runStatus: null,
+      startedAt: null,
+      endedAt: null,
+    });
+  });
+
+  it("reads an origin word it does not know as unknown rather than guessing one", async () => {
+    const { actions, sender } = harness();
+    const run = actions.list({ agentId: AGENT });
+
+    await flush();
+    sender.answerNext(answered({ conversations: [rowOf({ origin: "teleporter" })] }));
+
+    const result = await run;
+
+    expect(result.ok && result.conversations[0]?.origin).toBe("unknown");
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Cursors                                                                   */
+/* ------------------------------------------------------------------------- */
+
+/** One full page of rows, newest first, plus the lookahead row. */
+function fullPage(): readonly Record<string, unknown>[] {
+  return Array.from({ length: HIDDEN_LIST_LIMIT + 1 }, (_, index) =>
+    rowOf({ id: `local-conv-${String(index)}` }),
+  );
+}
+
+describe("cursor", () => {
+  it("reports the last displayed id as the cursor when a row is left over", async () => {
+    const { actions, sender } = harness();
+    const run = actions.list({ agentId: AGENT });
+
+    await flush();
+    sender.answerNext(answered({ conversations: fullPage() }));
+
+    const result = await run;
+
+    expect(result.ok && result.conversations).toHaveLength(HIDDEN_LIST_LIMIT);
+    // The lookahead row is not drawn; the last drawn row pages to it.
+    expect(result.ok && result.nextCursor).toBe(`local-conv-${String(HIDDEN_LIST_LIMIT - 1)}`);
+  });
+
+  it("forwards the caller's cursor and draws the page it answers", async () => {
+    const { actions, sender } = harness();
+    const run = actions.list({ agentId: AGENT, after: "local-conv-49" });
+
+    await flush();
+
+    expect(sender.sent(0).body).toEqual({
+      query: {
+        agent_id: AGENT,
+        hidden_only: true,
+        limit: HIDDEN_LIST_LIMIT + 1,
+        order: "desc",
+        after: "local-conv-49",
+      },
+    });
+
+    sender.answerNext(answered({ conversations: [rowOf({ id: "local-conv-50" })] }));
+
+    const result = await run;
+
+    expect(result).toMatchObject({ ok: true, nextCursor: null });
+  });
+
+  it("reports the end when the engine pages the cursor back to itself", async () => {
+    const { actions, sender } = harness();
+    const run = actions.list({ agentId: AGENT, after: "local-conv-49" });
+
+    await flush();
+    // A page whose last row is the cursor just used would ask for itself again.
+    const rows = fullPage().slice(0, HIDDEN_LIST_LIMIT);
+    sender.answerNext(answered({ conversations: rows }));
+
+    const result = await run;
+
+    expect(result.ok && result.nextCursor).toBeNull();
+  });
+
+  it("refuses an unusable cursor before sending anything", async () => {
+    const { actions, sender } = harness();
+
+    const result = await actions.list({ agentId: AGENT, after: 42 as unknown as string });
+
+    expect(result.ok ? null : result.failure.code).toBe("invalid-request");
+    expect(sender.requests).toHaveLength(0);
   });
 });

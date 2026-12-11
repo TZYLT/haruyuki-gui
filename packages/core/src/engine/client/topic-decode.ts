@@ -38,6 +38,7 @@
  * cannot name is a write it cannot report. Neither arm ever throws.
  */
 
+import { attachTopicBoundaries, type TopicMarkerWithoutBoundary } from "./topic-jump.js";
 import {
   TOPIC_MARK_SUMMARY_MAX_CHARS,
   TOPIC_MAX_ID_CHARS,
@@ -161,7 +162,7 @@ function readVerdict(reply: Record<string, unknown>): Verdict {
 /* ------------------------------------------------------------------------- */
 
 /** One marker row; the number comes from the array position, not the payload. */
-function readMarker(value: unknown, number: number): TopicMarkerRow | null {
+function readMarker(value: unknown, number: number): TopicMarkerWithoutBoundary | null {
   const marker = readRecord(value);
   if (marker === null) {
     return null;
@@ -300,13 +301,13 @@ export function decodeTopicList(data: unknown): TopicListDecoded {
       return { ok: false, kind: "problem", problem: "markers" };
     }
 
-    const markers: TopicMarkerRow[] = [];
+    const decodedMarkers: TopicMarkerWithoutBoundary[] = [];
     for (const raw of rawMarkers) {
-      const marker = readMarker(raw, markers.length + 1);
+      const marker = readMarker(raw, decodedMarkers.length + 1);
       if (marker === null) {
         return { ok: false, kind: "problem", problem: "markers" };
       }
-      markers.push(marker);
+      decodedMarkers.push(marker);
     }
 
     if (!Array.isArray(rawBlocks)) {
@@ -325,6 +326,11 @@ export function decodeTopicList(data: unknown): TopicListDecoded {
     if (contextMessageCount === null) {
       return { ok: false, kind: "problem", problem: "context" };
     }
+
+    // The boundary is what the same answer's blocks name for each marker, joined
+    // once here so every reading built from this payload carries it (see
+    // `topic-jump.ts`). The join adds no cut a shell would have to recompute.
+    const markers = attachTopicBoundaries(decodedMarkers, blocks);
 
     return {
       ok: true,

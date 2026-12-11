@@ -972,3 +972,27 @@ export type {
   ReflectionTrigger,
   ReflectionWriteReading,
 } from "./reflection-settings";
+
+export * from "./workspace-tree";
+export {
+  CHATGPT_USAGE_MAX_PROVIDER_CHARS,
+  CHATGPT_USAGE_TARGETS,
+  chatGPTUsageFailureOf,
+  createChatGPTUsageReader,
+  decodeChatGPTUsageReply,
+} from "./chatgpt-usage";
+export type {
+  ChatGPTUsageDecoded,
+  ChatGPTUsageDecodeProblem,
+  ChatGPTUsageCreditsReading,
+  ChatGPTUsageFailure,
+  ChatGPTUsageFailureCode,
+  ChatGPTUsageIndividualLimitReading,
+  ChatGPTUsagePorts,
+  ChatGPTUsageReadRequest,
+  ChatGPTUsageReader,
+  ChatGPTUsageReading,
+  ChatGPTUsageSettled,
+  ChatGPTUsageTarget,
+  ChatGPTUsageWindowReading,
+} from "./chatgpt-usage";

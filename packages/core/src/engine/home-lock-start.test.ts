@@ -21,7 +21,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { EngineSpawnSpec } from "./types";
-import { acquireHomeLock, HOME_LOCK_DIR_NAME } from "./home-lock";
+import { acquireHomeLock, HOME_LOCK_DIR_NAME, inspectHomeLock } from "./home-lock";
 import {
   delay,
   expectEngineFailure,
@@ -135,6 +135,45 @@ describe("Engine.start and the home lock", () => {
     const lock = await acquireHomeLock(home);
     expect(lock.mode).toBe("owner");
     await lock.release();
+  });
+
+  it("records the shell, the host pid and the spawned engine pid on the claim", async () => {
+    const root = await makeRoot();
+    const home = await makeDir(root, "home");
+    const tokenDir = await makeDir(root, "tokens");
+    const stub = await startHandshakeStub();
+    const engine = startTracking();
+    const hostPid = process.pid;
+
+    await engine.start({
+      spawnSpec: withHome(
+        fakeEngineSpec(fakeEngineSource(stub.url, path.join(root, "engine.pid")), root),
+        home,
+      ),
+      tokenDir,
+      identity: { shell: "desktop", hostPid },
+      portTimeoutMs: 5_000,
+      handshakeTimeoutMs: 2_000,
+    });
+
+    const inspection = await inspectHomeLock(home);
+
+    // The claim names both processes: the host that owns and beats the home, and
+    // the child it spawned, which is the only pid a takeover may kill.
+    expect(inspection.present).toBe(true);
+    expect(inspection.holder).toMatchObject({
+      shell: "desktop",
+      pid: hostPid,
+      hostPid,
+      alive: true,
+      stale: false,
+      legacy: false,
+    });
+    expect(engine.pid).not.toBeNull();
+    expect(inspection.holder?.enginePid).toBe(engine.pid);
+
+    await engine.stopGraceful(1_000);
+    expect((await inspectHomeLock(home)).present).toBe(false);
   });
 
   it("releases the claim on a hard kill", async () => {

@@ -122,6 +122,15 @@ export interface TopicMarkerRow {
   readonly anchorIndex: number | null;
   readonly createdAt: string;
   readonly summary?: string;
+  /**
+   * The engine's boundary that starts this marker's topic, or `null`.
+   *
+   * Joined from the same answer's blocks: the block whose `marker_id` is this
+   * marker names its first message. `null` means no block names this marker (it
+   * was absorbed into another topic), not that the topic starts nowhere. A client
+   * never computes this value; see `topic-jump.ts`.
+   */
+  readonly boundaryMessageId: string | null;
 }
 
 /** One marker of an agent-wide reading, with the conversation it belongs to. */

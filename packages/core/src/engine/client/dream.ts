@@ -179,6 +179,32 @@ export {
 
 export type { DreamSettingsCapability, DreamSettingsRequest } from "./dream-capabilities.js";
 
+/**
+ * Linking a recorded run to the hidden conversation that holds its transcript.
+ *
+ * A host that opens a run's record needs this beside the status read that named
+ * the run: the status carries no conversation id, so the record is found by the
+ * run id its provenance states, or by the run's origin and start as a fallback.
+ * Re-exported here so `@haruyuki/core/dream` stays the one entry point a shell
+ * imports for everything dream-related.
+ */
+export {
+  DREAM_RUN_LINK_FAILURE_CODES,
+  DREAM_RUN_LINK_MAX_PAGES,
+  DREAM_RUN_TIME_WINDOW_MS,
+  resolveDreamRunTranscript,
+} from "./dream-run-link.js";
+
+export type {
+  DreamRunLinkFailure,
+  DreamRunLinkFailureCode,
+  DreamRunLinkMatch,
+  DreamRunLinkPorts,
+  DreamRunLinkRequest,
+  DreamRunLinkSettled,
+  DreamRunReference,
+} from "./dream-run-link.js";
+
 /* ------------------------------------------------------------------------- */
 /* Bounds                                                                    */
 /* ------------------------------------------------------------------------- */

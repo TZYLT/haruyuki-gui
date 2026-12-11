@@ -36,6 +36,24 @@
  * page, so a hidden page and a live page cannot be parsed by two different
  * readers that then disagree about the same message.
  *
+ * ## Provenance is read, never inferred
+ *
+ * A hidden row also says where it came from: the engine records an origin word
+ * and, on a run-produced record, the run's own block (its id, status and
+ * instants). Those fields are read off the row and passed through, with
+ * `origin: "unknown"` for a word this module does not recognise and `null` for a
+ * run the row did not state. A conversation whose id happens to look like a run
+ * id is still not a run, and nothing here equates the two.
+ *
+ * ## The list pages, and says when it ended
+ *
+ * The engine pages a listing by conversation id. A request asks for one row more
+ * than the page it draws, reports the last drawn id as the next cursor, and
+ * reports `null` once no row is left over — including when the engine pages the
+ * cursor back to itself, which would otherwise make a caller read one page
+ * forever. A caller that draws one page and ignores the cursor always draws the
+ * same first page, never a list that silently claims to be complete.
+ *
  * ## Bounded
  *
  * Every request carries its family's ceiling from the timeout table and one page
@@ -67,20 +85,44 @@ const CONVERSATION_GET = "conversation.get" satisfies CapabilityName;
 const MESSAGE_LIST = "message.list" satisfies CapabilityName;
 
 /**
- * How many records one list answer may carry.
+ * How many records one list page carries.
  *
- * The engine's own default would return twenty rows and silently stop, which
- * reads as "that is all of them". Fifty is one screen of records and is asked for
- * explicitly, so a short page is the engine's answer and not a default this build
- * forgot to set.
+ * A page is what the module draws at once, not the whole list: the request asks
+ * for one row more than this and reports the last displayed id as the cursor, so
+ * a list longer than one page says so instead of stopping without a word.
  */
 export const HIDDEN_LIST_LIMIT = 50;
+
+/** The lookahead row that decides whether another page exists. */
+const HIDDEN_LIST_LOOKAHEAD = HIDDEN_LIST_LIMIT + 1;
 
 /** How many messages one transcript page may carry, newest page first. */
 export const HIDDEN_TRANSCRIPT_LIMIT = 50;
 
 /** Longest id this module forwards; ids are opaque and are only bounded. */
 export const HIDDEN_MAX_ID_CHARS = 256;
+
+/** Longest run-status word this module forwards; the engine's vocabulary is short. */
+export const HIDDEN_MAX_STATUS_CHARS = 64;
+
+/**
+ * Where the engine says a hidden record came from.
+ *
+ * The words are the engine's own (`ConversationOrigin`); `unknown` is also what a
+ * record written before the field existed says about itself, which is why it is a
+ * member rather than a missing value. Unrecognised words are read as `unknown`
+ * instead of guessed.
+ */
+export const HIDDEN_CONVERSATION_ORIGINS = [
+  "reflection",
+  "dream",
+  "background",
+  "external",
+  "unknown",
+] as const;
+
+/** One origin word this module draws. */
+export type HiddenConversationOrigin = (typeof HIDDEN_CONVERSATION_ORIGINS)[number];
 
 /**
  * The built-in conversation every agent has.
@@ -152,6 +194,34 @@ export interface HiddenConversationView {
    * number that is wrong for any record that has been compacted.
    */
   readonly contextMessageCount: number | null;
+  /**
+   * The producer the engine recorded: the reflection path, the dream path, a
+   * background worker or an outside caller.
+   *
+   * `unknown` is the engine's own word for a record written before it recorded
+   * this field, so it is never a stand-in for "the row said nothing readable".
+   */
+  readonly origin: HiddenConversationOrigin;
+  /**
+   * The run that produced this record, when its provenance names one.
+   *
+   * Read from the provenance block itself (`dream.runId` / `reflection.runId`),
+   * never derived from the id: a conversation id and a run id are different
+   * facts, and a surface that equated them could open the wrong record.
+   */
+  readonly runId: string | null;
+  /**
+   * The engine's own status word for that run, or `null` when it named none.
+   *
+   * Passed through rather than mapped: the two run families spell their statuses
+   * in the engine's vocabulary, and a page that translated them here would have
+   * to decide what a word it does not know means.
+   */
+  readonly runStatus: string | null;
+  /** When that run started, in milliseconds since the epoch; `null` if unreported. */
+  readonly startedAt: number | null;
+  /** When that run ended, in milliseconds since the epoch; `null` while it has not. */
+  readonly endedAt: number | null;
 }
 
 /** The answer to one hidden-record list. */
@@ -162,6 +232,16 @@ export type HiddenListSettled =
       readonly agentId: string;
       /** The records, in the engine's order. */
       readonly conversations: readonly HiddenConversationView[];
+      /**
+       * The id to pass as `after` for the next page, or `null` when this was the
+       * last page.
+       *
+       * `null` is the code's own statement that no row was left over, not a guess
+       * from a short page: the request carries one lookahead row, and a cursor
+       * equal to the one just used is reported as `null` so a caller that honours
+       * it cannot loop on a page the engine has already sent.
+       */
+      readonly nextCursor: string | null;
     }
   | { readonly ok: false; readonly failure: HiddenFailure };
 
@@ -214,6 +294,13 @@ export interface HiddenTranscriptActions {
 export interface HiddenListRequest {
   /** The agent whose records are asked about. Never empty. */
   readonly agentId: string;
+  /**
+   * The cursor the previous page reported, or `null` for the first page.
+   *
+   * The engine pages this listing by conversation id; the id comes from
+   * {@link HiddenListSettled}'s `nextCursor` and is never minted here.
+   */
+  readonly after?: string | null;
 }
 
 /** One transcript request. */
@@ -240,16 +327,21 @@ type MessageListQuery = NonNullable<CapabilityInput<"message.list">["query"]>;
  * Both filters are written here and nowhere else: `agent_id` because the engine
  * applies no connection scope, and `hidden_only` because the alternative
  * (`include_hidden`) would mix the agent's ordinary conversations into a surface
- * that promises only the hidden ones.
+ * that promises only the hidden ones. `order` is stated because the cursor is a
+ * row id: a page order the engine could change would make two consecutive pages
+ * overlap or skip.
  *
  * @param agentId the agent whose records are asked about
- * @returns the request, unscoped and with an explicit page size
+ * @param after the cursor from the previous page, or `null` for the first
+ * @returns the request, unscoped with an explicit page size and one lookahead row
  */
-function listRequest(agentId: string): CommandRequest {
+function listRequest(agentId: string, after: string | null): CommandRequest {
   const query: ConversationListQuery = {
     agent_id: agentId,
     hidden_only: true,
-    limit: HIDDEN_LIST_LIMIT,
+    limit: HIDDEN_LIST_LOOKAHEAD,
+    order: "desc",
+    ...(after === null ? {} : { after }),
   };
 
   const body: CapabilityInput<"conversation.list"> = { query };
@@ -304,7 +396,8 @@ function pageRequest(conversationId: string): CommandRequest {
 /* ------------------------------------------------------------------------- */
 
 /** A sentence for a refusal this module decided on, never the engine's. */
-const INVALID_REQUEST = "The request is missing the agent id or the conversation id to read.";
+const INVALID_REQUEST =
+  "The request is missing the agent id or the conversation id to read, or carries an unusable cursor.";
 
 /** A sentence for a record that is not a hidden record of this agent. */
 const NOT_HIDDEN = "That conversation is not a hidden record of this agent.";
@@ -386,6 +479,80 @@ function retrievedOf(data: unknown): unknown {
 }
 
 /**
+ * One run record as the provenance block states it, or `null` when unreadable.
+ *
+ * The block is display-only on the engine's own terms, so a malformed one
+ * degrades the two run fields it would have filled and never refuses the row:
+ * the record still exists and is still this agent's.
+ *
+ * @param value the `dream` or `reflection` member of a row
+ * @returns the run facts, or `null`
+ */
+function runOf(value: unknown): {
+  readonly runId: string;
+  readonly status: string | null;
+  readonly startedAt: number | null;
+  readonly endedAt: number | null;
+} | null {
+  try {
+    const record = asRecord(value);
+
+    if (record === null) return null;
+
+    // A run record without an id cannot be tied to a run, so it is dropped whole
+    // rather than half-read: half a record would make a deep link plausible and
+    // wrong at the same time.
+    const runId = boundedText(record["runId"], HIDDEN_MAX_ID_CHARS);
+
+    if (runId === null) return null;
+
+    return {
+      runId,
+      status: boundedText(record["status"], HIDDEN_MAX_STATUS_CHARS),
+      startedAt: instantOf(record["startedAt"]),
+      // `reflection` records a deadline instead of an end; that is not the same
+      // fact as "the run ended then", so it is not read as one.
+      endedAt: instantOf(record["endedAt"]),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** One epoch-millisecond instant, or `null` when the value is not one. */
+function instantOf(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/**
+ * The provenance a row states: its origin word and the run that produced it.
+ *
+ * The origin word is validated against the engine's vocabulary and reads as
+ * `unknown` for anything else, including a row that states nothing. The run block
+ * is read from the block that matches the origin first and from the other block
+ * second, because the block is the engine's own record of a run while the origin
+ * word is a summary of it; the origin word itself is never inferred from a block.
+ *
+ * @param row the row as the engine sent it
+ * @returns the origin and the run facts, each possibly absent
+ */
+function provenanceOf(row: Record<string, unknown>): {
+  readonly origin: HiddenConversationOrigin;
+  readonly run: ReturnType<typeof runOf>;
+} {
+  const stated = row["origin"];
+  const origin = (HIDDEN_CONVERSATION_ORIGINS as readonly unknown[]).includes(stated)
+    ? (stated as HiddenConversationOrigin)
+    : "unknown";
+
+  const dream = runOf(row["dream"]);
+  const reflection = runOf(row["reflection"]);
+  const run = origin === "reflection" ? (reflection ?? dream) : (dream ?? reflection);
+
+  return { origin, run };
+}
+
+/**
  * Read one record row and check the identity it claims.
  *
  * The rules run in a fixed order - readable, then hidden, then this agent's - so
@@ -420,6 +587,7 @@ function rowOf(raw: unknown, agentId: string): RowReading {
     }
 
     const count = row["context_message_count"];
+    const provenance = provenanceOf(row);
 
     return {
       outcome: "row",
@@ -431,6 +599,11 @@ function rowOf(raw: unknown, agentId: string): RowReading {
         lastMessageAt: readString(row["last_message_at"]),
         contextMessageCount:
           typeof count === "number" && Number.isInteger(count) && count >= 0 ? count : null,
+        origin: provenance.origin,
+        runId: provenance.run?.runId ?? null,
+        runStatus: provenance.run?.status ?? null,
+        startedAt: provenance.run?.startedAt ?? null,
+        endedAt: provenance.run?.endedAt ?? null,
       },
     };
   } catch {
@@ -463,7 +636,18 @@ export function createHiddenTranscripts(ports: HiddenTranscriptPorts): HiddenTra
         return { ok: false, failure: refused("invalid-request", INVALID_REQUEST) };
       }
 
-      const answer = await ports.send(listRequest(agentId));
+      const statedAfter = record === null ? undefined : record["after"];
+      let after: string | null = null;
+
+      if (statedAfter !== undefined && statedAfter !== null) {
+        after = boundedText(statedAfter, HIDDEN_MAX_ID_CHARS);
+
+        if (after === null) {
+          return { ok: false, failure: refused("invalid-request", INVALID_REQUEST) };
+        }
+      }
+
+      const answer = await ports.send(listRequest(agentId, after));
 
       if (!answer.ok) {
         return { ok: false, failure: engineRefused(answer.error) };
@@ -475,11 +659,13 @@ export function createHiddenTranscripts(ports: HiddenTranscriptPorts): HiddenTra
         return { ok: false, failure: refused("unreadable-answer", UNREADABLE) };
       }
 
-      if (rows.length > HIDDEN_LIST_LIMIT) {
+      // One row over the page is the lookahead; anything above that is not the
+      // answer this module asked for.
+      if (rows.length > HIDDEN_LIST_LOOKAHEAD) {
         return { ok: false, failure: refused("oversized-answer", OVERSIZED) };
       }
 
-      const conversations: HiddenConversationView[] = [];
+      const views: HiddenConversationView[] = [];
       const seen = new Set<string>();
 
       for (const row of rows) {
@@ -497,10 +683,20 @@ export function createHiddenTranscripts(ports: HiddenTranscriptPorts): HiddenTra
         }
 
         seen.add(reading.view.id);
-        conversations.push(reading.view);
+        views.push(reading.view);
       }
 
-      return { ok: true, agentId, conversations };
+      const conversations = views.slice(0, HIDDEN_LIST_LIMIT);
+      const last = conversations[conversations.length - 1];
+      // A cursor equal to the one just used would ask for this page again: the
+      // engine ignored the cursor, so the answer reports the end rather than a
+      // next page a caller could loop on.
+      const nextCursor =
+        views.length > HIDDEN_LIST_LIMIT && last !== undefined && last.id !== after
+          ? last.id
+          : null;
+
+      return { ok: true, agentId, conversations, nextCursor };
     },
 
     read: async (request) => {

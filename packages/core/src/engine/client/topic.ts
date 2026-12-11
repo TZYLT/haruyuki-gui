@@ -83,6 +83,7 @@ import type {
 } from "./topic-types.js";
 
 export { decodeTopicList, decodeTopicMark } from "./topic-decode.js";
+export { attachTopicBoundaries, topicBoundaryOfMarker } from "./topic-jump.js";
 export { createTopicTitleIndexReader, createTopicTranscriptReader } from "./topic-readers.js";
 export {
   compareTopicsNewestFirst,
