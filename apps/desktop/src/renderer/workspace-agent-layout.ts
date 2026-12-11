@@ -734,6 +734,7 @@ export function createWorkspaceAgentLayoutController(
 
     active = marker;
     lastAgentId = marker.agentId;
+    explicitAgentId = marker.agentId;
     show(viewOf(read.bundle, marker), nextRevision);
 
     // The stored bundle names the home that was active when it was written. A

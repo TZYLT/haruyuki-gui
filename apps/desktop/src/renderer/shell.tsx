@@ -9,7 +9,14 @@
  *   bootstrap sequence.
  */
 
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+} from "react";
 
 import type { ConversationListPage } from "@haruyuki/core";
 import type { LayoutDoc, LayoutSaveAck, LayoutState } from "@haruyuki/protocol";
@@ -106,6 +113,7 @@ export function Shell(): ReactElement {
   const [startRequest, setStartRequest] = useState<WorkspaceStartRequest | null>(null);
   const layout = useSyncExternalStore(subscribeLayout, () => layoutView);
   const [layoutFailure, setLayoutFailure] = useState<string | null>(null);
+  const layoutHydratedRef = useRef(false);
   const [layoutWriter] = useState(() =>
     createWorkspaceLayoutWriter(layoutView, {
       show: publishLayout,
@@ -128,6 +136,7 @@ export function Shell(): ReactElement {
   useEffect(
     () =>
       installWorkspaceAgentLayoutSave((doc) => {
+        if (!layoutHydratedRef.current) return;
         void layoutWriter.save(stripDerivedConversationParams(doc));
       }),
     [layoutWriter],
@@ -191,20 +200,30 @@ export function Shell(): ReactElement {
   }, [layout.doc, windowPair, conversation]);
 
   useEffect(() => {
-    if (shellBridge === undefined) return;
+    if (shellBridge === undefined) {
+      layoutHydratedRef.current = true;
+      return;
+    }
 
     void shellBridge
       .invoke(BRIDGE_CHANNEL_NAMES.layoutState)
       .then((value) => {
         const state = value as LayoutState | undefined;
 
+        layoutHydratedRef.current = true;
         if (state !== undefined && state.doc !== undefined)
           receiveLayout(state.doc, state.revision);
       })
-      .catch((error: unknown) => console.error("layout state failed", error));
+      .catch((error: unknown) => {
+        layoutHydratedRef.current = true;
+        console.error("layout state failed", error);
+      });
   }, []);
 
-  const saveLayout = (doc: LayoutDoc) => layoutWriter.save(stripDerivedConversationParams(doc));
+  const saveLayout = (doc: LayoutDoc) => {
+    if (!layoutHydratedRef.current) return Promise.resolve(true);
+    return layoutWriter.save(stripDerivedConversationParams(doc));
+  };
 
   // The document's own `lang` follows the resolved locale: a screen reader picks its
   // voice from this attribute, and a page that says `en` while showing Chinese is read
@@ -254,7 +273,7 @@ export function Shell(): ReactElement {
                 <WorkspaceWindow
                   doc={doc}
                   revision={layout.revision}
-                  initialAgentId={conversation?.agentId ?? null}
+                  initialAgentId={activeAgent ?? conversation?.agentId ?? null}
                   startRequest={startRequest}
                   save={saveLayout}
                   saveFailed={layoutFailure !== null}

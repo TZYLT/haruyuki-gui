@@ -143,11 +143,32 @@ export function createNodeLayoutFs(options?: {
  * place. The caller owns directory creation: `mkdir` runs once at startup, not
  * on every save.
  */
+const RENAME_RETRY_DELAYS_MS = [15, 30, 60, 120] as const;
+
+function isTransientRenameError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === "EPERM" || code === "EBUSY" || code === "EACCES";
+}
+
 export async function atomicWrite(fs: LayoutFs, file: string, text: string): Promise<void> {
   const temporary = `${file}.tmp-${process.pid}-${randomUUID().replace(/-/g, "").slice(0, 12)}`;
   try {
     await fs.writeFile(temporary, text);
-    await fs.rename(temporary, file);
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
+      try {
+        await fs.rename(temporary, file);
+        return;
+      } catch (error) {
+        lastError = error;
+        const delayMs = RENAME_RETRY_DELAYS_MS[attempt];
+        if (delayMs === undefined || !isTransientRenameError(error)) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+    throw lastError;
   } catch (error) {
     try {
       await fs.unlink(temporary);

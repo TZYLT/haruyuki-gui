@@ -249,11 +249,16 @@ function toDocNode(
   }
 
   const rawChildren = node.data as SerializedNode[];
-  const children = rawChildren.map((child) => toDocNode(child, orthogonal(orientation), panels));
+  const nonEmpty: Array<{ raw: SerializedNode; doc: LayoutNode }> = [];
+  for (const raw of rawChildren) {
+    if (isBranch(raw) && (raw.data as SerializedNode[]).length === 0) continue;
+    nonEmpty.push({ raw, doc: toDocNode(raw, orthogonal(orientation), panels) });
+  }
+  const children = nonEmpty.map((entry) => entry.doc);
   if (children.length === 0) return { type: "panel", id: "main", tabs: [] };
   if (children.length === 1) return children[0]!;
 
-  const sizes = rawChildren.map((child) => child.size);
+  const sizes = nonEmpty.map((entry) => entry.raw.size);
   const allPositive = sizes.every(
     (size): size is number => typeof size === "number" && Number.isFinite(size) && size > 0,
   );

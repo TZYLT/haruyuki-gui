@@ -30,7 +30,8 @@ export function createWorkspaceLayoutWriter(
       let ack: LayoutSaveAck;
       try {
         ack = await ports.save(batch.doc, revision);
-        if (!ack.ok && ack.code === "LAYOUT_REVISION_STALE" && pending === null) {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          if (ack.ok || ack.code !== "LAYOUT_REVISION_STALE") break;
           revision = Math.max(revision, ack.revision);
           ack = await ports.save(batch.doc, revision);
         }
@@ -41,6 +42,9 @@ export function createWorkspaceLayoutWriter(
       revision = Math.max(revision, ack.revision);
       if (pending === null) {
         failed = !ack.ok;
+        if (!ack.ok) {
+          console.warn("workspace layout save failed:", ack.code);
+        }
         ports.onFailure(ack.ok ? null : ack.code);
         ports.show(local, revision);
       }

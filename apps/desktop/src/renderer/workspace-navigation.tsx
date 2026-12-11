@@ -76,6 +76,9 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
   const sessionStore = useRef<ReturnType<typeof createWorkspaceConversationListStore> | null>(null);
   const selectionEpoch = useRef(0);
   const selection = useRef<string | null>(null);
+  const userSelectedRef = useRef(false);
+  const initialAgentIdRef = useRef(initialAgentId);
+  initialAgentIdRef.current = initialAgentId;
   /** The one session-action handle this window's rail and command entry share. */
   const commands = useRef<WorkspaceSessionCommands | null>(null);
   const instanceId = useId();
@@ -84,7 +87,7 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
     const settings = createDesktopSettingsActions(shellBridge, () => undefined);
     const agents = createAgentSelectionStore({
       readAgents: settings.main.readAgents,
-      currentAgentId: initialAgentId,
+      currentAgentId: initialAgentIdRef.current,
     });
     const transport = createWorkspaceConversationListTransport(shellBridge ?? null);
     const sessions = createWorkspaceConversationListStore({
@@ -140,7 +143,13 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
       commands.current = null;
     };
     // A later settings generation refreshes the directory without replacing the user's explicit choice.
-  }, [instanceId, initialAgentId]);
+  }, [instanceId]);
+
+  useEffect(() => {
+    if (!userSelectedRef.current && initialAgentId !== null) {
+      agentStore.current?.setCurrentAgentId(initialAgentId);
+    }
+  }, [initialAgentId]);
 
   /**
    * Map one create outcome to the catalogue code this page draws, or `null` when
@@ -447,6 +456,7 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
     render,
     /** Point the workspace at one agent; the store announces it and binds nothing. */
     select: (agentId: string) => {
+      userSelectedRef.current = true;
       agentStore.current?.select(agentId);
     },
     /** Ask the directory again, for a failed read or a retry button. */

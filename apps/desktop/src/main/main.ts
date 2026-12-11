@@ -357,7 +357,7 @@ async function createWindow(allowedDevtools: boolean, locale: string): Promise<B
 
   window.once("ready-to-show", () => window.show());
   bridge?.attachWindow(window);
-  layoutWiring?.publish();
+  window.webContents.once("did-finish-load", () => layoutWiring?.publish());
 
   window.on("close", () => {
     settings = rememberGeometry(settings, window);
