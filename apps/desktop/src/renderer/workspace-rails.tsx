@@ -240,6 +240,22 @@ export interface WorkspaceRailInfoCard {
   readonly id: string;
   readonly title: string;
   readonly content: ReactNode;
+  /**
+   * The page this card promotes to, when it is not the card's own id.
+   *
+   * A card is a compact view of something a page can show, so the two ids usually
+   * agree; a host that keeps a different id for the stored card can name the page
+   * here instead of renaming the card a saved layout already holds.
+   */
+  readonly pageId?: string;
+  /**
+   * The params the promoted page opens with, read when the control is pressed.
+   *
+   * A function rather than a value: a card usually promotes what is selected at
+   * the moment of the press, and a value captured when the content was built would
+   * open the page on a row the reader has since left.
+   */
+  readonly pageParams?: () => Record<string, unknown>;
 }
 
 /** The content a rail maps onto its layout ids. */
@@ -262,7 +278,18 @@ export interface WorkspaceRailProps {
   readonly dragChannel?: WorkspaceRailDragChannel;
   readonly onLayoutChange: (next: WorkspaceRailLayout) => void;
   readonly onVisibilityChange: (side: WorkspaceRailSide, visible: boolean) => void;
-  readonly onCardToPage: (cardId: string) => void;
+  /**
+   * Promote one card to a page.
+   *
+   * The page id defaults to the card id and the params carry whatever the card was
+   * showing when it was promoted. A host that can only open by id ignores both,
+   * which is why they are optional parameters rather than a second callback.
+   */
+  readonly onCardToPage: (
+    cardId: string,
+    pageId?: string,
+    params?: Record<string, unknown>,
+  ) => void;
 }
 
 /** @param element the measured element @returns its box, as the browser reports it */
@@ -802,7 +829,19 @@ export function WorkspaceRail(props: WorkspaceRailProps): ReactElement {
           hide(card);
         }}
         onOpenPage={() => {
-          props.onCardToPage(card.id);
+          const info = content.infoCards.find((entry) => entry.id === card.id);
+          const pageId = info?.pageId;
+          const params = info?.pageParams?.();
+
+          // A card that names neither keeps the one-argument call it always made:
+          // the promotion is the card's own id, and a host callback that only
+          // takes an id never sees a second or third argument it cannot use.
+          if (pageId === undefined && params === undefined) {
+            props.onCardToPage(card.id);
+            return;
+          }
+
+          props.onCardToPage(card.id, pageId ?? card.id, params);
         }}
       />
     </li>

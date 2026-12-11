@@ -20,6 +20,7 @@ import {
   createMessageSearchRoute,
   readMessageSearchIpcRequest,
   registerMessageSearchIpc,
+  resolveAppliedScope,
   type MessageSearchActionOutcome,
   type MessageSearchActionRequest,
   type MessageSearchIpcDeps,
@@ -484,6 +485,98 @@ describe("the search route", () => {
 
     expect(logged).toEqual([["message.search.claim-refused", undefined]]);
     expect(search).not.toHaveBeenCalled();
+  });
+});
+
+describe("the applied scope of one search", () => {
+  /** The ports the scope decision reads, with no search ever run. */
+  function depsOf(scope?: MessageSearchScopePort): MessageSearchIpcDeps {
+    return {
+      ipc: { handle: () => undefined, removeHandler: () => undefined },
+      bindings: { resolve: () => null },
+      ledger: { keyOf: () => "win-1", generationOf: () => 1 },
+      search: async () => answered(READING),
+      ...(scope === undefined ? {} : { scope }),
+    };
+  }
+
+  it("names a granted widening as covering every agent, not this pane's", () => {
+    const scope: MessageSearchScopePort = {
+      applied: () => ({ kind: "single", agentId: PANE.agentId }),
+      runRestricted: vi.fn(),
+      noteSettled: vi.fn(),
+      handle: vi.fn(),
+    };
+
+    // The scope control is not consulted: a widened answer covers every agent,
+    // and the pane's own agent would be a narrower answer than was asked for.
+    expect(resolveAppliedScope({ allAgents: true }, PANE, depsOf(scope))).toEqual({ kind: "all" });
+  });
+
+  it("asks the scope control only when the request did not widen", () => {
+    const restricted = {
+      kind: "restricted" as const,
+      agentIds: ["agent-a", "agent-b"],
+      home: "home-a",
+      generation: 1,
+    };
+
+    expect(
+      resolveAppliedScope(
+        { allAgents: false },
+        PANE,
+        depsOf({
+          applied: () => restricted,
+          runRestricted: vi.fn(),
+          noteSettled: vi.fn(),
+          handle: vi.fn(),
+        }),
+      ),
+    ).toEqual(restricted);
+  });
+
+  it("falls back to the one verified agent when the build has no scope control", () => {
+    expect(resolveAppliedScope({ allAgents: false }, PANE, depsOf())).toEqual({
+      kind: "single",
+      agentId: PANE.agentId,
+    });
+  });
+});
+
+describe("what a settled answer records", () => {
+  it("records a single-agent answer for the open re-check", async () => {
+    const noteSettled = vi.fn();
+    const harness = harnessOf({
+      scope: {
+        applied: () => ({ kind: "single", agentId: PANE.agentId }),
+        runRestricted: vi.fn(),
+        noteSettled,
+        handle: vi.fn(),
+      },
+    });
+
+    await expect(harness.send(payload())).resolves.toMatchObject({ ok: true });
+    expect(noteSettled).toHaveBeenCalledTimes(1);
+  });
+
+  it("never records a widened answer as the pane's own scope", async () => {
+    const noteSettled = vi.fn();
+    const harness = harnessOf({
+      allAgentsAllowed: () => true,
+      scope: {
+        applied: () => ({ kind: "single", agentId: PANE.agentId }),
+        runRestricted: vi.fn(),
+        noteSettled,
+        handle: vi.fn(),
+      },
+    });
+
+    await expect(harness.send(payload({ all_agents: true }))).resolves.toMatchObject({ ok: true });
+
+    // The scope control cannot name "every agent", so nothing is recorded rather
+    // than this pane's agent: a later open then says the row is not settled
+    // instead of claiming the search covered less than it did.
+    expect(noteSettled).not.toHaveBeenCalled();
   });
 });
 

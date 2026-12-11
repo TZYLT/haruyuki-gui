@@ -244,6 +244,9 @@ async function startEngineHostOnce(
     await engine.start({
       spawnSpec,
       tokenDir,
+      // The desktop shell owns this claim: it spawns the engine and keeps the
+      // home fresh, so the record names this process and the shell family.
+      identity: { shell: "desktop", hostPid: process.pid },
       ...(options.expectedEngineVersion === undefined
         ? {}
         : { expectedEngineVersion: options.expectedEngineVersion }),

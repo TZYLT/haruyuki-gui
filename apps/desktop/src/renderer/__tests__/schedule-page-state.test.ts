@@ -9,7 +9,12 @@
 
 import { describe, expect, it } from "vitest";
 
-import { scheduleCreateAnswerOf, scheduleRunPageOf } from "../schedule-page-state.js";
+import {
+  scheduleCreateAnswerOf,
+  scheduleRunPageOf,
+  scheduleTaskOf,
+  scheduleUpdateBodyOf,
+} from "../schedule-page-state.js";
 
 describe("reading a run-history page", () => {
   it("reads every drawn field and keeps the engine's paging shape", () => {
@@ -59,6 +64,11 @@ describe("reading a run-history page", () => {
       runId: "run-1",
       durationMs: 1200,
       host: "long-lived",
+      // The run's destination and owner are carried, not dropped: the entry's
+      // "open that run" control needs the pair.
+      conversationId: "conv-1",
+      agentId: "agent-a",
+      queueItemId: null,
     });
     // An older entry that reported only its timestamp stays readable, and every
     // field it did not report is null rather than a guessed value.
@@ -70,6 +80,36 @@ describe("reading a run-history page", () => {
       error: null,
       runId: null,
       durationMs: null,
+      conversationId: null,
+      agentId: null,
+      queueItemId: null,
+    });
+  });
+
+  it("reads the destination whether the engine spelled it camel or snake", () => {
+    const result = scheduleRunPageOf({
+      entries: [
+        {
+          ts: 1_766_000_000_000,
+          conversation_id: "conv-snake",
+          agent_id: "agent-snake",
+          queue_item_id: "queue-snake",
+        },
+      ],
+      total: 1,
+      offset: 0,
+      limit: 20,
+      hasMore: false,
+      nextOffset: null,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.value.entries[0]).toMatchObject({
+      conversationId: "conv-snake",
+      agentId: "agent-snake",
+      queueItemId: "queue-snake",
     });
   });
 
@@ -171,5 +211,102 @@ describe("reading a create answer", () => {
     expect(scheduleCreateAnswerOf(null).ok).toBe(false);
     expect(scheduleCreateAnswerOf({ state: "maybe" }).ok).toBe(false);
     expect(scheduleCreateAnswerOf({ state: "created" }).ok).toBe(false);
+  });
+});
+
+describe("narrowing one task's last run and editable values", () => {
+  /** One record in the shape the data plane forwards. */
+  function record(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      id: "task-1",
+      name: "Daily report",
+      cron: "0 9 * * *",
+      timezone: "Asia/Shanghai",
+      type: "prompt",
+      target: { kind: "existing", conversationId: "conv-1" },
+      permission: "standard",
+      status: "active",
+      pausedReason: null,
+      nextRunAt: { state: "derived", at: "2026-12-06T01:00:00Z", readVia: "list" },
+      description: "a daily note",
+      conversationId: "conv-1",
+      recurring: true,
+      prompt: "summarise the day",
+      payload: null,
+      catchUp: true,
+      timeoutMinutes: 15,
+      waitMinutes: 5,
+      ...overrides,
+    };
+  }
+
+  it("keeps the last run the engine projected instead of dropping it", () => {
+    const task = scheduleTaskOf(
+      record({
+        lastRunAt: "2026-12-05T01:00:00Z",
+        lastOutcome: "failed",
+        lastRunOutcome: "failed",
+        lastRunReasonV2: "runtime_unavailable",
+        lastRunError: "the runtime was not available",
+        failedCount: 2,
+      }),
+      "list",
+    );
+
+    expect(task?.lastRun).toEqual({
+      at: "2026-12-05T01:00:00Z",
+      outcome: "failed",
+      legacyOutcome: "failed",
+      reason: "runtime_unavailable",
+      error: "the runtime was not available",
+      failedCount: 2,
+    });
+  });
+
+  it("tolerates the engine's own wire spelling of the same projection", () => {
+    const task = scheduleTaskOf(
+      record({
+        last_run_at: "2026-12-05T01:00:00Z",
+        last_outcome_v2: "success",
+        last_run_outcome: null,
+        failed_count: 0,
+      }),
+      "get",
+    );
+
+    expect(task?.lastRun).toMatchObject({
+      at: "2026-12-05T01:00:00Z",
+      outcome: "success",
+      legacyOutcome: null,
+      failedCount: 0,
+    });
+  });
+
+  it("reads a task that never ran as no last run, not as empty values", () => {
+    expect(scheduleTaskOf(record(), "list")?.lastRun).toBeNull();
+  });
+
+  it("carries the current values an edit form prefills from", () => {
+    expect(scheduleTaskOf(record(), "list")?.edit).toEqual({
+      description: "a daily note",
+      conversationId: "conv-1",
+      recurring: true,
+      prompt: "summarise the day",
+      payload: null,
+      catchUp: true,
+      timeoutMinutes: 15,
+      waitMinutes: 5,
+    });
+  });
+
+  it("leaves the edit view out when the record does not report its values", () => {
+    expect(scheduleTaskOf(record({ description: undefined }), "list")?.edit).toBeNull();
+  });
+
+  it("builds the transport body from only the members the edit named", () => {
+    expect(
+      scheduleUpdateBodyOf({ taskId: "task-1", timezone: "Asia/Tokyo", timeoutMinutes: 15 }),
+    ).toEqual({ taskId: "task-1", timezone: "Asia/Tokyo", timeoutMinutes: 15 });
+    expect(scheduleUpdateBodyOf({ taskId: "task-1" })).toEqual({ taskId: "task-1" });
   });
 });

@@ -60,8 +60,8 @@ import type {
   SchedulePageRunPage,
   SchedulePageRunQuery,
   SchedulePageTask,
-  SchedulePageTranslate,
   SchedulePageTriggerOutcome,
+  SchedulePageUpdateInput,
   SchedulePageWriteReceipt,
 } from "@haruyuki/ui";
 import {
@@ -78,6 +78,7 @@ import {
   scheduleStaleFailure,
   scheduleTriggerOutcomeOf,
   scheduleTriggerUnknownCauseOf,
+  scheduleUpdateBodyOf,
   scheduleWriteReceiptOf,
 } from "./schedule-page-state.js";
 import type {
@@ -100,7 +101,7 @@ export interface SchedulePageContainerOptions {
   /** The home, agent, conversation and generation the pane draws for. */
   readonly pane: SchedulePaneFacts;
   /** The copy the page draws, injected so no sentence is hard-coded here. */
-  readonly t?: SchedulePageTranslate;
+  readonly t?: SchedulePageBodyProps["t"];
   /** Read the list on mount; pass `false` to keep the page in its initial state. */
   readonly autoLoad?: boolean;
   /** The host's run-records entry, when it has one. */
@@ -320,6 +321,23 @@ export function useSchedulePageController(
       return decoded.ok ? decoded.value : { state: "failed", failure: decoded.error };
     };
 
+    const update = async (
+      input: SchedulePageUpdateInput,
+    ): Promise<SchedulePageResult<SchedulePageWriteReceipt>> => {
+      if (!readable) return failed(scheduleClaimFailure());
+
+      const answer = await ask(paneKey, currentKey, () =>
+        transport.update(scheduleUpdateBodyOf(input)),
+      );
+
+      // An edit that outlived its pane was applied or not; the answer cannot be
+      // painted under the new pane, and a retry would be a second write.
+      if (isStale(answer)) return failed(scheduleStaleFailure());
+      if (!answer.ok) return failed(scheduleFailureOf(answer));
+
+      return scheduleWriteReceiptOf(answer.reading, agentId);
+    };
+
     return {
       list,
       get,
@@ -329,6 +347,7 @@ export function useSchedulePageController(
       delete: remove,
       runs,
       create,
+      update,
       ...(onOpenRunLog === undefined
         ? {}
         : {

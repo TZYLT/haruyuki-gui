@@ -41,6 +41,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { TopicListMode } from "./topic-transport.js";
+import { useDesktopTopicJump } from "./topic-page-jump.js";
 import { notifyTopicBoundariesChanged } from "./topics.js";
 import {
   canReadTopics,
@@ -194,6 +195,11 @@ export function useTopicPageContainer(options: TopicPageContainerOptions): Topic
   const [reloadToken, setReloadToken] = useState(0);
 
   const scopeKey = topicPageScopeKey(scope);
+
+  // The jump control exists only while the page has an agent to open under; the
+  // shell's own opener does the rest. It is built here so the page body is handed
+  // one more host fact and no second navigation route.
+  const jump = useDesktopTopicJump({ agentId: scope.agentId, enabled: true });
   const listKey = `${scopeKey}${KEY_SEPARATOR}${mode}`;
   const readable = canReadTopics(scope, mode);
   const scopeConversationId = scope.conversationId;
@@ -537,5 +543,6 @@ export function useTopicPageContainer(options: TopicPageContainerOptions): Topic
     ...(readOnlyReason === undefined ? {} : { readOnlyReason }),
     ...(show === undefined ? {} : { show }),
     ...(mark === undefined ? {} : { mark }),
+    ...(jump === undefined ? {} : { jump }),
   };
 }

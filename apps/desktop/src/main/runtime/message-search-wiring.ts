@@ -52,16 +52,9 @@
  *   not shown under a guessed owner.
  */
 
-import {
-  createMessageSearch,
-  MESSAGE_SEARCH_CAPABILITY,
-  type EngineClientError,
-  type MessageSearchPorts,
-  type MessageSearchRequest,
-  type MessageSearchTransportReply,
-  type MessageSearchWireRequest,
-} from "@haruyuki/core";
-import type { CommandReply } from "@haruyuki/core";
+import type { CommandReply, MessageSearchAction, MessageSearchRequest } from "@haruyuki/core";
+import { createScopedSearchAction } from "./message-search-action.js";
+import { createSearchSender } from "./message-search-sender.js";
 import { dialog } from "electron";
 
 import type {
@@ -75,6 +68,12 @@ import type {
   MessageSearchSenderLedger,
 } from "./message-search-ipc.js";
 import { registerMessageSearchIpc } from "./message-search-ipc.js";
+import {
+  OPEN_CANCELLED_TEXT,
+  askOpenConfirmation,
+  confirmOpenWithNativeDialog,
+  openRefusalOf,
+} from "./message-search-open-confirm.js";
 import { publishedDraftHome } from "./draft-home-runtime.js";
 import { currentSettingsGeneration } from "./settings-actions-ipc.js";
 import {
@@ -135,110 +134,14 @@ export interface MessageSearchScopeWiringOptions {
   readonly listAgents?: () => Promise<HostAgentListing>;
   /** Shows a confirmation sentence; a `false` answer changes nothing. */
   readonly confirm?: (text: string) => Promise<boolean>;
-}
-
-/** The refusal for a widened search, which has no agent connection to use. */
-const NO_AGENT_CONNECTION: EngineClientError = {
-  code: "REJECTED",
-  detail: "a search that names no agent has no pane connection to run on",
-};
-
-/** The refusal for an accepted receipt where a correlated answer was owed. */
-const NO_ANSWER: EngineClientError = {
-  code: "MALFORMED_RESPONSE",
-  detail: "the search command reported acceptance where an answer was owed",
-};
-
-/**
- * Read one action request as the command envelope's body.
- *
- * The runtime stays out of the body: it is the envelope's sibling, and the
- * command layer writes it there. Field names keep the wire's spelling because
- * the body is forwarded verbatim.
- *
- * @param request the action's transport request
- * @returns the body the command layer forwards
- */
-function bodyOf(request: MessageSearchWireRequest): Record<string, unknown> {
-  return {
-    query: request.query,
-    search_mode: request.search_mode,
-    limit: request.limit,
-    ...(request.start_date === undefined ? {} : { start_date: request.start_date }),
-    ...(request.end_date === undefined ? {} : { end_date: request.end_date }),
-    ...(request.conversation_id === undefined ? {} : { conversation_id: request.conversation_id }),
-    ...(request.all_agents === undefined ? {} : { all_agents: request.all_agents }),
-  };
-}
-
-/**
- * Classify one command failure for the search action's port.
- *
- * The engine client's codes pass through unchanged. The five command-layer codes
- * have no meaning on the search port, so each is mapped to the client code that
- * names the same fact; the command layer's own sentence is kept as `detail`.
- *
- * @param reply the failed command reply
- * @returns the classified failure the port reports
- */
-function engineFailureOf(reply: Extract<CommandReply, { readonly ok: false }>): EngineClientError {
-  const engineText = reply.engineText;
-
-  const withText = (code: EngineClientError["code"], detail: string): EngineClientError => ({
-    code,
-    detail,
-    ...(engineText === undefined ? {} : { engineText }),
-  });
-
-  switch (reply.code) {
-    case "COMMAND_CHANNEL_UNAVAILABLE":
-      return withText("NOT_CONNECTED", reply.detail ?? "the command channel has no engine");
-    case "COMMAND_UNKNOWN_CAPABILITY":
-      return withText(
-        "UNKNOWN_COMMAND",
-        reply.detail ?? "the command layer does not know the search",
-      );
-    case "COMMAND_CAPABILITY_UNAVAILABLE":
-    case "COMMAND_SCOPE_REQUIRED":
-    case "COMMAND_BAD_PAYLOAD":
-      return withText("REJECTED", reply.detail ?? "the command layer refused the search request");
-    default:
-      // Every remaining code is an engine client code: the command layer carries
-      // those unchanged, so the action's classification sees the real one.
-      return withText(reply.code, reply.detail ?? "the command layer refused the search request");
-  }
-}
-
-/**
- * Build the action's sender over the lifecycle's command invoker.
- *
- * @param command the command invoker
- * @returns the port the shared action sends through
- */
-function senderOf(command: {
-  invoke(call: unknown): Promise<CommandReply>;
-}): MessageSearchPorts["send"] {
-  return async (request): Promise<MessageSearchTransportReply> => {
-    const agentId = request.runtime.agent_id;
-
-    // A widened search has no agent. The command layer addresses its connection
-    // by agent, so sending anyway would pick a channel nobody named.
-    if (agentId === undefined) return { ok: false, error: NO_AGENT_CONNECTION };
-
-    const reply = await command.invoke({
-      capability: MESSAGE_SEARCH_CAPABILITY,
-      body: bodyOf(request),
-      runtime: { agent_id: agentId, conversation_id: request.runtime.conversation_id ?? "" },
-    });
-
-    if (!reply.ok) return { ok: false, error: engineFailureOf(reply) };
-
-    // The search is a request/response capability, so `accepted` is a contract
-    // violation, not a result: nothing arrived that the decoder could read.
-    return reply.completion === "answered"
-      ? { ok: true, response: reply.data }
-      : { ok: false, error: NO_ANSWER };
-  };
+  /**
+   * Shows the cross-agent sentence before one result is opened.
+   *
+   * Opening a row whose agent is not the pane's own crosses agents, exactly as a
+   * widening does, so it asks in the same way: a dismissal opens nothing, and a
+   * dialog that cannot be shown reads as a dismissal.
+   */
+  readonly confirmOpen?: (text: string) => Promise<boolean>;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -315,13 +218,15 @@ interface SearchScopeComposition {
   /** The shell's command path. */
   readonly command: { invoke(call: unknown): Promise<CommandReply> };
   /** The shared search action the single-agent path already uses. */
-  readonly action: ReturnType<typeof createMessageSearch>;
+  readonly action: MessageSearchAction;
   /** The home and generation in force. */
   readonly facts: () => EngineFacts | null;
   /** Reads the agents the home in force lists. */
   readonly listAgents: () => Promise<HostAgentListing>;
   /** Shows the confirmation sentence. */
   readonly confirm: (text: string) => Promise<boolean>;
+  /** Shows the cross-agent sentence before one result opens. */
+  readonly confirmOpen: (text: string) => Promise<boolean>;
   /** Diagnostic sink. */
   readonly log: (code: string, detail?: Record<string, unknown>) => void;
 }
@@ -506,20 +411,48 @@ function composeSearchScope(inputs: SearchScopeComposition): MessageSearchScopeP
       currentScopeOf(binding),
     );
 
-    if (verdict.ok) return { ok: true };
+    if (!verdict.ok) {
+      inputs.log("SEARCH_SCOPE_OPEN_REFUSED", { reason: verdict.reason });
 
-    inputs.log("SEARCH_SCOPE_OPEN_REFUSED", { reason: verdict.reason });
+      return openRefusalOf(verdict);
+    }
 
-    return {
-      ok: false,
-      code:
-        verdict.reason === "unreadable"
-          ? "invalid-request"
-          : verdict.reason === "out-of-scope"
-            ? "refused"
-            : "stale",
-      message: verdict.message,
-    };
+    // Crossing agents is an explicit act, exactly as a widening is: the
+    // sentence names the result's agent and the agent this pane is bound to,
+    // and a dismissal opens nothing rather than falling back to a narrower
+    // navigation.
+    if (verdict.target.agentId !== binding.agentId) {
+      const confirmed = await askOpenConfirmation(
+        inputs.confirmOpen,
+        verdict.target,
+        binding.agentId,
+      );
+
+      if (!confirmed) {
+        inputs.log("SEARCH_SCOPE_OPEN_CANCELLED", { agentId: verdict.target.agentId });
+
+        return { ok: false, code: "refused", message: OPEN_CANCELLED_TEXT };
+      }
+
+      // The confirmation can outlive the facts it was asked under: the pane,
+      // the engine or the applied scope may move while the dialog is open. The
+      // whole question is re-asked against the facts in force, so a row is never
+      // opened under a grant that no longer holds.
+      const recheck = checkSearchHitOpening(
+        raw,
+        settled.get(pairKeyOf(binding)) ?? null,
+        safeFacts(),
+        currentScopeOf(binding),
+      );
+
+      if (!recheck.ok) {
+        inputs.log("SEARCH_SCOPE_OPEN_REFUSED", { reason: recheck.reason });
+
+        return openRefusalOf(recheck);
+      }
+    }
+
+    return { ok: true };
   }
 
   return {
@@ -620,8 +553,8 @@ export function registerMessageSearchWiring(
       ? undefined
       : createSearchAllAgentsPolicy(options.allAgentsPolicy));
 
-  const action = createMessageSearch({
-    send: senderOf(command),
+  const action = createScopedSearchAction({
+    send: createSearchSender(command),
     ...(policy === undefined ? {} : { allAgentsAllowed: policy }),
   });
 
@@ -635,6 +568,7 @@ export function registerMessageSearchWiring(
       options.scope?.listAgents ??
       createHostAgentLister({ invoke: (call) => command.invoke(call), facts, log }),
     confirm: options.scope?.confirm ?? confirmWithNativeDialog,
+    confirmOpen: options.scope?.confirmOpen ?? confirmOpenWithNativeDialog,
     log,
   });
 

@@ -13,6 +13,23 @@
  */
 
 import { act, renderHook, waitFor } from "@testing-library/react";
+
+// The jump control's open path reaches the shell's boot module, which reads the
+// renderer document at import time. This file tests the container's props, not a
+// window, so the boot surface is replaced the way the domain-page suites do.
+vi.mock("../boot.js", () => ({
+  boot: {
+    theme: { mode: "light", contrast: "normal" },
+    fontScale: "md",
+    locale: "en",
+    panel: null,
+    crash: null,
+    bridge: { appVersion: "0.0.0", bridgeVersion: "1", frameProtocolVersion: 1 },
+    identity: null,
+  },
+  shellBridge: null,
+}));
+
 import { describe, expect, it, vi } from "vitest";
 
 import {

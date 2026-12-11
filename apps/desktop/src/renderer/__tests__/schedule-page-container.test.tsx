@@ -607,3 +607,94 @@ describe("the schedule container's create and run history", () => {
     expect(call).toBe(2);
   });
 });
+
+describe("the schedule container's edit and last run", () => {
+  it("sends one partial edit under the claim, then reads the task and the list back", async () => {
+    const user = userEvent.setup();
+    let calls = 0;
+    const wire = fakeTransport({
+      list: async () => {
+        calls += 1;
+
+        return answer("list", {
+          tasks: [taskOf({ description: "a daily note", recurring: true })],
+        });
+      },
+      update: async () =>
+        answer("update", {
+          task: null,
+          warning: null,
+          readback: { action: "get", taskId: "task-1" },
+        }),
+      get: async () => answer("get", taskOf({ timezone: "Asia/Tokyo" })),
+    });
+
+    draw(wire.transport);
+    await findRow();
+
+    await user.click(screen.getByRole("button", { name: "Edit: Daily report" }));
+
+    const timezone = screen.getByLabelText("Time zone (IANA)");
+    await user.clear(timezone);
+    await user.type(timezone, "Asia/Tokyo");
+    await user.click(screen.getByRole("button", { name: "Save the changes" }));
+
+    expect(await screen.findByText("Saved Daily report.")).toBeTruthy();
+
+    // Only the changed field travels; the route builds the wire body from it.
+    expect(wire.update).toHaveBeenCalledWith({ taskId: "task-1", timezone: "Asia/Tokyo" });
+    // The write is followed by the read its receipt names, and then by a re-read
+    // of the whole list, so the row the reader sees is the engine's answer.
+    expect(wire.get).toHaveBeenCalledWith("task-1");
+    expect(calls).toBe(2);
+  });
+
+  it("keeps the editor open when the route refuses the edit", async () => {
+    const user = userEvent.setup();
+    const wire = fakeTransport({
+      list: async () => answer("list", { tasks: [taskOf({ description: "", recurring: true })] }),
+      update: async () =>
+        refusal("invalid-request", "an updated timezone must be an IANA zone name"),
+    });
+
+    draw(wire.transport);
+    await findRow();
+
+    await user.click(screen.getByRole("button", { name: "Edit: Daily report" }));
+
+    const timezone = screen.getByLabelText("Time zone (IANA)");
+    await user.clear(timezone);
+    await user.type(timezone, "Mars/Olympus");
+    await user.click(screen.getByRole("button", { name: "Save the changes" }));
+
+    // The refusal is drawn with the route's own sentence, and the form stays open
+    // so the reader can fix the one field that was refused.
+    expect(await screen.findByText("an updated timezone must be an IANA zone name")).toBeTruthy();
+    expect(screen.getByLabelText("Time zone (IANA)")).toBeTruthy();
+  });
+
+  it("draws the last run the engine projected, with its own failure sentence", async () => {
+    const wire = fakeTransport({
+      list: async () =>
+        answer("list", {
+          tasks: [
+            taskOf({
+              lastRunAt: "2026-12-05T01:00:00Z",
+              lastOutcome: "failed",
+              lastRunOutcome: "failed",
+              lastRunError: "the runtime was not available",
+              failedCount: 2,
+            }),
+          ],
+        }),
+    });
+
+    draw(wire.transport);
+
+    const row = await findRow();
+
+    expect(within(row).getByText("Last run failed")).toBeTruthy();
+    expect(within(row).getByText("the runtime was not available")).toBeTruthy();
+    expect(within(row).getByText("2 failed run(s) counted on this task")).toBeTruthy();
+  });
+});

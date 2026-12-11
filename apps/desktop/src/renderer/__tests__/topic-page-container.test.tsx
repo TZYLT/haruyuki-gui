@@ -20,6 +20,23 @@
  */
 
 import { act, renderHook, waitFor } from "@testing-library/react";
+
+// The jump control's open path reaches the shell's boot module, which reads the
+// renderer document at import time. This file tests the container's props, not a
+// window, so the boot surface is replaced the way the domain-page suites do.
+vi.mock("../boot.js", () => ({
+  boot: {
+    theme: { mode: "light", contrast: "normal" },
+    fontScale: "md",
+    locale: "en",
+    panel: null,
+    crash: null,
+    bridge: { appVersion: "0.0.0", bridgeVersion: "1", frameProtocolVersion: 1 },
+    identity: null,
+  },
+  shellBridge: null,
+}));
+
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -72,6 +89,7 @@ const BLOCKS_READING = {
       createdBy: "agent",
       createdAt: "2026-12-01T10:00:00.000Z",
       anchorMessageId: "message-1",
+      anchorIndex: 1,
     },
     {
       number: 3,
@@ -80,6 +98,7 @@ const BLOCKS_READING = {
       createdBy: "user",
       createdAt: "2026-12-01T11:00:00.000Z",
       anchorMessageId: null,
+      anchorIndex: null,
     },
   ],
   blocks: [
@@ -88,6 +107,7 @@ const BLOCKS_READING = {
       title: "Planning",
       markerId: "marker-a",
       anchorMessageId: "message-1",
+      boundaryMessageId: "boundary-1",
       messageCount: 4,
       tokens: 400,
       absorbedTitles: [],
@@ -98,6 +118,7 @@ const BLOCKS_READING = {
       title: null,
       markerId: "marker-c",
       anchorMessageId: null,
+      boundaryMessageId: "boundary-2",
       messageCount: 6,
       tokens: 800,
       absorbedTitles: ["Setup"],
@@ -108,6 +129,7 @@ const BLOCKS_READING = {
       title: "Naming",
       markerId: "marker-z",
       anchorMessageId: null,
+      boundaryMessageId: "boundary-3",
       messageCount: 2,
       tokens: 120,
       absorbedTitles: [],
@@ -118,6 +140,7 @@ const BLOCKS_READING = {
       title: "Untitled",
       markerId: null,
       anchorMessageId: null,
+      boundaryMessageId: "boundary-4",
       messageCount: 1,
       tokens: 50,
       absorbedTitles: [],
@@ -147,6 +170,7 @@ const CONTEXT_READING = {
       createdBy: "agent",
       createdAt: "2026-12-01T11:00:00.000Z",
       anchorMessageId: null,
+      anchorIndex: null,
     },
     {
       number: 1,
@@ -155,6 +179,7 @@ const CONTEXT_READING = {
       createdBy: "user",
       createdAt: "2026-12-01T10:00:00.000Z",
       anchorMessageId: "message-1",
+      anchorIndex: 1,
     },
     {
       number: 2,
@@ -163,6 +188,7 @@ const CONTEXT_READING = {
       createdBy: "summarizer",
       createdAt: "2026-12-01T10:30:00.000Z",
       anchorMessageId: "message-2",
+      anchorIndex: 2,
     },
   ],
 };
@@ -180,6 +206,7 @@ const ALL_READING = {
       createdBy: "summarizer",
       createdAt: "2026-12-02T10:00:00.000Z",
       anchorMessageId: null,
+      anchorIndex: null,
     },
     {
       conversationId: "conv-1",
@@ -189,6 +216,7 @@ const ALL_READING = {
       createdBy: "user",
       createdAt: "2026-12-01T10:30:00.000Z",
       anchorMessageId: "message-2",
+      anchorIndex: 2,
     },
   ],
   degradation: {

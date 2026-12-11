@@ -70,6 +70,10 @@ export interface TopicPageMarkerView {
   readonly createdAt: string;
   /** The newest message of the topic; null when the marker had no anchor. */
   readonly anchorMessageId: string | null;
+  /** Whether the reading still holds that anchor; the engine's `anchor_index`. */
+  readonly anchorInContext: boolean;
+  /** The engine's boundary that starts the topic, or `null` when no block names it. */
+  readonly boundaryMessageId: string | null;
 }
 
 /** One marker of an agent-wide reading, with the conversation it belongs to. */
@@ -89,6 +93,8 @@ export interface TopicPageBlockView {
    */
   readonly markerNumber: number | null;
   readonly anchorMessageId: string | null;
+  /** The engine's own first message of the block, copied verbatim. */
+  readonly boundaryMessageId: string;
   readonly messageCount: number;
   readonly tokens: number;
   /** Earlier topic names this block absorbed; drawn only when non-empty. */
@@ -238,6 +244,64 @@ export interface TopicPageMarkControls {
   readonly submit: (request: TopicPageMarkRequest) => void;
 }
 
+/* ------------------------------------------------------------------------- */
+/* The jump contract, restated from the shared page                          */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * One jump request: the conversation to open and the ids to try, in order.
+ *
+ * Restated here for the same reason the view rows are: this shell hands the
+ * shared body a value of this shape, and the shape is the page's own.
+ */
+export interface TopicPageJumpRequest {
+  readonly conversationId: string;
+  /** The user-marked anchor, offered only while the reading still holds it. */
+  readonly anchorMessageId: string | null;
+  /** The engine's boundary that starts the topic; never computed by this layer. */
+  readonly boundaryMessageId: string | null;
+}
+
+/** Which id a landed jump used. */
+export type TopicPageJumpLanding = "anchor" | "boundary";
+
+/** What one jump is doing, as the page draws it. */
+export type TopicPageJumpState =
+  | { readonly kind: "idle" }
+  | { readonly kind: "pending"; readonly target: TopicPageJumpRequest }
+  | {
+      readonly kind: "landed";
+      readonly target: TopicPageJumpRequest;
+      readonly messageId: string;
+      readonly landing: TopicPageJumpLanding;
+    }
+  | {
+      readonly kind: "unavailable";
+      readonly target: TopicPageJumpRequest;
+      readonly reason: string;
+    }
+  | {
+      readonly kind: "failed";
+      readonly target: TopicPageJumpRequest;
+      readonly message: string;
+    };
+
+/** What one landing came to, in the vocabulary the ladder answers with. */
+export type TopicPageJumpOutcome =
+  | {
+      readonly kind: "landed";
+      readonly messageId: string;
+      readonly landing: TopicPageJumpLanding;
+    }
+  | { readonly kind: "unavailable"; readonly reason: string }
+  | { readonly kind: "failed"; readonly reason: string };
+
+/** The host's jump plumbing, as the page consumes it. */
+export interface TopicPageJumpControls {
+  readonly state: TopicPageJumpState;
+  readonly jump: (target: TopicPageJumpRequest) => void;
+}
+
 /** Props of the shared topic page body, filled from the container's state. */
 export interface TopicPageContainerProps {
   /** The shape currently drawn; the reader moves it through {@link onSelectMode}. */
@@ -250,6 +314,8 @@ export interface TopicPageContainerProps {
   readonly show?: TopicPageShowControls;
   /** The write plumbing; absent when there is no conversation to write in. */
   readonly mark?: TopicPageMarkControls;
+  /** The jump plumbing; absent when this pane cannot open a conversation. */
+  readonly jump?: TopicPageJumpControls;
   /** The host's read-only fact, passed through and never inferred here. */
   readonly readOnly: boolean;
   /** The host's sentence for why writing is unavailable; drawn verbatim. */
@@ -421,6 +487,7 @@ function markerOf(value: unknown): TopicPageMarkerView | null {
   const number = numberOrNull(value["number"]);
   const title = textOf(value["title"]);
   const createdAt = textOf(value["createdAt"]);
+  const anchorIndex = numberOrNull(value["anchorIndex"]);
 
   if (number === null || title === null || createdAt === null) return null;
 
@@ -430,6 +497,11 @@ function markerOf(value: unknown): TopicPageMarkerView | null {
     author: authorOf(value["createdBy"]),
     createdAt,
     anchorMessageId: textOf(value["anchorMessageId"]),
+    // The engine's own context position: `null` means a compaction carried the
+    // anchor out of the page the reader is looking at, which is what the jump
+    // reads to choose the boundary instead.
+    anchorInContext: anchorIndex !== null,
+    boundaryMessageId: textOf(value["boundaryMessageId"]),
   };
 }
 
@@ -472,6 +544,11 @@ function blockOf(
 
   const markerId = textOf(value["markerId"]);
   const absorbed = arrayOf(value["absorbedTitles"]);
+  const boundaryMessageId = textOf(value["boundaryMessageId"]);
+
+  // A block without its boundary is an answer this layer cannot draw: the jump
+  // would have no engine-given fallback, and the page would have to invent one.
+  if (boundaryMessageId === null) return null;
 
   return {
     index,
@@ -479,6 +556,7 @@ function blockOf(
     // The only place a block gets a `#n`: from the marker the answer named.
     markerNumber: markerId === null ? null : (markerNumbers.get(markerId) ?? null),
     anchorMessageId: textOf(value["anchorMessageId"]),
+    boundaryMessageId,
     messageCount,
     tokens,
     absorbedTitles:

@@ -78,29 +78,46 @@
  */
 
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactElement,
 } from "react";
 
 import {
+  CONTEXT_PENDING_HIDDEN,
+  CONTEXT_QUOTA_HIDDEN,
   ContextPageProvider,
+  ConversationTransportProvider,
+  UNAVAILABLE_TRANSPORT,
   contextInstanceKey,
   contextPage as sharedContextPage,
+  pendingStateOf,
+  quotaStateOfFailure,
+  readPendingState,
+  readQuotaState,
   useFrameHost,
   type ContextCompactionEntry,
   type ContextConversation,
   type ContextPageInjection,
+  type ContextPendingReply,
+  type ContextPendingReport,
+  type ContextPendingState,
+  type ContextQuotaState,
   type ContextReading,
+  type ConversationTransport,
   type DockPageDefinition,
   type FramePageScopeProps,
 } from "@haruyuki/ui";
 
 import type { LayoutDoc, LayoutNode, LayoutPanel, LayoutTab } from "@haruyuki/protocol";
 
+import { CONTEXT_PENDING_CHANNEL } from "../shared/channels/context-pending.js";
+import { QUOTA_CHANNELS } from "../shared/channels/quota.js";
 import { boot, shellBridge } from "./boot.js";
 import {
   createAgentDirectoryStore,
@@ -276,6 +293,139 @@ function desktopContextInstanceKey(params: Readonly<Record<string, unknown>>): s
   return contextInstanceKey({ conversationId });
 }
 
+/** The one bridge verb the two injected sections use, so a test can pass a fake. */
+export interface ContextSectionsBridge {
+  invoke(channel: string, payload?: unknown): Promise<unknown>;
+}
+
+/** A plain record, or `null`. */
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * The pending-prefix answer, narrowed off the channel.
+ *
+ * The main process answers in the transport's own three arms; this reads them
+ * back with the same exactness the page applies to everything that crossed a
+ * process boundary. A report is handed over unvalidated here because the page's
+ * own boundary reader validates it one step later - one reader, one rule, rather
+ * than a second copy of the report's shape in this file.
+ *
+ * @param raw the IPC answer, untrusted
+ * @returns the reply, or `null` when it is not one this build wrote
+ */
+export function pendingReplyOf(raw: unknown): ContextPendingReply | null {
+  const record = recordOf(raw);
+
+  if (record === null) return null;
+
+  switch (record["kind"]) {
+    case "no-answer": {
+      const reason = record["reason"];
+
+      return typeof reason === "string" && reason !== "" ? { kind: "no-answer", reason } : null;
+    }
+    case "refused": {
+      const reason = record["reason"];
+
+      return typeof reason === "string" && reason !== ""
+        ? { kind: "refused", reason, unsupported: record["unsupported"] === true }
+        : null;
+    }
+    case "report": {
+      const report = recordOf(record["report"]);
+
+      return report === null
+        ? null
+        : { kind: "report", report: report as unknown as ContextPendingReport };
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * The quota state one channel answer stands for.
+ *
+ * The reading arm is re-narrowed by the page's boundary reader, so a payload this
+ * build cannot draw hides the section instead of printing a half-read figure. A
+ * classified failure goes through the page's own four-state mapping, which is why
+ * this file never decides what "not connected" means; an answer that names
+ * neither is treated as no route at all.
+ *
+ * @param raw the IPC answer, untrusted
+ * @returns the section state to draw
+ */
+export function quotaStateOfReply(raw: unknown): ContextQuotaState {
+  const record = recordOf(raw);
+
+  if (record === null) return CONTEXT_QUOTA_HIDDEN;
+
+  if (record["ok"] === true) {
+    return readQuotaState({ status: "ready", reading: record["reading"] }) ?? CONTEXT_QUOTA_HIDDEN;
+  }
+
+  if (record["kind"] !== "failure") return CONTEXT_QUOTA_HIDDEN;
+
+  const failure = recordOf(record["failure"]);
+  const code = failure?.["code"];
+  const message = failure?.["message"];
+
+  if (typeof code !== "string" || code === "" || typeof message !== "string") {
+    return CONTEXT_QUOTA_HIDDEN;
+  }
+
+  return readQuotaState(quotaStateOfFailure({ code, message })) ?? CONTEXT_QUOTA_HIDDEN;
+}
+
+/**
+ * The transport a context tab asks its pending question through.
+ *
+ * The conversation page's transport is mounted by the pane the page belongs to,
+ * and a context tab is drawn in a pane of its own, so this boundary supplies the
+ * one verb it needs: the page's `contextPending.ask`, backed by the same channel
+ * and the same pair rule the conversation transport uses. Everything else stays
+ * the refusing value, because the context page sends nothing.
+ *
+ * A missing owner is no transport at all: the report mixes one conversation's
+ * frozen prefix with its agent's memory repository, and half a pair is not a
+ * question this shell may put to the engine.
+ *
+ * @param bridge the preload surface, or `null` before it loaded
+ * @param agentId the agent that owns the conversation this tab reads, or `null`
+ * @returns the transport, or `null` when this tab may not ask
+ */
+export function pendingTransportOf(
+  bridge: ContextSectionsBridge | null,
+  agentId: string | null,
+): ConversationTransport | null {
+  if (bridge === null || agentId === null) return null;
+
+  const owner = agentId;
+
+  return {
+    ...UNAVAILABLE_TRANSPORT,
+    contextPending: {
+      ask: async (id: string) => {
+        const raw = await bridge.invoke(CONTEXT_PENDING_CHANNEL, {
+          conversationId: id,
+          agentId: owner,
+        });
+
+        return (
+          pendingReplyOf(raw) ?? {
+            kind: "no-answer",
+            reason: "the pending report's answer could not be read",
+          }
+        );
+      },
+    },
+  };
+}
+
 /**
  * Provide one context page instance with its reading.
  *
@@ -314,6 +464,105 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
   const fallback = runtimePair === null ? shownPair : runtimePair;
   const scope = contextScopeOf(fallback, props.params);
   const conversationId = scope.conversationId;
+
+  const bridge = shellBridge ?? null;
+
+  /**
+   * The plan quota's state.
+   *
+   * One read when the page mounts, and one more only when the reader presses the
+   * page's retry. The account is the window's rather than a conversation's, so a
+   * conversation switch does not re-ask: the figure on screen still belongs to
+   * the same account. An answer this build cannot read leaves the section hidden
+   * instead of printing a number nothing measured.
+   */
+  const [quota, setQuota] = useState<ContextQuotaState>(CONTEXT_QUOTA_HIDDEN);
+  const quotaAlive = useRef(true);
+
+  const readQuota = useCallback(
+    (forceRefresh: boolean): void => {
+      if (bridge === null) {
+        setQuota(CONTEXT_QUOTA_HIDDEN);
+        return;
+      }
+
+      setQuota({ status: "loading" });
+
+      void bridge.invoke(QUOTA_CHANNELS.read, { forceRefresh }).then(
+        (raw: unknown) => {
+          if (!quotaAlive.current) return;
+
+          setQuota(quotaStateOfReply(raw));
+        },
+        (thrown: unknown) => {
+          if (!quotaAlive.current) return;
+
+          setQuota({
+            status: "error",
+            detail: thrown instanceof Error ? thrown.message : String(thrown),
+          });
+        },
+      );
+    },
+    [bridge],
+  );
+
+  useEffect(() => {
+    quotaAlive.current = true;
+    readQuota(false);
+
+    return () => {
+      quotaAlive.current = false;
+    };
+  }, [readQuota]);
+
+  /**
+   * The registered-but-unapplied report.
+   *
+   * `retryNonce` is the page's retry made observable to the effect below, and
+   * every ask is fenced by the pair it was made for: an answer that arrives after
+   * the tab moved to another conversation is dropped rather than drawn under the
+   * conversation now on screen.
+   */
+  const [pending, setPending] = useState<ContextPendingState>(CONTEXT_PENDING_HIDDEN);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const pendingTransport = useMemo(
+    () => pendingTransportOf(bridge, scope.agentId),
+    [bridge, scope.agentId],
+  );
+
+  useEffect(() => {
+    const ask = pendingTransport?.contextPending;
+
+    if (ask === undefined || conversationId === null) {
+      setPending(CONTEXT_PENDING_HIDDEN);
+      return;
+    }
+
+    let current = true;
+
+    setPending({ status: "loading" });
+
+    void ask.ask(conversationId).then(
+      (reply) => {
+        if (!current) return;
+
+        setPending(readPendingState(pendingStateOf(reply)) ?? CONTEXT_PENDING_HIDDEN);
+      },
+      (thrown: unknown) => {
+        if (!current) return;
+
+        setPending({
+          status: "unanswered",
+          detail: thrown instanceof Error ? thrown.message : String(thrown),
+        });
+      },
+    );
+
+    return () => {
+      current = false;
+    };
+  }, [conversationId, pendingTransport, retryNonce]);
 
   // The proof an implicit conversation's reading is judged by. It is its own
   // subscription because it answers a different question -- how many agents the
@@ -483,21 +732,36 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
       // cannot read" -- the two facts the override used to merge into "empty".
       reading,
       usage,
+      quota,
+      pending,
       conversation,
       compaction,
       retry: () => {
-        // One retry for both sections: the page has one button per error block,
-        // and the usage read is the other question this page asks. A retry that
-        // only re-read the context would leave a failed usage sentence on screen
-        // with a button that does nothing for it.
+        // One retry for all four questions: the page has one button per error
+        // block, and a retry that re-read only some of them would leave a failed
+        // sentence on screen with a button that does nothing for it.
         store.retry();
         usageStore.retry();
+        readQuota(true);
+        setRetryNonce((nonce) => nonce + 1);
       },
     }),
-    [compaction, conversation, reading, usage, store, usageStore],
+    [compaction, conversation, pending, quota, reading, usage, store, usageStore, readQuota],
   );
 
-  return <ContextPageProvider value={value}>{props.children}</ContextPageProvider>;
+  // The page reads its pending question through the transport context, exactly as
+  // a conversation page reads its own; this boundary mounts the one verb the
+  // context page needs so the two surfaces ask the engine the same way.
+  const page =
+    pendingTransport === null ? (
+      <ContextPageProvider value={value}>{props.children}</ContextPageProvider>
+    ) : (
+      <ConversationTransportProvider value={pendingTransport}>
+        <ContextPageProvider value={value}>{props.children}</ContextPageProvider>
+      </ConversationTransportProvider>
+    );
+
+  return page;
 }
 
 /**

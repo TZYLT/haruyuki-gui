@@ -826,6 +826,22 @@ const OUT_OF_SCOPE_TEXT =
   "The applied search scope does not cover this result's agent, so nothing was opened.";
 
 /**
+ * The sentence that asks before opening another agent's result.
+ *
+ * Opening changes whose conversation the reader is in, so the question names
+ * both agents and the result itself: the reader can decline without having to
+ * remember which row was pressed. It is a host sentence, not a page one -- the
+ * dialog is drawn by the shell that owns the window, before anything opens.
+ *
+ * @param target the row the reader pressed
+ * @param boundAgentId the agent this pane's conversation belongs to
+ * @returns the question
+ */
+export function searchHitConfirmationText(target: SearchHitTarget, boundAgentId: string): string {
+  return `Open the message from agent ${target.agentId} (conversation ${target.conversationId})? This pane's conversation belongs to agent ${boundAgentId}, so opening it shows a message from another agent.`;
+}
+
+/**
  * Re-check one row against the search that produced it and the facts in force.
  *
  * The four questions are asked in the order a reader would ask them: is this a

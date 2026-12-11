@@ -30,6 +30,11 @@ Work landed after `1.0.1-preview` will collect here.
 - **Desktop sample page picker.** Removed the static sample `tree` page registration from the Desktop frame registry while keeping unknown-page fallback for saved layouts.
 - **Schedule timezone pre-validation.** Added client-side IANA timezone validation in the schedule request layer so invalid timezones are rejected before sending.
 
+### Added
+
+- **Edit a scheduled task from the Schedule page.** The row's edit form prefills the task's current name, description, expression, zone, recurrence, conversation, permission, catch-up, timeout and wait; it sends only the fields that changed, and refreshes the row from the engine's read-back once the change is accepted.
+- **The Schedule page states each task's last result.** A row now draws one of four states — succeeded, failed, skipped or no record — beside the engine's own failure sentence and its counted failed runs, and every row and the create/edit forms say that a scheduled run cannot approve a tool that requires approval.
+
 ## [1.0.1-preview] — unreleased
 
 ### Fixed

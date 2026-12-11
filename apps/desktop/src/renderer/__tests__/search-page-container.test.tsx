@@ -464,7 +464,45 @@ describe("useSearchPageController", () => {
     expect(harness.search).toHaveBeenCalledTimes(1);
     expect(harness.search).toHaveBeenCalledWith({ query: "needle", claim: CLAIM });
     expect(harness.search.mock.calls[0]?.[0]).not.toHaveProperty("all_agents");
+    expect(harness.search.mock.calls[0]?.[0]).not.toHaveProperty("start_date");
+    expect(harness.search.mock.calls[0]?.[0]).not.toHaveProperty("end_date");
     expect(result.current.retry).toBeUndefined();
+  });
+
+  it("sends the date bounds the reader stated, and neither when absent", async () => {
+    const harness = harnessOf();
+    const { result } = renderHook(() => useSearchPageController(harness.controllerOptions));
+
+    await act(async () => {
+      result.current.search({
+        query: "needle",
+        allAgents: false,
+        startDate: "2026-01-01",
+        endDate: "2026-01-31",
+      });
+    });
+
+    await waitFor(() => expect(result.current.state.kind).toBe("results"));
+
+    expect(harness.search.mock.calls[0]?.[0]).toEqual({
+      query: "needle",
+      start_date: "2026-01-01",
+      end_date: "2026-01-31",
+      claim: CLAIM,
+    });
+
+    await act(async () => {
+      result.current.search({ query: "needle", allAgents: false, startDate: "2026-02-01" });
+    });
+
+    // A one-ended range sends only the end it has; the absent bound must not
+    // become an empty string the engine would treat as a malformed frame.
+    expect(harness.search.mock.calls[1]?.[0]).toEqual({
+      query: "needle",
+      start_date: "2026-02-01",
+      claim: CLAIM,
+    });
+    expect(harness.search.mock.calls[1]?.[0]).not.toHaveProperty("end_date");
   });
 
   it("states the widening only while the host says the reader asked", async () => {
@@ -542,7 +580,7 @@ describe("useSearchPageController", () => {
     const { result } = renderHook(() => useSearchPageController(harness.controllerOptions));
 
     await act(async () => {
-      result.current.search({ query: "needle", allAgents: false });
+      result.current.search({ query: "needle", allAgents: false, startDate: "2026-01-01" });
     });
 
     await waitFor(() => expect(result.current.state.kind).toBe("failed"));
@@ -555,7 +593,12 @@ describe("useSearchPageController", () => {
     await waitFor(() => expect(result.current.state.kind).toBe("results"));
 
     expect(harness.search).toHaveBeenCalledTimes(2);
-    expect(harness.search.mock.calls[1]?.[0]).toEqual({ query: "needle", claim: CLAIM });
+    // A retry repeats the whole request, the date bound included.
+    expect(harness.search.mock.calls[1]?.[0]).toEqual({
+      query: "needle",
+      start_date: "2026-01-01",
+      claim: CLAIM,
+    });
   });
 });
 

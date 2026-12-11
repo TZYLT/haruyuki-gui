@@ -471,12 +471,22 @@ export function useSearchPageController(
       // widen a search the host never offered.
       const widen = request.allAgents === true && allAgents;
 
+      // A date bound travels only while the reader stated one. The channel's
+      // request distinguishes an absent bound from an empty string, and the
+      // engine drops a malformed frame instead of answering it, so a blank
+      // field must never be sent as `""`.
+      const dates = {
+        ...(request.startDate === undefined ? {} : { start_date: request.startDate }),
+        ...(request.endDate === undefined ? {} : { end_date: request.endDate }),
+      };
+
       setState({ kind: "loading", query: request.query });
 
       void (async (): Promise<void> => {
         try {
           const reply = await transport.search({
             query: request.query,
+            ...dates,
             ...(widen ? { all_agents: true } : {}),
             claim,
           });

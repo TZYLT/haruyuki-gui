@@ -18,17 +18,32 @@ import {
   type TerminalSignal,
 } from "@haruyuki/ui";
 
-import { BRIDGE_CHANNEL_NAMES } from "../shared/bridge.js";
+import {
+  BRIDGE_CHANNEL_NAMES,
+  HOME_SETTINGS_CHANNELS,
+  type HomeDiscoverReply,
+} from "../shared/bridge.js";
 import { boot, shellBridge } from "./boot.js";
 import { createRendererBridge } from "./bridge.js";
 import { createCommandClient } from "./command.js";
 import { frameRegistry } from "./frame-registry.js";
 import { engineReady } from "./runtime-wiring.js";
-import { deliverConversationFrame, liveFeed, receiveLayout } from "./stores.js";
+import { createDesktopSettingsActions, readSettingsContext } from "./settings-actions.js";
+import {
+  deliverConversationFrame,
+  liveFeed,
+  receiveLayout,
+  runtimeConversationIdentity,
+} from "./stores.js";
 import { createTerminalCommandSender } from "./terminal-command.js";
 import { createBridgeFrameSource } from "./terminal-frame-source.js";
 import { terminalNotices } from "./terminal-notices.js";
-import { terminalPage, wireTerminalPage } from "./terminal-page.js";
+import {
+  terminalPage,
+  terminalPageWithoutRequirement,
+  wireTerminalPage,
+  type TerminalSessionRef,
+} from "./terminal-page.js";
 
 /**
  * The preload surface as an immutable alias.
@@ -80,6 +95,99 @@ async function sendUnavailable(command: {
 const commandClient = bridge === undefined ? null : createCommandClient(bridge);
 const send: CommandSender =
   commandClient === null ? sendUnavailable : createTerminalCommandSender(commandClient);
+
+/**
+ * The session the window shows, read from the pair the runtime published.
+ *
+ * The terminal page tags a saved tab with the session it belongs to, and the
+ * runtime's published pair is the window's own statement of which conversation
+ * is on screen. Before a pair is settled this is `null`, and a page opened
+ * without one still runs: it simply records no session for a restore.
+ *
+ * @returns the pair, or `null` before the runtime names one
+ */
+function currentTerminalSession(): TerminalSessionRef | null {
+  const pair = runtimeConversationIdentity;
+
+  return pair === null || pair === undefined
+    ? null
+    : { agentId: pair.agentId, conversationId: pair.conversationId };
+}
+
+/**
+ * The engine home the shell is running on, as the fallback start directory.
+ *
+ * A window with no session bound has no per-conversation working directory to
+ * read, and the engine's own start directory is its application data -- a place
+ * the user never chose and one they would have to leave before a shell is
+ * useful. The home they did choose is the directory that is theirs, so a terminal
+ * opened before a conversation exists starts there instead.
+ *
+ * @returns the active home's path, or `null` when the shell cannot read one
+ */
+async function readEngineHome(): Promise<string | null> {
+  if (bridge === undefined) return null;
+
+  try {
+    const reply = (await bridge.invoke(HOME_SETTINGS_CHANNELS.discover)) as HomeDiscoverReply;
+
+    if (!reply.ok) return null;
+
+    // Only a home the shell can start in is a directory worth starting a PTY in.
+    // The other statuses describe a path that is missing, not a directory, or not
+    // ours to use, and handing one to the engine would ask it to fail there.
+    const current = reply.discovery.current;
+
+    return current.status === "ready" ? current.path : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read the directory the session works in, so the PTY starts there.
+ *
+ * The engine addresses a working directory per conversation, and the shell
+ * already has one read of it: the settings channel asks the main process, which
+ * holds the device status and authorises the pair and generation it stamped. The
+ * renderer therefore never derives either value itself -- it asks with the
+ * context the main process published, exactly as the settings page does. With no
+ * bound session the engine home is the fallback (see {@link readEngineHome}).
+ *
+ * `null` covers every arm that has no directory: a renderer whose preload failed,
+ * and a read the shell refused or could not complete. Each of them means "start
+ * where the engine starts", which is a working terminal rather than a broken one;
+ * a directory the engine cannot enter is a different failure and it is the
+ * engine's own refusal text that the panel shows.
+ *
+ * @returns the session's working directory, or `null` when the shell has none
+ */
+async function readWorkspaceDirectory(): Promise<string | null> {
+  if (bridge === undefined) return null;
+
+  try {
+    const context = await readSettingsContext(bridge);
+
+    if (context.scope !== null) {
+      const actions = createDesktopSettingsActions(
+        bridge,
+        () => undefined,
+        () => undefined,
+      );
+      const settled = await actions.main.readSession({
+        scope: context.scope,
+        generation: context.generation,
+      });
+
+      if (settled.ok && settled.value.cwd !== null) return settled.value.cwd;
+    }
+  } catch {
+    // A rejected invoke is a channel whose other end is gone. The panel's own
+    // failure reporting owns that state; a directory is not worth a second one.
+  }
+
+  return readEngineHome();
+}
 
 /**
  * Hand the panel the frames it cannot poll for.
@@ -169,6 +277,17 @@ wireTerminalPage({
   subscribe: subscribeToFrames,
   isReady: engineReady.get,
   subscribeReady: engineReady.subscribe,
+  readWorkspaceDirectory,
+  session: currentTerminalSession,
 });
 
 frameRegistry.register(terminalPage);
+
+// A registry that does not advertise a terminal capability filters the page
+// above out, and the terminal entry point would be missing from a shell that
+// ships one. The definition keeps its declaration -- what this shell can do is
+// the registry's answer to give -- so the reachable registration is the same page
+// with the requirement withheld.
+if (!frameRegistry.has(terminalPage.id)) {
+  frameRegistry.register(terminalPageWithoutRequirement());
+}
