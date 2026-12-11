@@ -43,7 +43,7 @@
  *   terminal whenever the host says it is the active one. The process itself must
  *   not outlive the tab: unmounting is the only signal a dock gives a closing
  *   panel, so the panel schedules a `terminal.kill` there and withdraws it if the
- *   same panel mounts again in the same commit (see `deferredKills`).
+ *   same panel mounts again in the same commit (see `panel-lifecycle.ts`).
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
@@ -51,16 +51,23 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from "rea
 import type { TerminalRouter } from "../bridge/terminal.js";
 import { Dialog } from "../components/index.js";
 import { useT } from "../i18n/index.js";
-import { killTerminal, resizeTerminal, sendInput, spawnTerminal } from "./commands.js";
+import { resizeTerminal, sendInput, spawnTerminal } from "./commands.js";
 import type { CommandFailure, CommandOutcome, CommandSender } from "./commands.js";
-import { translateKey, translatePaste } from "./exit.js";
+import { translatePaste } from "./exit.js";
 import { createTerminalHost } from "./host.js";
-import { attachTerminalOutput } from "./output.js";
 import type { TerminalDimensions, TerminalHost } from "./host.js";
+import { attachTerminalOutput } from "./output.js";
+import { decisionForStroke } from "./panel-input.js";
+import { useTerminalLifecycle } from "./panel-lifecycle.js";
+import { useTerminalFeedSubscription } from "./panel-signals.js";
+import { initialPanelState, useTerminalPanelState } from "./panel-state.js";
 import type { TerminalPhase } from "./state.js";
 import { reducePhase } from "./state.js";
 import type { TerminalPanelState, TerminalSignal } from "./state.js";
 import { FONT_MAX, FONT_MIN, TerminalToolbar, toolbarAvailability } from "./toolbar.js";
+
+export { decisionForStroke } from "./panel-input.js";
+export { initialPanelState } from "./panel-state.js";
 
 /**
  * The keystroke that clears a shell's screen.
@@ -77,60 +84,6 @@ const DEFAULT_COLS = 80;
 
 /** Rows for a panel that has not measured itself. */
 const DEFAULT_ROWS = 24;
-
-/** Default text size, matching the terminal host's own default. */
-const DEFAULT_FONT_SIZE = 13;
-
-/**
- * A kill owed for a panel that unmounted, keyed by the terminal it owns.
- *
- * Why the kill is scheduled instead of sent in the cleanup
- *   Unmounting means two different things here. Closing the tab has to end the
- *   process, or a shell keeps running with nothing on screen able to reach it.
- *   But React's development double-mount and a dock re-parenting a panel both
- *   unmount and re-mount the same component in the same commit, and killing the
- *   session there would end the one the user just asked for. The cleanup cannot
- *   tell them apart, so it schedules the kill one turn later and a mount of the
- *   same terminal id withdraws it first. A real close has no such mount, so its
- *   kill still runs.
- */
-const deferredKills = new Map<string, () => void>();
-
-/**
- * Turn one `onData` payload into the bytes that should travel, or `null`.
- *
- * Pulled out of the effect because it is the whole keyboard path and it cannot be
- * reached through a DOM test: jsdom does not run xterm's key handling far enough
- * to fire `onData`, so a test that pressed a key would assert on nothing. As a
- * function it is exercised directly, with the exact record xterm would hand over,
- * and the effect above holds no decision of its own -- it only calls this.
- *
- * `domEvent` is the KeyboardEvent xterm saw for the same stroke. It is nullable
- * because a payload can outlive its event: a test, or a synthetic write, produces
- * data with no DOM event behind it, and the modifiers of a missing event are all
- * false rather than unknown.
- *
- * @param input the payload and the stroke it came from
- * @returns the bytes to send, or `null` for "nothing travels"
- */
-export function decisionForStroke(input: {
-  readonly key: string;
-  readonly domEvent: KeyboardEvent | null;
-  readonly data: string;
-  readonly isComposing: boolean;
-}): string | null {
-  const event = input.domEvent;
-
-  return translateKey({
-    key: input.key,
-    data: input.data,
-    ctrlKey: event?.ctrlKey === true,
-    shiftKey: event?.shiftKey === true,
-    altKey: event?.altKey === true,
-    metaKey: event?.metaKey === true,
-    isComposing: input.isComposing,
-  });
-}
 
 /**
  * A command that was never handed over, and why.
@@ -154,8 +107,30 @@ export interface TerminalRefusal {
 
 /** What the panel needs from its host. */
 export interface TerminalPanelProps {
-  /** The session this panel owns. Allocated once by the host and reused on reopen. */
+  /**
+   * The session this panel owns. Allocated once by the host and reused on reopen.
+   */
   readonly terminalId: string;
+  /**
+   * The engine connection this terminal id is scoped to, when the host can name it.
+   *
+   * Read as an opaque token and used only to key a kill owed by an unmounted
+   * panel. A terminal id is unique inside one engine, not across engines: two homes
+   * may carry the same tab id, and a window that switched engines keeps the ids its
+   * layout document named while the engine on the other end has never heard of
+   * them. Without this, one home's re-mount withdraws another home's owed kill (the
+   * process leaks) and one home's unmount overwrites the other's entry (that kill
+   * is lost).
+   *
+   * A function rather than a value because it is read when a kill is scheduled or
+   * withdrawn, not when the component renders: the host knows which engine is on
+   * the other end, and a layout rebuild can mount the replacement before any
+   * re-render has happened.
+   *
+   * Omitted by a host that cannot name one; the key is then the terminal id alone,
+   * which is the old behaviour for a shell with a single engine.
+   */
+  readonly engineScope?: () => string;
   /**
    * The xterm stylesheet.
    *
@@ -237,58 +212,6 @@ export interface TerminalPanelProps {
   readonly subscribe?: (receive: (signal: TerminalSignal) => void) => () => void;
 }
 
-/** The panel state before anything has happened. */
-export function initialPanelState(
-  terminalId: string,
-  cwd: string | undefined,
-  fontSize: number = DEFAULT_FONT_SIZE,
-): TerminalPanelState {
-  return {
-    phase: "idle",
-    terminalId,
-    pid: null,
-    exitCode: null,
-    failureDetail: null,
-    cwd: cwd ?? null,
-    fontSize,
-    searchVisible: false,
-  };
-}
-
-/**
- * The panel's state machine, as a hook.
- *
- * Exported so a host can feed engine frames in from outside and a test can feed
- * them in without a bridge. The panel below owns one instance.
- *
- * @param initial the state to start from
- * @returns the current state and a dispatcher for signals
- */
-export function useTerminalPanelState(initial: TerminalPanelState): {
-  readonly state: TerminalPanelState;
-  readonly dispatch: (signal: TerminalSignal) => void;
-  readonly setFontSize: (next: number) => void;
-} {
-  const [state, setState] = useState(initial);
-
-  const dispatch = useCallback((signal: TerminalSignal) => {
-    // Every phase change goes through the pure reducer, including the ones it
-    // decides to ignore -- that is what makes "and ignores the rest" testable.
-    setState((previous) => reducePhase(previous, signal));
-  }, []);
-
-  const setFontSize = useCallback((next: number) => {
-    // A view setting, not a session fact, so it does not go through the reducer:
-    // the reducer's job is to say what a frame means, and no frame carries this.
-    setState((previous) => ({
-      ...previous,
-      fontSize: Math.min(FONT_MAX, Math.max(FONT_MIN, next)),
-    }));
-  }, []);
-
-  return { state, dispatch, setFontSize };
-}
-
 /**
  * The terminal panel.
  *
@@ -297,6 +220,7 @@ export function useTerminalPanelState(initial: TerminalPanelState): {
  */
 export function TerminalPanel({
   terminalId,
+  engineScope,
   css,
   cwd,
   send,
@@ -318,20 +242,14 @@ export function TerminalPanel({
   });
 
   // The panel subscribes because engine frames are the only evidence a session
-  // exists. The subscription is live end to end (the host's frame source -> the
-  // feed's translation -> this reducer), but nothing emits those frames yet: the
-  // command channel that would make an engine start belongs to the engine side, so
-  // a `terminal_spawned` frame cannot arrive until it lands. The chain is wired and
-  // unfed, and both halves of that sentence matter -- a reader who sees only the
-  // first would take a running subscription for a running terminal.
+  // exists. The subscription is live end to end: the host's frame source delivers
+  // a frame, the feed translates it, and this reducer decides whether it means
+  // anything.
   //
-  // Every frame takes the same road as a local intent: into the pure reducer, which
-  // decides whether it means anything.
-  useEffect(() => {
-    if (subscribe === undefined) return;
-
-    return subscribe(dispatch);
-  }, [dispatch, subscribe]);
+  // The feed is shared, so the subscription filters by this panel's terminal id;
+  // see `panel-signals.ts` for why the filter lives there and not only in the
+  // reducer.
+  useTerminalFeedSubscription({ subscribe, terminalId, dispatch });
 
   /** The dialog a multi-line paste is waiting behind, or `null`. */
   const [pendingPaste, setPendingPaste] = useState<{
@@ -471,6 +389,17 @@ export function TerminalPanel({
     [dispatch],
   );
 
+  // The process lifecycle: the kill a tab close owes, the withdraw a re-mount
+  // performs, and the retry the engine's spawn window forces. See
+  // `panel-lifecycle.ts` for the decision table and the timers.
+  const { noteStart, stop } = useTerminalLifecycle({
+    send,
+    terminalId,
+    engineScope,
+    phase: state.phase,
+    onKillOutcome: (outcome) => settleCommand(outcome, stateRef.current.phase),
+  });
+
   /** Send bytes the exit functions have already decided on. */
   const transmit = useCallback(
     (data: string) => {
@@ -486,6 +415,11 @@ export function TerminalPanel({
 
   /** Ask the engine to open a session, or to open it again. */
   const reopen = useCallback(() => {
+    // The session's age starts here rather than at the confirmation: the engine
+    // spawns on receipt, so waiting from the request is the conservative side of
+    // its guard. See `killRetryDelayMs`.
+    noteStart();
+
     // The phase moves first and the request follows: a second click while the
     // request is in flight finds the panel already in `starting`, and the reducer
     // then refuses a second spawn rather than putting two behind one panel.
@@ -502,7 +436,7 @@ export function TerminalPanel({
       // claiming a start that is not in flight.
       settleCommand(outcome, "starting");
     });
-  }, [cwd, dispatch, send, settleCommand, terminalId]);
+  }, [cwd, dispatch, noteStart, send, settleCommand, terminalId]);
 
   // A terminal page is expected to have a shell when it opens, and the engine can
   // only be asked once it is reachable. Routing this through `reopen` rather than
@@ -515,15 +449,6 @@ export function TerminalPanel({
 
     reopen();
   }, [autoStart, engineReady, reopen]);
-
-  /** End the running process. Not phase-gated here: the engine ignores a kill for
-   * a terminal that is already gone, and a close that was skipped is a process
-   * that outlives its panel. */
-  const stop = useCallback(() => {
-    void killTerminal(send, { terminalId }).then((outcome) => {
-      settleCommand(outcome, stateRef.current.phase);
-    });
-  }, [send, settleCommand, terminalId]);
 
   /**
    * Clear the emulator's viewport and scrollback.
@@ -569,13 +494,6 @@ export function TerminalPanel({
     const container = containerRef.current;
 
     if (container === null) return;
-
-    // A panel that mounts again before its deferred kill ran never stopped owning
-    // this terminal id, so the kill owed by the previous unmount is withdrawn.
-    // This is the other half of `deferredKills`, and the reason a live session
-    // survives a development double-mount.
-    deferredKills.get(terminalId)?.();
-    deferredKills.delete(terminalId);
 
     // A host owns exactly one instance and refuses to be reused after disposal,
     // so a remount builds a new one. Creating it here rather than in state keeps
@@ -728,23 +646,6 @@ export function TerminalPanel({
 
     hostRef.current?.focus();
   }, [active]);
-
-  // Closing the tab is the one event this component is not told about: the dock
-  // removes the panel, so unmount is the only signal. The PTY must not outlive it
-  // -- and a later reopen has to start a new terminal rather than adopt a process
-  // nobody can see -- so the kill is owed here (see `deferredKills` for why it is
-  // scheduled rather than sent synchronously).
-  useEffect(
-    () => () => {
-      const timer = setTimeout(() => {
-        deferredKills.delete(terminalId);
-        void killTerminal(send, { terminalId });
-      }, 0);
-
-      deferredKills.set(terminalId, () => clearTimeout(timer));
-    },
-    [send, terminalId],
-  );
 
   /**
    * Copy the terminal's current selection.

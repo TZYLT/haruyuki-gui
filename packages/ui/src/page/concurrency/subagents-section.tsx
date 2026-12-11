@@ -36,10 +36,10 @@ import { ensureConcurrencyStyles } from "./styles.js";
 
 /** The sentence one status draws. */
 const STATUS_KEYS = {
-  pending: "page.concurrency.subagents.status.pending",
-  running: "page.concurrency.subagents.status.running",
-  completed: "page.concurrency.subagents.status.completed",
-  error: "page.concurrency.subagents.status.error",
+  pending: "page.concurrency.subagents.pending",
+  running: "page.concurrency.subagents.running",
+  completed: "page.concurrency.subagents.completed",
+  error: "page.concurrency.subagents.error",
 } as const satisfies Record<SubagentStatus, string>;
 
 /** The tag tone one status draws. `error` is the engine's failed run. */

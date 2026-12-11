@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { filesNoticeCopyOf } from "./copy.js";
+import { DEFAULT_FILES_COPY, fillFilesCopy, filesNoticeCopyOf } from "./copy.js";
 import {
   createFilesTreeStore,
   FILES_TREE_ROOT,
@@ -427,6 +427,11 @@ describe("source switching", () => {
 describe("notices", () => {
   it("explains an empty folder, a truncated folder and an unreadable one", () => {
     expect(filesNodeNoticeOf({ kind: "empty" })).toEqual({ kind: "empty" });
+    expect(filesNodeNoticeOf({ kind: "unreadable", known: 3 })).toEqual({
+      kind: "unreadable",
+      known: 3,
+    });
+    expect(filesNodeNoticeOf({ kind: "unknown" })).toEqual({ kind: "unknown" });
     expect(
       filesNodeNoticeOf({
         kind: "ready",
@@ -452,32 +457,75 @@ describe("notices", () => {
     );
   });
 
-  it("names the four explanation states in copy", () => {
+  it("names every explanation state in copy", () => {
     expect(filesNoticeCopyOf({ kind: "empty" })).toEqual({
       title: "page.files.emptyTitle",
       description: "page.files.emptyBody",
+      count: null,
+      retry: false,
+    });
+    expect(filesNoticeCopyOf({ kind: "unreadable", known: 3 })).toEqual({
+      title: "page.files.unreadableTitle",
+      description: "page.files.unreadableBody",
+      count: 3,
+      retry: false,
+    });
+    expect(filesNoticeCopyOf({ kind: "unknown" })).toEqual({
+      title: "page.files.unknownTitle",
+      description: "page.files.unknownBody",
+      count: null,
       retry: false,
     });
     expect(filesNoticeCopyOf({ kind: "permission-denied", scope: "os" })).toEqual({
       title: "page.files.osPermissionTitle",
       description: "page.files.osPermissionBody",
+      count: null,
       retry: false,
     });
     expect(filesNoticeCopyOf({ kind: "permission-denied", scope: "agent" })).toEqual({
       title: "page.files.agentPermissionTitle",
       description: "page.files.agentPermissionBody",
+      count: null,
       retry: false,
     });
     expect(filesNoticeCopyOf({ kind: "truncated", total: 5000 })).toEqual({
       title: "page.files.truncatedTitle",
       description: "page.files.truncatedBody",
+      count: null,
       retry: false,
     });
     expect(filesNoticeCopyOf({ kind: "failed" })).toEqual({
       title: "page.files.failedTitle",
       description: "page.files.failedBody",
+      count: null,
       retry: true,
     });
+  });
+
+  it("fills a stated count into the sentence instead of drawing the placeholder", () => {
+    const copy = filesNoticeCopyOf({ kind: "unreadable", known: 3 });
+    expect(copy).not.toBeNull();
+    if (copy === null || copy.description === null || copy.count === null) {
+      throw new Error("expected a sentence with a count");
+    }
+
+    expect(fillFilesCopy(DEFAULT_FILES_COPY[copy.description], { count: copy.count })).toBe(
+      "The folder reports 3 entries, but the read returned none of them, so its contents are not shown here.",
+    );
+    // A sentence whose number the state does not carry keeps its placeholder, so a
+    // missing value is visible as a template rather than as a hole in a sentence.
+    expect(fillFilesCopy("{count} entries", {})).toBe("{count} entries");
+  });
+
+  it("does not claim a folder is empty when nothing confirmed it", () => {
+    const unknown = filesNoticeCopyOf({ kind: "unknown" });
+    expect(unknown).not.toBeNull();
+    if (unknown === null) throw new Error("expected a notice");
+
+    expect(DEFAULT_FILES_COPY[unknown.title]).not.toContain("empty");
+    expect(DEFAULT_FILES_COPY[unknown.description ?? "page.files.emptyTitle"]).not.toContain(
+      "holds no entries",
+    );
   });
 
   it("draws no notice for a read that has nothing to explain", () => {
@@ -495,6 +543,72 @@ describe("notices", () => {
       kind: "ready",
       truncated: true,
       total: 5000,
+    });
+  });
+});
+
+/* What an empty answer means ------------------------------------------------ */
+
+describe("a level that listed no rows", () => {
+  it("is empty only when the source asked the folder and it holds nothing", async () => {
+    const source = makeSource(() => reading([], { moreDepth: false, holding: { kind: "empty" } }));
+
+    expect(nodeOf(await loadRoot(source.source))).toEqual({ kind: "empty" });
+  });
+
+  it("records the count a partly unreadable folder reports", async () => {
+    const source = makeSource(() =>
+      reading([], { moreDepth: false, holding: { kind: "unreadable", known: 7 } }),
+    );
+
+    const store = await loadRoot(source.source);
+
+    expect(nodeOf(store)).toEqual({ kind: "unreadable", known: 7 });
+    expect(filesNodeNoticeOf(nodeOf(store))).toEqual({ kind: "unreadable", known: 7 });
+  });
+
+  it("keeps the emptiness unconfirmed when the source could not ask", async () => {
+    const source = makeSource(() =>
+      reading([], { moreDepth: false, holding: { kind: "unknown" } }),
+    );
+
+    expect(nodeOf(await loadRoot(source.source))).toEqual({ kind: "unknown" });
+  });
+
+  it("takes an answer that states no holding as the complete read it was", async () => {
+    const source = makeSource(() => reading([], { moreDepth: false }));
+
+    expect(nodeOf(await loadRoot(source.source))).toEqual({ kind: "empty" });
+  });
+
+  it("opens a folder that answered with no rows so its notice is drawn", async () => {
+    const project = makeSource((path) =>
+      path === ""
+        ? reading([["src", "dir"]])
+        : reading([], { moreDepth: false, holding: { kind: "unreadable", known: 2 } }),
+    );
+    const store = storeOver(project.source);
+
+    await store.load(FILES_TREE_ROOT);
+    await store.expand("src");
+
+    expect(isFilesPathExpanded(store.getSnapshot(), "src")).toBe(true);
+    expect(filesNodeOf(store.getSnapshot(), "src")).toEqual({ kind: "unreadable", known: 2 });
+  });
+
+  it("stops a reveal at a folder the read could not list", async () => {
+    const project = makeSource((path) =>
+      path === "src"
+        ? reading([], { moreDepth: false, holding: { kind: "unreadable", known: 2 } })
+        : reading([["src", "dir"]]),
+    );
+    const store = storeOver(project.source);
+
+    expect(await store.revealPath("src/index.ts")).toEqual({
+      kind: "failed",
+      path: "src/index.ts",
+      at: "src",
+      failure: { kind: "failed", message: null },
     });
   });
 });

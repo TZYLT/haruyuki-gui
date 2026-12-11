@@ -207,4 +207,25 @@ export const pageMemory = {
     "These referenced paths were refused by the same check that guards opening a file, so they are not drawn:",
   "page.memory.graphMissingBody":
     "These references name no file in this listing, so they are not drawn as files:",
+  // The commit browser: the version a commit recorded for one file, and the diff
+  // between two of them. The panel names its own sections, layout choice and
+  // columns because "diff" alone does not say which side is which.
+  "page.memory.version.historySelect": "Read this version",
+  "page.memory.version.versionTitle": "Version",
+  "page.memory.version.versionLoading": "Reading this version…",
+  "page.memory.version.diffTitle": "Commit diff",
+  "page.memory.version.diffLoading": "Reading this commit's diff…",
+  "page.memory.version.diffFailed": "This commit's diff could not be read.",
+  "page.memory.version.diffEmptyFile": "This commit has no diff for this file.",
+  "page.memory.version.diffEmptyCommit": "This commit's diff is empty.",
+  "page.memory.version.diffUnnamedFile":
+    "This commit's diff does not name this file, so there is nothing to draw for it.",
+  "page.memory.version.diffLayoutLabel": "Diff layout",
+  "page.memory.version.diffUnified": "Unified",
+  "page.memory.version.diffSplit": "Side by side",
+  "page.memory.version.diffRangeLabel": "Diff range",
+  "page.memory.version.diffRangeFile": "This file",
+  "page.memory.version.diffRangeCommit": "Whole commit",
+  "page.memory.version.diffBefore": "Before",
+  "page.memory.version.diffAfter": "After",
 };

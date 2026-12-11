@@ -73,6 +73,36 @@ const STATE_ONLY_SIGNALS = {
 const SPAWNED_PID = 4242;
 const SHELL_EXIT_CODE = 7;
 
+/** The terminal every frame signal in this file addresses, unless a case says otherwise. */
+const TERMINAL_ID = "t-1";
+
+/**
+ * A spawn confirmation for one terminal.
+ *
+ * @param pid the reported pid
+ * @param terminalId the terminal the answer names
+ * @returns the signal
+ */
+function spawned(pid: number, terminalId: string = TERMINAL_ID): TerminalSignal {
+  return { kind: "spawned", terminalId, pid };
+}
+
+/**
+ * An exit for one terminal.
+ *
+ * @param exitCode the reported code
+ * @param error the engine's text, or null for a normal end
+ * @param terminalId the terminal the frame names
+ * @returns the signal
+ */
+function exited(
+  exitCode: number,
+  error: string | null = null,
+  terminalId: string = TERMINAL_ID,
+): TerminalSignal {
+  return { kind: "exited", terminalId, exitCode, error };
+}
+
 /**
  * A consistent panel state for one phase.
  *
@@ -156,7 +186,7 @@ describe("starting a session", () => {
 
 describe("confirming a session", () => {
   it("moves starting to running with the reported pid, because that pid is the only evidence the PTY exists", () => {
-    const next = reducePhase(panel("starting"), { kind: "spawned", pid: SPAWNED_PID });
+    const next = reducePhase(panel("starting"), spawned(SPAWNED_PID));
 
     expect(next.phase).toBe("running");
     expect(next.pid).toBe(SPAWNED_PID);
@@ -165,41 +195,45 @@ describe("confirming a session", () => {
   it("ignores a spawn confirmation while idle: no request went out from this panel, so adopting the pid would route input to a session it does not own", () => {
     const state = panel("idle");
 
-    expect(reducePhase(state, { kind: "spawned", pid: SPAWNED_PID })).toBe(state);
+    expect(reducePhase(state, spawned(SPAWNED_PID))).toBe(state);
+  });
+
+  it("ignores a spawn confirmation for another terminal, because one feed delivers every panel's frames", () => {
+    // The cross-talk this pins: without the id comparison, the second tab adopts
+    // the first tab's pid and routes its keystrokes to the first tab's process.
+    const state = panel("starting");
+
+    expect(reducePhase(state, spawned(SPAWNED_PID, "t-2"))).toBe(state);
   });
 
   it("ignores a second spawn confirmation while running: overwriting the pid would swap the identity of a session that has not changed", () => {
     const state = panel("running");
 
-    expect(reducePhase(state, { kind: "spawned", pid: 9999 })).toBe(state);
+    expect(reducePhase(state, spawned(9999))).toBe(state);
   });
 
   it("ignores a late spawn confirmation in exited: the end of this session was already reported, so the panel would show a live session backed by a dead process", () => {
     const state = panel("exited");
 
-    expect(reducePhase(state, { kind: "spawned", pid: SPAWNED_PID })).toBe(state);
+    expect(reducePhase(state, spawned(SPAWNED_PID))).toBe(state);
   });
 
   it("ignores a late spawn confirmation in failed: accepting it would turn a failed spawn into a working terminal without a successful spawn ever having happened", () => {
     const state = panel("failed");
 
-    expect(reducePhase(state, { kind: "spawned", pid: SPAWNED_PID })).toBe(state);
+    expect(reducePhase(state, spawned(SPAWNED_PID))).toBe(state);
   });
 
   it("ignores a spawn confirmation while disconnected: the engine has already killed every PTY of the connection, so the pid names nothing", () => {
     const state = panel("disconnected");
 
-    expect(reducePhase(state, { kind: "spawned", pid: SPAWNED_PID })).toBe(state);
+    expect(reducePhase(state, spawned(SPAWNED_PID))).toBe(state);
   });
 });
 
 describe("ending a session", () => {
   it("moves starting to exited with the code, because a spawn that ends normally still reports its end", () => {
-    const next = reducePhase(panel("starting"), {
-      kind: "exited",
-      exitCode: SHELL_EXIT_CODE,
-      error: null,
-    });
+    const next = reducePhase(panel("starting"), exited(SHELL_EXIT_CODE));
 
     expect(next.phase).toBe("exited");
     expect(next.exitCode).toBe(SHELL_EXIT_CODE);
@@ -208,22 +242,14 @@ describe("ending a session", () => {
   });
 
   it("moves running to exited with the code, so the panel can say how the shell ended", () => {
-    const next = reducePhase(panel("running"), {
-      kind: "exited",
-      exitCode: SHELL_EXIT_CODE,
-      error: null,
-    });
+    const next = reducePhase(panel("running"), exited(SHELL_EXIT_CODE));
 
     expect(next.phase).toBe("exited");
     expect(next.exitCode).toBe(SHELL_EXIT_CODE);
   });
 
   it("moves running to failed and keeps the engine's own text, because a failed spawn is not an exit", () => {
-    const next = reducePhase(panel("running"), {
-      kind: "exited",
-      exitCode: 1,
-      error: "spawn cmd.exe ENOENT",
-    });
+    const next = reducePhase(panel("running"), exited(1, "spawn cmd.exe ENOENT"));
 
     expect(next.phase).toBe("failed");
     expect(next.failureDetail).toBe("spawn cmd.exe ENOENT");
@@ -232,11 +258,7 @@ describe("ending a session", () => {
   });
 
   it("moves starting to failed when the spawn itself failed, and does not record exit code 1 as an exit", () => {
-    const next = reducePhase(panel("starting"), {
-      kind: "exited",
-      exitCode: 1,
-      error: "pty spawn failed",
-    });
+    const next = reducePhase(panel("starting"), exited(1, "pty spawn failed"));
 
     expect(next.phase).toBe("failed");
     expect(next.exitCode).toBeNull();
@@ -244,57 +266,61 @@ describe("ending a session", () => {
   });
 
   it("reports a shell that really exits with code 1 as exited, because the split is on the error text's presence", () => {
-    const next = reducePhase(panel("running"), {
-      kind: "exited",
-      exitCode: 1,
-      error: null,
-    });
+    const next = reducePhase(panel("running"), exited(1));
 
     expect(next.phase).toBe("exited");
     expect(next.exitCode).toBe(1);
   });
 
   it("takes the failure branch for an empty error string, because the engine sets that field only from its spawn catch", () => {
-    const next = reducePhase(panel("starting"), { kind: "exited", exitCode: 1, error: "" });
+    const next = reducePhase(panel("starting"), exited(1, ""));
 
     expect(next.phase).toBe("failed");
     expect(next.failureDetail).toBe("");
   });
 
+  it("ignores an exit for another terminal, because one feed carries every panel's frames and a sibling's end is not this session's", () => {
+    // The other half of the isolation rule: accepting this would show this panel
+    // as exited with the sibling's code and offer a reopen for a live shell.
+    const state = panel("running");
+
+    expect(reducePhase(state, exited(SHELL_EXIT_CODE, null, "t-2"))).toBe(state);
+  });
+
   it("ignores an exit while idle: no session of ours was live, so reporting one would describe an end that never started", () => {
     const state = panel("idle");
 
-    expect(reducePhase(state, { kind: "exited", exitCode: 0, error: null })).toBe(state);
+    expect(reducePhase(state, exited(0))).toBe(state);
   });
 
   it("ignores a second exit while exited: a later frame would overwrite the exit code of an end that already happened", () => {
     const state = panel("exited");
 
-    expect(reducePhase(state, { kind: "exited", exitCode: 9, error: null })).toBe(state);
+    expect(reducePhase(state, exited(9))).toBe(state);
   });
 
   it("ignores an errored exit while exited: it must not restage a clean end as a failed spawn", () => {
     const state = panel("exited");
 
-    expect(reducePhase(state, { kind: "exited", exitCode: 1, error: "late" })).toBe(state);
+    expect(reducePhase(state, exited(1, "late"))).toBe(state);
   });
 
   it("ignores a normal exit while failed: it must not turn a failed spawn into a clean exit, which is the distinction the two phases exist for", () => {
     const state = panel("failed");
 
-    expect(reducePhase(state, { kind: "exited", exitCode: 0, error: null })).toBe(state);
+    expect(reducePhase(state, exited(0))).toBe(state);
   });
 
   it("ignores a second errored exit while failed: the first engine text is the one the user needs, not the last one", () => {
     const state = panel("failed");
 
-    expect(reducePhase(state, { kind: "exited", exitCode: 1, error: "other" })).toBe(state);
+    expect(reducePhase(state, exited(1, "other"))).toBe(state);
   });
 
   it("ignores an exit while disconnected: the panel already says the session is over, and an exit code would report a kill as a clean end", () => {
     const state = panel("disconnected");
 
-    expect(reducePhase(state, { kind: "exited", exitCode: 0, error: null })).toBe(state);
+    expect(reducePhase(state, exited(0))).toBe(state);
   });
 });
 
@@ -442,9 +468,9 @@ describe("invariants", () => {
   /** All five signals, one representative each. */
   const SIGNALS: readonly TerminalSignal[] = [
     STATE_ONLY_SIGNALS.spawnRequested,
-    { kind: "spawned", pid: SPAWNED_PID },
-    { kind: "exited", exitCode: SHELL_EXIT_CODE, error: null },
-    { kind: "exited", exitCode: 1, error: "spawn failed" },
+    spawned(SPAWNED_PID),
+    { kind: "exited", terminalId: TERMINAL_ID, exitCode: SHELL_EXIT_CODE, error: null },
+    { kind: "exited", terminalId: TERMINAL_ID, exitCode: 1, error: "spawn failed" },
     { kind: "engine", ready: false },
     { kind: "engine", ready: true },
     STATE_ONLY_SIGNALS.reopenAllowed,
@@ -539,7 +565,7 @@ describe("invariants", () => {
   it("remembers nothing from the previous session once a new one starts", () => {
     const exited: TerminalPanelState = { ...panel("exited"), exitCode: 130, pid: null };
     const started = reducePhase(exited, STATE_ONLY_SIGNALS.spawnRequested);
-    const running = reducePhase(started, { kind: "spawned", pid: 11 });
+    const running = reducePhase(started, spawned(11));
 
     expect(running.phase).toBe("running");
     expect(running.exitCode).toBeNull();
@@ -555,13 +581,13 @@ describe("invariants", () => {
     state = reducePhase(state, { kind: "engine", ready: true });
     expect(state.phase).toBe("idle");
 
-    state = reducePhase(state, { kind: "spawned", pid: SPAWNED_PID });
+    state = reducePhase(state, spawned(SPAWNED_PID));
     expect(state.phase).toBe("idle");
 
     state = reducePhase(state, STATE_ONLY_SIGNALS.spawnRequested);
     expect(state.phase).toBe("starting");
 
-    state = reducePhase(state, { kind: "spawned", pid: SPAWNED_PID });
+    state = reducePhase(state, spawned(SPAWNED_PID));
     expect(state.phase).toBe("running");
     expect(state.pid).toBe(SPAWNED_PID);
   });

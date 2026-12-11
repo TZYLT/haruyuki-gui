@@ -161,7 +161,14 @@ export function signalFromFrame(frame: TerminalFrame): FrameTranslation {
 
       const record = body as Record<string, unknown>;
 
-      if (readId(record, "terminal_id") === undefined) {
+      // The id is read once and carried on the signal. A frame that does not name
+      // a terminal is still refused, exactly as before: an id-less answer cannot
+      // be routed to a panel, and "it is for everyone" is the cross-talk a shared
+      // feed produces. What changed is only that the id which validates now
+      // travels instead of being thrown away one line later.
+      const terminalId = readId(record, "terminal_id");
+
+      if (terminalId === undefined) {
         return { kind: "refused", because: "malformed", wire: frame.t };
       }
 
@@ -173,7 +180,7 @@ export function signalFromFrame(frame: TerminalFrame): FrameTranslation {
         return { kind: "refused", because: "malformed", wire: frame.t };
       }
 
-      return { kind: "signal", signal: { kind: "spawned", pid } };
+      return { kind: "signal", signal: { kind: "spawned", terminalId, pid } };
     }
 
     case "terminal_exited": {
@@ -185,7 +192,9 @@ export function signalFromFrame(frame: TerminalFrame): FrameTranslation {
 
       const record = body as Record<string, unknown>;
 
-      if (readId(record, "terminal_id") === undefined) {
+      const terminalId = readId(record, "terminal_id");
+
+      if (terminalId === undefined) {
         return { kind: "refused", because: "malformed", wire: frame.t };
       }
 
@@ -206,6 +215,7 @@ export function signalFromFrame(frame: TerminalFrame): FrameTranslation {
         kind: "signal",
         signal: {
           kind: "exited",
+          terminalId,
           exitCode,
           error: typeof raw === "string" ? raw : null,
         },

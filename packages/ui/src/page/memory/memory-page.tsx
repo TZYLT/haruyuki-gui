@@ -60,6 +60,7 @@
 import type { ReactElement } from "react";
 
 import { Alert, Button, EmptyState, ErrorState, Skeleton, Tag } from "../../components/index.js";
+import { useLocale } from "../../i18n/index.js";
 import { PageSurface } from "../PageSurface.js";
 import type { MemoryCopyKey, MemoryTranslator, MemoryVersionCopy } from "./copy.js";
 import { resolveMemoryVersionCopy } from "./copy.js";
@@ -842,6 +843,7 @@ export function MemoryPage({ injection }: MemoryPageProps): ReactElement {
   ensureMemoryPageStyles();
 
   const t = injection.t;
+  const locale = useLocale();
   const controller = useMemoryActions(injection);
   const lifecycle = useMemoryLifecycle({
     scope: injection.scope,
@@ -866,7 +868,9 @@ export function MemoryPage({ injection }: MemoryPageProps): ReactElement {
   const block: MemoryBlock = memoryBlockOf(injection.scope, injection.link, injection.readings);
   const graphState = memoryGraphStateOf(injection.readings.list);
   const selectedPath = memoryFileSelectionOf(injection.readings.file);
-  const versionCopy = resolveMemoryVersionCopy(injection.versionCopy);
+  // The version panel's sentences are catalogue keys, so a shell that passes no
+  // `versionCopy` still reads them in its own locale.
+  const versionCopy = resolveMemoryVersionCopy(injection.versionCopy, locale);
   const versions = useMemoryVersions({
     scope: injection.scope,
     path: selectedPath,

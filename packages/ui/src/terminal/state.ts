@@ -18,11 +18,24 @@
  * Which fields this function owns
  *   `phase`, `pid`, `exitCode` and `failureDetail` describe one session and are
  *   written here. `terminalId`, `cwd`, `fontSize` and `searchVisible` come from
- *   the caller and are only copied through: no signal carries them (the terminal
- *   id is allocated once per panel and every reopen reuses it, `cwd` is the
- *   directory the caller chose for the spawn, the other two are view settings).
+ *   the caller and are only copied through: `cwd` is the directory the caller
+ *   chose for the spawn, the last two are view settings, and the terminal id is
+ *   allocated once per panel and reused on every reopen.
+ *
+ *   The two frame signals do name a terminal, though, and that is the one place
+ *   this function compares identity. One feed carries the frames of every open
+ *   terminal, so an exit for one tab reaching another tab's reducer is not a
+ *   hypothetical: without the comparison the second tab would report an end for
+ *   a session that is still running. A signal that names a different terminal is
+ *   ignored exactly like a signal the current phase cannot use -- same object
+ *   back, no repaint.
+ *
  *   An input whose fields contradict its phase is not something this function
- *   produced, so the reducer does not defend against it.
+ *   produced, so the reducer does not defend against it. In particular, a signal
+ *   with no terminal id never arrives: the frame translator refuses a frame that
+ *   does not name one (see `frames.ts`), and that refusal is deliberately
+ *   unchanged -- an id-less frame could not be routed to a panel, and treating it
+ *   as "for everyone" is the cross-talk defect this comparison exists to stop.
  *
  * What the state deliberately cannot say
  *   Engine readiness is not recorded. It is an input to the decision (whether a
@@ -76,8 +89,26 @@ export interface TerminalPanelState {
 /** What the panel can be told. Engine frames, the engine's readiness, and the timer. */
 export type TerminalSignal =
   | { readonly kind: "spawn-requested" }
-  | { readonly kind: "spawned"; readonly pid: number }
-  | { readonly kind: "exited"; readonly exitCode: number; readonly error: string | null }
+  /**
+   * `terminal_spawned` arrived.
+   *
+   * The terminal id travels with the answer so the reducer can tell its own
+   * panel's session from a sibling's; the `pid` is the session it names.
+   */
+  | { readonly kind: "spawned"; readonly terminalId: string; readonly pid: number }
+  /**
+   * `terminal_exited` arrived.
+   *
+   * Both meanings, and the terminal they are about: the reducer branches on
+   * `error` to choose `exited` or `failed`, and on `terminalId` to decide whether
+   * the panel it is reducing for is the one the frame belongs to.
+   */
+  | {
+      readonly kind: "exited";
+      readonly terminalId: string;
+      readonly exitCode: number;
+      readonly error: string | null;
+    }
   | { readonly kind: "engine"; readonly ready: boolean }
   | { readonly kind: "reopen-allowed" }
   /**
@@ -118,10 +149,10 @@ export function reducePhase(state: TerminalPanelState, signal: TerminalSignal): 
       return requestStart(state);
 
     case "spawned":
-      return confirmStart(state, signal.pid);
+      return confirmStart(state, signal.terminalId, signal.pid);
 
     case "exited":
-      return settleSession(state, signal.exitCode, signal.error);
+      return settleSession(state, signal.terminalId, signal.exitCode, signal.error);
 
     case "engine":
       return applyReadiness(state, signal.ready);
@@ -256,10 +287,23 @@ function requestStart(state: TerminalPanelState): TerminalPanelState {
  * `terminal_spawned` arrived: the session exists and has a pid.
  *
  * @param state the current state
+ * @param terminalId the terminal the frame named
  * @param pid the pid the engine reported; stored verbatim, never inferred
  * @returns the running state, or `state` when the answer must be ignored
  */
-function confirmStart(state: TerminalPanelState, pid: number): TerminalPanelState {
+function confirmStart(
+  state: TerminalPanelState,
+  terminalId: string,
+  pid: number,
+): TerminalPanelState {
+  if (state.terminalId !== terminalId) {
+    // Another panel's answer, on the feed every panel shares. `starting` would
+    // otherwise adopt a process this panel never asked for, and `running` would
+    // swap the pid of a live session. Checked before the phase switch because it
+    // is true whatever the phase is.
+    return state;
+  }
+
   switch (state.phase) {
     case "starting":
       return { ...state, phase: "running", pid };
@@ -298,15 +342,26 @@ function confirmStart(state: TerminalPanelState, pid: number): TerminalPanelStat
  * exit code, a failed spawn carries the engine's error text.
  *
  * @param state the current state
+ * @param terminalId the terminal the frame named
  * @param exitCode the reported exit code
  * @param error the engine's text, or null when the shell ended normally
  * @returns the exited or failed state, or `state` when the frame must be ignored
  */
 function settleSession(
   state: TerminalPanelState,
+  terminalId: string,
   exitCode: number,
   error: string | null,
 ): TerminalPanelState {
+  if (state.terminalId !== terminalId) {
+    // The feed is shared, so a sibling terminal's end arrives here too. Acting on
+    // it would move this panel to `exited` with the other session's code, and the
+    // reopen that followed would start a second shell for a terminal that is
+    // still alive. Ignoring is the whole isolation rule; the phase switch below
+    // only answers frames this panel owns.
+    return state;
+  }
+
   switch (state.phase) {
     case "starting":
     case "running": {

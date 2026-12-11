@@ -184,4 +184,23 @@ export const pageMemory = {
   "page.memory.graphPartial": "此图谱并非整个存储：列表被截断，或其中声明的某个链接无法绘制。",
   "page.memory.graphRefusedBody": "以下被引用的路径被打开文件时所用的同一项检查拒绝，因此不绘制：",
   "page.memory.graphMissingBody": "以下引用未指向本次列表中的任何文件，因此不绘制为文件：",
+  // 提交浏览：一次提交为某个文件留下的版本，以及两个版本之间的差异。面板自己要给各
+  // 节、布局选择与两列命名，因为只说“差异”不会告诉读者哪边是哪边。
+  "page.memory.version.historySelect": "读取此版本",
+  "page.memory.version.versionTitle": "版本",
+  "page.memory.version.versionLoading": "正在读取此版本…",
+  "page.memory.version.diffTitle": "提交差异",
+  "page.memory.version.diffLoading": "正在读取该提交的差异…",
+  "page.memory.version.diffFailed": "无法读取该提交的差异。",
+  "page.memory.version.diffEmptyFile": "该提交没有针对此文件的差异。",
+  "page.memory.version.diffEmptyCommit": "该提交的差异为空。",
+  "page.memory.version.diffUnnamedFile": "该提交的差异未涉及此文件，因此没有可显示的内容。",
+  "page.memory.version.diffLayoutLabel": "差异布局",
+  "page.memory.version.diffUnified": "统一视图",
+  "page.memory.version.diffSplit": "并排视图",
+  "page.memory.version.diffRangeLabel": "差异范围",
+  "page.memory.version.diffRangeFile": "此文件",
+  "page.memory.version.diffRangeCommit": "整个提交",
+  "page.memory.version.diffBefore": "更改前",
+  "page.memory.version.diffAfter": "更改后",
 };

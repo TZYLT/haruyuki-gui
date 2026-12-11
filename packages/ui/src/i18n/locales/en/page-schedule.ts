@@ -160,4 +160,18 @@ export const pageSchedule = {
   "page.schedule.runs.openReadOnly":
     "It is a hidden record, so it is read-only: nothing there can be sent or approved.",
   "page.schedule.runs.openFailed": "That run's record could not be opened.",
+  // Why the host could not open a run's record. The page draws the host's answer
+  // as the failure's sentence, so each reason is stated as a sentence rather than
+  // as a code: a record with no agent, a destination that did not open, a record
+  // neither route could read, a read that threw, and a record that belongs to
+  // another agent's read.
+  "page.schedule.runOpen.noAgent":
+    "This run's record names no agent, so the conversation it wrote into cannot be opened.",
+  "page.schedule.runOpen.recordsNotShown":
+    "The settings page did not open at its read-only hidden records.",
+  "page.schedule.runOpen.conversationNotShown": "The conversation page did not open for that run.",
+  "page.schedule.runOpen.missingRecord": "Neither route could read the record this run names.",
+  "page.schedule.runOpen.sendFailed": "The hidden-record read threw instead of answering.",
+  "page.schedule.runOpen.foreignRecord":
+    "Hidden records are read per agent, and this window shows {shown}, so that record was not opened.",
 };

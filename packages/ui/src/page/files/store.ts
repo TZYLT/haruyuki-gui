@@ -46,6 +46,19 @@
  *   notice, when the reader needs both: what was found, and that the folder holds
  *   more than is listed. So `ready` carries `truncated`, and
  *   {@link filesNodeNoticeOf} derives the notice from it.
+ *
+ * Why "no rows" is three states rather than one
+ *   The engine's tree read swallows a directory it cannot open: a folder that was
+ *   refused by the system, that no longer exists, or that the agent may not read
+ *   answers with no rows and no failure, exactly like a folder that holds nothing.
+ *   Drawing all of them as "this folder is empty" tells the reader a fact nobody
+ *   established. So a listing with no rows carries what the source asked of the
+ *   folder's own listing -- {@link FilesTreeHolding} -- and the store keeps the
+ *   three answers apart: `empty` when the folder was asked and holds nothing,
+ *   `unreadable` when it reports entries the tree did not list (and how many),
+ *   and `unknown` when no listing could be asked for. A source that states
+ *   nothing is taken to have read the level completely, which is how a source
+ *   with one route and no separate listing keeps its old behaviour.
  */
 
 /** The two data sources the tree can draw. */
@@ -74,6 +87,23 @@ export interface FilesTreeEntry {
   readonly type: FilesEntryType;
 }
 
+/**
+ * What a source established about a folder whose read listed no rows.
+ *
+ * Only meaningful for an answer with an empty `entries`: a read that returned rows
+ * has shown the reader what the folder holds. The distinction exists because the
+ * engine's tree read answers a directory it could not open the same way it answers
+ * an empty one -- successfully, with no rows -- so the source has to say which of
+ * the two it is, and whether it could ask at all.
+ */
+export type FilesTreeHolding =
+  /** The folder was asked and holds nothing. */
+  | { readonly kind: "empty" }
+  /** The folder reports `known` entries that the read did not list. */
+  | { readonly kind: "unreadable"; readonly known: number }
+  /** Nothing confirmed either way: no listing could be asked for. */
+  | { readonly kind: "unknown" };
+
 /** One level's answer from a source. */
 export interface FilesTreeReading {
   readonly entries: readonly FilesTreeEntry[];
@@ -83,6 +113,14 @@ export interface FilesTreeReading {
   readonly truncated: boolean;
   /** The engine's own count when it reported one. */
   readonly total: number | null;
+  /**
+   * What the folder holds, when this read listed no rows.
+   *
+   * Absent means the source read the level completely and the folder holds
+   * nothing: a source with a single route that cannot ask the folder's listing
+   * makes no stronger claim than the read itself did.
+   */
+  readonly holding?: FilesTreeHolding;
 }
 
 /** Why one level could not be read, as the branch key a surface draws. */
@@ -140,7 +178,12 @@ export type FilesNodeState =
       readonly truncated: boolean;
       readonly total: number | null;
     }
+  /** Read, and nothing was withheld: the folder holds nothing. */
   | { readonly kind: "empty" }
+  /** Read, and the folder reports `known` entries the read did not list. */
+  | { readonly kind: "unreadable"; readonly known: number }
+  /** Read, but nothing confirmed whether the folder holds anything. */
+  | { readonly kind: "unknown" }
   | {
       readonly kind: "permission-denied";
       readonly scope: "os" | "agent";
@@ -153,14 +196,16 @@ export type FilesNodeState =
  * What a directory's state says to the reader, as one closed vocabulary.
  *
  * `none` is "there is nothing to explain": an idle folder draws nothing, and a
- * ready folder with rows draws its rows. The four explanation states are `empty`,
- * `permission-denied`, `truncated` and `failed`; `loading` and `unavailable` are
- * the two facts about the read itself.
+ * ready folder with rows draws its rows. The explanation states are `empty`,
+ * `unreadable`, `unknown`, `permission-denied`, `truncated` and `failed`;
+ * `loading` and `unavailable` are the two facts about the read itself.
  */
 export type FilesNodeNotice =
   | { readonly kind: "none" }
   | { readonly kind: "loading" }
   | { readonly kind: "empty" }
+  | { readonly kind: "unreadable"; readonly known: number }
+  | { readonly kind: "unknown" }
   | { readonly kind: "truncated"; readonly total: number | null }
   | { readonly kind: "permission-denied"; readonly scope: "os" | "agent" }
   | { readonly kind: "failed" }
@@ -306,6 +351,10 @@ export function filesNodeNoticeOf(node: FilesNodeState): FilesNodeNotice {
       return { kind: "loading" };
     case "empty":
       return { kind: "empty" };
+    case "unreadable":
+      return { kind: "unreadable", known: node.known };
+    case "unknown":
+      return { kind: "unknown" };
     case "unavailable":
       return { kind: "unavailable" };
     case "permission-denied":
@@ -323,9 +372,22 @@ export function filesNodeNoticeOf(node: FilesNodeState): FilesNodeNotice {
 
 /** Turn one settled read into the node state it describes. */
 function nodeOfReading(reading: FilesTreeReading): FilesNodeState {
-  // A capped read always stops after at least one entry, so an empty answer is an
-  // empty directory; there is no state in which "truncated" hides a whole level.
-  if (reading.entries.length === 0) return { kind: "empty" };
+  // A capped read always stops after at least one entry, so the held-back case is
+  // never a whole level; what an empty answer means is decided by what the source
+  // asked the folder's listing, not by the rows alone.
+  if (reading.entries.length === 0) {
+    const holding = reading.holding ?? { kind: "empty" };
+
+    switch (holding.kind) {
+      case "empty":
+        return { kind: "empty" };
+      case "unreadable":
+        return { kind: "unreadable", known: holding.known };
+      case "unknown":
+        return { kind: "unknown" };
+    }
+  }
+
   return {
     kind: "ready",
     entries: reading.entries,
@@ -359,7 +421,27 @@ function failureOfNode(node: FilesNodeState): FilesTreeFailure {
     };
   }
   if (node.kind === "unavailable") return { kind: "unavailable", message: null };
+  // A level that answered with nothing to list cannot be walked into: the rows a
+  // reveal would need are exactly what the read did not get, whatever the reason.
   return { kind: "failed", message: node.kind === "failed" ? node.message : null };
+}
+
+/** Whether a level was read but has no rows to draw. */
+function hasNoRows(node: FilesNodeState): boolean {
+  return node.kind === "empty" || node.kind === "unreadable" || node.kind === "unknown";
+}
+
+/**
+ * Whether a level was read, so opening it draws either its rows or its notice.
+ *
+ * A folder that answered with no rows must still open: the notice explaining why
+ * belongs to that folder, and a click that did nothing would be a second silence.
+ *
+ * @param node a directory's state
+ * @returns whether the folder can be opened
+ */
+function isOpenable(node: FilesNodeState): boolean {
+  return node.kind === "ready" || hasNoRows(node);
 }
 
 /**
@@ -473,7 +555,7 @@ export function createFilesTreeStore(options: FilesTreeStoreOptions): FilesTreeS
 
   async function expand(path: string): Promise<void> {
     const node = await ensureLoaded(path);
-    if (node.kind !== "ready" && node.kind !== "empty") return;
+    if (!isOpenable(node)) return;
     if (expanded.includes(path)) return;
     open(path);
     commit();

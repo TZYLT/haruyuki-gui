@@ -96,6 +96,19 @@ export { en } from "./locales/en.js";
 export type { MessageKey } from "./locales/en.js";
 export { zhCN } from "./locales/zh-CN.js";
 
+// React-free, so the main process and the extension host reach the shell-chrome
+// key lists through this entry instead of paying for the provider import.
+export {
+  NOTIFICATION_MESSAGE_KEYS,
+  SCHEDULE_RUN_OPEN_MESSAGE_KEYS,
+  TAKEOVER_MESSAGE_KEYS,
+} from "./host-keys.js";
+export type {
+  NotificationMessageKey,
+  ScheduleRunOpenMessageKey,
+  TakeoverMessageKey,
+} from "./host-keys.js";
+
 export {
   FALLBACK_LOCALE,
   MESSAGE_KEY_PATTERN,

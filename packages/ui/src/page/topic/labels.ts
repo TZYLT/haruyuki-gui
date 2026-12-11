@@ -22,11 +22,11 @@ const AUTHOR_KEYS: Readonly<Record<TopicAuthorView, TopicCopyKey>> = {
 
 /** The sentence that names one agent-wide limitation. */
 const REASON_KEYS: Readonly<Record<TopicDegradationReason, TopicCopyKey>> = {
-  "no-agent-wide-wire": "page.topic.all.reason.noAgentWideWire",
-  "per-conversation-reads": "page.topic.all.reason.perConversationReads",
-  "default-conversation-not-listed": "page.topic.all.reason.defaultConversationNotListed",
-  "visibility-decided-by-host": "page.topic.all.reason.visibilityDecidedByHost",
-  "enumeration-truncated": "page.topic.all.reason.enumerationTruncated",
+  "no-agent-wide-wire": "page.topic.reason.noAgentWideWire",
+  "per-conversation-reads": "page.topic.reason.perConversationReads",
+  "default-conversation-not-listed": "page.topic.reason.defaultConversationNotListed",
+  "visibility-decided-by-host": "page.topic.reason.visibilityDecidedByHost",
+  "enumeration-truncated": "page.topic.reason.enumerationTruncated",
 };
 
 /** The label on one shape's switch button. */

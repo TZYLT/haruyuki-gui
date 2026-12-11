@@ -19,17 +19,17 @@
  * wording" and "the shared catalogue" one statement rather than two that happen
  * to agree today.
  *
- * ## The one documented exception
+ * ## No exception list
  *
- * The topic page's five agent-wide degradation sentences are
- * `page.topic.all.reason.*`, which exceed the catalogue's four-segment key
- * grammar. The catalogue part says so in its own header; those five resolve from
- * the page's English table, and every other topic sentence comes from the
- * catalogue. `TOPIC_CATALOGUE_EXCEPTIONS` names them, so the fallback is one
- * visible list rather than a lookup that silently misses.
+ * The topic page's five agent-wide degradation sentences used to be
+ * `page.topic.all.reason.*`, whose fifth segment was outside the catalogue's
+ * four-segment key grammar; they resolved from the page's English table and a
+ * comment said so. They are now `page.topic.reason.*`, so every sentence the
+ * page draws is a catalogue key and the translator has no exception list to keep
+ * in step with the page.
  *
- * A sentence added to the page's table ahead of its catalogue entry resolves the
- * same way: the page ships an English default for every key it draws, and a
+ * A sentence added to a page's table ahead of its catalogue entry still resolves
+ * the same way: the page ships an English default for every key it draws, and a
  * catalogue that has not grown yet must not blank out a working page.
  */
 
@@ -37,11 +37,7 @@ import { useCallback } from "react";
 
 import { CATALOGUES, useT, type MessageKey } from "../../i18n/index.js";
 import { dreamTranslator, type DreamCopyKey, type DreamTranslate } from "../dream/index.js";
-import {
-  DEFAULT_TOPIC_TRANSLATOR,
-  type TopicCopyKey,
-  type TopicTranslator,
-} from "../topic/index.js";
+import { DEFAULT_TOPIC_TRANSLATOR, type TopicTranslator } from "../topic/index.js";
 
 /**
  * The dream page's own keys, addressed in the shared catalogue.
@@ -167,15 +163,6 @@ function isDreamCataloguePending(key: DreamCopyKey): key is DreamCataloguePendin
   return DREAM_CATALOGUE_PENDING.has(key);
 }
 
-/** The five topic keys the catalogue's key grammar cannot address. */
-const TOPIC_CATALOGUE_EXCEPTIONS: ReadonlySet<TopicCopyKey> = new Set<TopicCopyKey>([
-  "page.topic.all.reason.noAgentWideWire",
-  "page.topic.all.reason.perConversationReads",
-  "page.topic.all.reason.defaultConversationNotListed",
-  "page.topic.all.reason.visibilityDecidedByHost",
-  "page.topic.all.reason.enumerationTruncated",
-]);
-
 /**
  * Build the dream page's translator from the active catalogue.
  *
@@ -219,10 +206,10 @@ function catalogueHas(key: string): boolean {
 /**
  * Build the topic page's translator from the active catalogue.
  *
- * The five degradation sentences fall back to the page's English table, because
- * their keys are outside the catalogue's grammar. Every other key is a catalogue
- * lookup, so the page's chrome follows the host locale like the rest of the
- * frame.
+ * Every sentence the page draws is a catalogue key, so the page's chrome follows
+ * the host locale like the rest of the frame. A key the catalogue has not copied
+ * yet still resolves from the page's own English table, which is the same
+ * fallback the dream page's pending sentences take.
  *
  * @returns a translator that resolves the topic page's sentences
  */
@@ -231,10 +218,6 @@ export function useTopicTranslator(): TopicTranslator {
 
   return useCallback<TopicTranslator>(
     (key, values) => {
-      if (TOPIC_CATALOGUE_EXCEPTIONS.has(key)) {
-        return DEFAULT_TOPIC_TRANSLATOR(key, values);
-      }
-
       // A sentence this page declares ahead of the catalogue resolves from the
       // module's own English table. A page that shipped its defaults and then
       // crashed because the shared catalogue has not grown yet would make adding
@@ -243,8 +226,6 @@ export function useTopicTranslator(): TopicTranslator {
         return DEFAULT_TOPIC_TRANSLATOR(key, values);
       }
 
-      // Every key reaching this branch is a catalogue key; the set above is the
-      // only subset that is not, and it returned already.
       const messageKey = key as MessageKey;
 
       return values === undefined ? t(messageKey) : t(messageKey, values);

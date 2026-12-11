@@ -18,12 +18,19 @@
  *   "the reader is told why the rows are missing" is one decision rather than one
  *   per density.
  *
- * Why the values are plain strings
- *   Every sentence here is a fixed label or a fixed explanation whose data the view
- *   draws in a separate field, which keeps a translation from having to reproduce a
- *   template this module cannot format. The keys follow the catalogue's grammar (a
- *   closed namespace, then lowerCamelCase segments) so they can be copied into the
- *   catalogues without renaming.
+ * Why the values are plain strings, except for one count
+ *   Almost every sentence here is a fixed label or a fixed explanation whose data
+ *   the view draws in a separate field, which keeps a translation from having to
+ *   reproduce a template this module cannot format. The one exception is the
+ *   number a partly readable folder reports: that number is the whole reason the
+ *   sentence exists ("three entries could not be read" is what the reader needs),
+ *   so the sentence carries the catalogue's own `{count}` placeholder and
+ *   {@link fillFilesCopy} fills it. A host hands over the raw template for exactly
+ *   this reason, and the filler is the same substitution the catalogue's runtime
+ *   performs for a single integer, without importing a formatter this module may
+ *   not reach. Every key follows the catalogue's grammar (a closed namespace, then
+ *   lowerCamelCase segments) so it can be copied into the catalogues without
+ *   renaming.
  */
 
 import type { FilesNodeNotice } from "./store.js";
@@ -36,6 +43,10 @@ export const FILES_COPY_KEYS = [
   "page.files.loading",
   "page.files.emptyTitle",
   "page.files.emptyBody",
+  "page.files.unreadableTitle",
+  "page.files.unreadableBody",
+  "page.files.unknownTitle",
+  "page.files.unknownBody",
   "page.files.osPermissionTitle",
   "page.files.osPermissionBody",
   "page.files.agentPermissionTitle",
@@ -63,6 +74,12 @@ export const DEFAULT_FILES_COPY: Readonly<Record<FilesCopyKey, string>> = Object
   "page.files.loading": "Reading this folder…",
   "page.files.emptyTitle": "This folder is empty",
   "page.files.emptyBody": "The folder was read, and it holds no entries.",
+  "page.files.unreadableTitle": "Part of this folder could not be read",
+  "page.files.unreadableBody":
+    "The folder reports {count} entries, but the read returned none of them, so its contents are not shown here.",
+  "page.files.unknownTitle": "No entries to display",
+  "page.files.unknownBody":
+    "This folder was read and returned no entries. This build cannot confirm whether it is empty.",
   "page.files.osPermissionTitle": "The system refused this folder",
   "page.files.osPermissionBody":
     "The operating system denied access to the folder, so its contents cannot be read here.",
@@ -85,8 +102,37 @@ export interface FilesNoticeCopy {
   readonly title: FilesCopyKey;
   /** `null` when the state is stated by its title alone. */
   readonly description: FilesCopyKey | null;
+  /**
+   * The number the description states as `{count}`, or `null` when it states none.
+   *
+   * The view fills it through {@link fillFilesCopy}; keeping it beside the keys
+   * means the one state whose sentence carries a number is also the one place that
+   * says which number, rather than the view reading the state a second time.
+   */
+  readonly count: number | null;
   /** Whether the notice offers the retry the store can act on. */
   readonly retry: boolean;
+}
+
+/**
+ * Fill one sentence's `{name}` placeholders with the values the state carries.
+ *
+ * The catalogue's grammar, applied to a value this module owns: a placeholder with
+ * no value is left as it stands, so a missing count reads as a template rather
+ * than as a sentence with a hole in it. Numbers are written as they are, which is
+ * what a count needs; this module formats no dates, currency or plurals.
+ *
+ * @param pattern the sentence, with or without placeholders
+ * @param values the values to substitute
+ * @returns the sentence with every placeholder that was supplied filled
+ */
+export function fillFilesCopy(
+  pattern: string,
+  values: Readonly<Record<string, string | number>>,
+): string {
+  return pattern.replace(/\{(\w+)\}/g, (placeholder, name: string) =>
+    Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : placeholder,
+  );
 }
 
 /**
@@ -98,17 +144,33 @@ export interface FilesNoticeCopy {
 export function filesNoticeCopyOf(notice: FilesNodeNotice): FilesNoticeCopy | null {
   switch (notice.kind) {
     case "loading":
-      return { title: "page.files.loading", description: null, retry: false };
+      return { title: "page.files.loading", description: null, count: null, retry: false };
     case "empty":
       return {
         title: "page.files.emptyTitle",
         description: "page.files.emptyBody",
+        count: null,
+        retry: false,
+      };
+    case "unreadable":
+      return {
+        title: "page.files.unreadableTitle",
+        description: "page.files.unreadableBody",
+        count: notice.known,
+        retry: false,
+      };
+    case "unknown":
+      return {
+        title: "page.files.unknownTitle",
+        description: "page.files.unknownBody",
+        count: null,
         retry: false,
       };
     case "truncated":
       return {
         title: "page.files.truncatedTitle",
         description: "page.files.truncatedBody",
+        count: null,
         retry: false,
       };
     case "permission-denied":
@@ -116,23 +178,27 @@ export function filesNoticeCopyOf(notice: FilesNodeNotice): FilesNoticeCopy | nu
         ? {
             title: "page.files.osPermissionTitle",
             description: "page.files.osPermissionBody",
+            count: null,
             retry: false,
           }
         : {
             title: "page.files.agentPermissionTitle",
             description: "page.files.agentPermissionBody",
+            count: null,
             retry: false,
           };
     case "failed":
       return {
         title: "page.files.failedTitle",
         description: "page.files.failedBody",
+        count: null,
         retry: true,
       };
     case "unavailable":
       return {
         title: "page.files.unavailableTitle",
         description: "page.files.unavailableBody",
+        count: null,
         retry: false,
       };
     case "none":

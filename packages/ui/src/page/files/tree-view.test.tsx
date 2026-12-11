@@ -149,12 +149,33 @@ describe("initial read", () => {
 
 /* Explanation states ------------------------------------------------------- */
 
-describe("the four explanation states", () => {
+describe("the explanation states", () => {
   it("explains an empty folder", async () => {
     renderTree(() => reading([]));
 
     expect(await screen.findByText("This folder is empty")).toBeDefined();
     expect(screen.getByText("The folder was read, and it holds no entries.")).toBeDefined();
+  });
+
+  it("names the count a partly unreadable folder reports instead of calling it empty", async () => {
+    renderTree(() => reading([], { moreDepth: false, holding: { kind: "unreadable", known: 3 } }));
+
+    expect(await screen.findByText("Part of this folder could not be read")).toBeDefined();
+    expect(
+      screen.getByText(
+        "The folder reports 3 entries, but the read returned none of them, so its contents are not shown here.",
+      ),
+    ).toBeDefined();
+    expect(screen.queryByText("This folder is empty")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("does not claim an unconfirmed folder is empty", async () => {
+    renderTree(() => reading([], { moreDepth: false, holding: { kind: "unknown" } }));
+
+    expect(await screen.findByText("No entries to display")).toBeDefined();
+    expect(screen.queryByText("This folder is empty")).toBeNull();
+    expect(screen.queryByText("The folder was read, and it holds no entries.")).toBeNull();
   });
 
   it("keeps an operating-system refusal apart from an agent refusal", async () => {
@@ -286,6 +307,28 @@ describe("density", () => {
     expect(tree.className).toContain("hz-files-comfortable");
     expect(screen.getByText("Project")).toBeDefined();
     expect(screen.getByText("Memory")).toBeDefined();
+  });
+
+  it("draws the partly unreadable notice at the compact density", async () => {
+    renderTree(() => reading([], { moreDepth: false, holding: { kind: "unreadable", known: 2 } }), {
+      density: "compact",
+    });
+
+    const tree = await screen.findByTestId("files-tree");
+    expect(tree.className).toContain("hz-files-compact");
+    expect(await screen.findByText("Part of this folder could not be read")).toBeDefined();
+    expect(screen.getByText(/The folder reports 2 entries/)).toBeDefined();
+  });
+
+  it("draws the partly unreadable notice at the comfortable density", async () => {
+    renderTree(() => reading([], { moreDepth: false, holding: { kind: "unreadable", known: 2 } }), {
+      density: "comfortable",
+    });
+
+    const tree = await screen.findByTestId("files-tree");
+    expect(tree.className).toContain("hz-files-comfortable");
+    expect(await screen.findByText("Part of this folder could not be read")).toBeDefined();
+    expect(screen.getByText(/The folder reports 2 entries/)).toBeDefined();
   });
 });
 

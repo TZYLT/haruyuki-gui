@@ -125,9 +125,12 @@ export interface TerminalFrameSource {
   /**
    * Register a receiver for the bridge's lifecycle.
    *
-   * Optional because a source may not report readiness at all -- the shipped
-   * bridge has no success callback today, which is why the panel's `engineReady`
-   * is passed in separately.
+   * Optional because a source may not report readiness at all. The shipped
+   * desktop source does: the shell already derives "is this window talking to a
+   * running engine" from the runtime status and the handshake, and hands that
+   * store over as the lifecycle half. A host without one keeps a working panel
+   * that cannot learn the engine left; a host with one gets the disconnected
+   * phase through this same receiver.
    */
   subscribeLifecycle?(listener: (event: TerminalLifecycleEvent) => void): () => void;
 }

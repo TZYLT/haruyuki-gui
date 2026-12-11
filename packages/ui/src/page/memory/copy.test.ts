@@ -14,9 +14,13 @@ import { MESSAGE_KEY_PATTERN } from "../../i18n/index.js";
 
 import {
   DEFAULT_MEMORY_COPY,
+  DEFAULT_MEMORY_VERSION_COPY,
   MEMORY_COPY_KEYS,
+  MEMORY_VERSION_MESSAGE_KEYS,
   createMemoryTranslator,
+  memoryVersionCopyFromCatalogue,
   resolveMemoryCopy,
+  resolveMemoryVersionCopy,
 } from "./copy.js";
 
 describe("memory copy", () => {
@@ -72,5 +76,48 @@ describe("memory copy", () => {
     const t = createMemoryTranslator({ "page.memory.readOnly": "" });
 
     expect(t("page.memory.readOnly")).toBe("");
+  });
+});
+
+describe("memory version copy", () => {
+  it("names a catalogue key for every sentence the panel draws", () => {
+    // Both directions: the mapping must cover the panel's interface (checked by
+    // the type system) and must not name a key the panel never draws.
+    expect(Object.keys(MEMORY_VERSION_MESSAGE_KEYS).sort()).toEqual(
+      Object.keys(DEFAULT_MEMORY_VERSION_COPY).sort(),
+    );
+
+    for (const key of Object.keys(MEMORY_VERSION_MESSAGE_KEYS) as Array<
+      keyof typeof MEMORY_VERSION_MESSAGE_KEYS
+    >) {
+      expect(MEMORY_VERSION_MESSAGE_KEYS[key]).toMatch(MESSAGE_KEY_PATTERN);
+    }
+  });
+
+  it("resolves the panel's sentences in the shell's locale", () => {
+    const english = memoryVersionCopyFromCatalogue("en");
+    const chinese = memoryVersionCopyFromCatalogue("zh-CN");
+
+    for (const name of Object.keys(english) as Array<keyof typeof english>) {
+      expect(english[name].trim().length, `en ${name}`).toBeGreaterThan(0);
+      expect(chinese[name].trim().length, `zh-CN ${name}`).toBeGreaterThan(0);
+    }
+
+    // A Chinese window reads Chinese here; the panel used to draw English in
+    // both shells because no host passed the sentences.
+    expect(chinese.diffSplit).not.toBe(english.diffSplit);
+    expect(chinese.diffRangeCommit).not.toBe(english.diffRangeCommit);
+  });
+
+  it("lets a host's own sentence win over the catalogue's", () => {
+    const copy = resolveMemoryVersionCopy({ versionTitle: "Revision" }, "zh-CN");
+
+    expect(copy.versionTitle).toBe("Revision");
+    // Every sentence a host did not replace still comes from the catalogue.
+    expect(copy.diffTitle).toBe(memoryVersionCopyFromCatalogue("zh-CN").diffTitle);
+  });
+
+  it("falls back to the English defaults when no locale is known", () => {
+    expect(resolveMemoryVersionCopy()).toBe(DEFAULT_MEMORY_VERSION_COPY);
   });
 });

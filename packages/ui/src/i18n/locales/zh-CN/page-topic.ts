@@ -6,9 +6,8 @@
  * 读取后拼装的 agent 范围视图。标记显示的数字是它的写入顺序，不是话题块序号，
  * 文案对此有明确说明。
  *
- * agent 范围「为什么不是一次快照」的说明句声明在 `page.topic.all.reason.*`，
- * 其第五段超出目录固定的键格式；需要翻译它们的宿主应从页面自己的表解析，
- * 而不是从这个目录。
+ * agent 范围「为什么不是一次快照」的说明句声明在 `page.topic.reason.*`：每句对应
+ * 这次读取的一项局限，页面把它们画在基准说明下面。
  *
  * `page.topic.title` 命名该页，`page.topic.notWired` 是构建未接入话题读取时
  * 壳所显示的句子。
@@ -60,6 +59,13 @@ export const pageTopic = {
   "page.topic.all.emptyDescription": "本次读取能看到的会话都没有话题标记。",
   "page.topic.all.baseline":
     "此列表不是一次引擎快照。引擎没有 agent 范围的话题列表，因此它是逐个会话读取后拼装的。",
+  "page.topic.reason.noAgentWideWire": "引擎没有提供按 agent 列出话题的通道。",
+  "page.topic.reason.perConversationReads":
+    "每一行都来自各自的一次读取，因此读一个会话时另一个会话可能已经变化。",
+  "page.topic.reason.defaultConversationNotListed": "隐式默认会话无法枚举，因此它的话题可能缺失。",
+  "page.topic.reason.visibilityDecidedByHost":
+    "可见性由宿主决定：隐藏会话不会被枚举，而本次读取能看见哪些会话由宿主选择。",
+  "page.topic.reason.enumerationTruncated": "会话列表被截断，因此有些会话未被读取。",
   "page.topic.all.unreadableTitle": "无法读取的会话（{count}）",
   "page.topic.all.unreadableRow": "{conversationId}：{message}",
   "page.topic.show.title": "话题预览",

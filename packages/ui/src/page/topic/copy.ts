@@ -2,13 +2,13 @@
  * The sentences this page draws, their English defaults, and the translator that
  * resolves them.
  *
- * ## Why the keys live with the module and the text arrives by injection
+ * ## Why the module keeps the defaults and the text arrives by injection
  *
- * The shared catalogues under `i18n/locales` are owned by the copy package, and
- * this module may not edit them. So it declares the keys it needs, ships an
- * English default for each, and accepts a translator through the page's `t`
- * prop. A host that owns the catalogue resolves these keys to its own locale; a
- * test or a shell that has not wired the catalogue yet gets the defaults.
+ * Every key this page draws is a shared-catalogue message, and the module ships
+ * an English default for each so a locale that has not copied a sentence yet
+ * still draws words. It accepts a translator through the page's `t` prop; a host
+ * that owns the catalogue resolves these keys to its own locale, and a test or a
+ * shell that has not wired the catalogue yet gets the defaults.
  *
  * ## Why the defaults are templates
  *
@@ -94,14 +94,14 @@ export const TOPIC_COPY_DEFAULTS = Object.freeze({
 
   "page.topic.all.baseline":
     "This list is not one engine snapshot. The engine has no agent-wide topic list, so it was assembled by reading one conversation at a time.",
-  "page.topic.all.reason.noAgentWideWire": "The engine exposes no agent-wide list wire for topics.",
-  "page.topic.all.reason.perConversationReads":
+  "page.topic.reason.noAgentWideWire": "The engine exposes no agent-wide list wire for topics.",
+  "page.topic.reason.perConversationReads":
     "Each row came from its own read, so one conversation may have changed while another was read.",
-  "page.topic.all.reason.defaultConversationNotListed":
+  "page.topic.reason.defaultConversationNotListed":
     "The implicit default conversation cannot be enumerated, so its topics may be missing.",
-  "page.topic.all.reason.visibilityDecidedByHost":
+  "page.topic.reason.visibilityDecidedByHost":
     "Visibility is the host's decision: hidden conversations are not enumerated, and the host chooses which conversations this reading may see.",
-  "page.topic.all.reason.enumerationTruncated":
+  "page.topic.reason.enumerationTruncated":
     "The conversation list was truncated, so some conversations were not read.",
   "page.topic.all.unreadableTitle": "Conversations that could not be read ({count})",
   "page.topic.all.unreadableRow": "{conversationId}: {message}",

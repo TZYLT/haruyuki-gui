@@ -8,9 +8,8 @@
  * marker shows is its write order, not a block index, and the copy says so.
  *
  * The agent-wide "why this is not one snapshot" sentences the page can show are
- * declared in `page.topic.all.reason.*`, whose fifth segment is outside the
- * catalogue's frozen key grammar; a host that translates them resolves them
- * from the page's own table rather than from this catalogue.
+ * declared in `page.topic.reason.*`: each is one limitation of that reading, and
+ * the page draws them as a list under the baseline sentence.
  *
  * `page.topic.title` names the page, and `page.topic.notWired` is the sentence
  * a shell shows when no topic reading is wired in the build.
@@ -68,6 +67,15 @@ export const pageTopic = {
     "None of the conversations this reading could see has a topic marker.",
   "page.topic.all.baseline":
     "This list is not one engine snapshot. The engine has no agent-wide topic list, so it was assembled by reading one conversation at a time.",
+  "page.topic.reason.noAgentWideWire": "The engine exposes no agent-wide list wire for topics.",
+  "page.topic.reason.perConversationReads":
+    "Each row came from its own read, so one conversation may have changed while another was read.",
+  "page.topic.reason.defaultConversationNotListed":
+    "The implicit default conversation cannot be enumerated, so its topics may be missing.",
+  "page.topic.reason.visibilityDecidedByHost":
+    "Visibility is the host's decision: hidden conversations are not enumerated, and the host chooses which conversations this reading may see.",
+  "page.topic.reason.enumerationTruncated":
+    "The conversation list was truncated, so some conversations were not read.",
   "page.topic.all.unreadableTitle": "Conversations that could not be read ({count})",
   "page.topic.all.unreadableRow": "{conversationId}: {message}",
   "page.topic.show.title": "Topic preview",

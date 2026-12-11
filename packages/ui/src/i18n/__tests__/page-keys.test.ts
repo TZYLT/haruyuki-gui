@@ -16,10 +16,10 @@
  *   file, a cleared scope names which scope changed, and the widened search
  *   scope is not the narrow one.
  *
- * The agent-wide topic reasons are excluded on purpose: their fifth segment
- * (`page.topic.all.reason.*`) is outside the catalogue's frozen key grammar, so
- * a host resolves them from the page's own table. The exclusion is asserted
- * rather than implied, so the day the grammar grows the test says so.
+ * The agent-wide topic reasons are asserted too: they used to be
+ * `page.topic.all.reason.*`, whose fifth segment was outside the catalogue's
+ * frozen key grammar, and they are now `page.topic.reason.*` like every other
+ * page sentence. No page key is exempt from the grammar any more.
  */
 
 import { describe, expect, it } from "vitest";
@@ -370,6 +370,11 @@ const TOPIC_KEYS = [
   "page.topic.all.emptyTitle",
   "page.topic.all.emptyDescription",
   "page.topic.all.baseline",
+  "page.topic.reason.noAgentWideWire",
+  "page.topic.reason.perConversationReads",
+  "page.topic.reason.defaultConversationNotListed",
+  "page.topic.reason.visibilityDecidedByHost",
+  "page.topic.reason.enumerationTruncated",
   "page.topic.all.unreadableTitle",
   "page.topic.all.unreadableRow",
   "page.topic.show.title",
@@ -402,15 +407,6 @@ const TOPIC_KEYS = [
   "page.topic.mark.unavailable",
   "page.topic.mark.readOnly",
 ] as const satisfies readonly MessageKey[];
-
-/** The topics body's key table entries the catalogue's grammar cannot hold. */
-const TOPIC_AGENT_WIDE_REASONS = [
-  "page.topic.all.reason.noAgentWideWire",
-  "page.topic.all.reason.perConversationReads",
-  "page.topic.all.reason.defaultConversationNotListed",
-  "page.topic.all.reason.visibilityDecidedByHost",
-  "page.topic.all.reason.enumerationTruncated",
-] as const;
 
 /** The dream body's keys, named after its own table's relative groups. */
 const DREAM_KEYS = [
@@ -563,15 +559,6 @@ describe("page copy in the shared catalogue", () => {
       expect(key.startsWith("page."), `${key} is outside the page namespace`).toBe(true);
       expect(MESSAGE_KEY_PATTERN.test(key), `${key} does not match the key pattern`).toBe(true);
       expect(key.split(".").length).toBeLessThanOrEqual(4);
-    }
-  });
-
-  it("leaves the five-segment agent-wide reasons to the page's own table", () => {
-    for (const key of TOPIC_AGENT_WIDE_REASONS) {
-      expect(key.split(".").length).toBe(5);
-      expect(MESSAGE_KEY_PATTERN.test(key)).toBe(false);
-      expect(Object.prototype.hasOwnProperty.call(en, key)).toBe(false);
-      expect(Object.prototype.hasOwnProperty.call(zhCN, key)).toBe(false);
     }
   });
 });

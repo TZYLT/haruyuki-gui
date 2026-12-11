@@ -146,4 +146,14 @@ export const pageSchedule = {
   "page.schedule.runs.openSucceeded": "已打开该次运行的记录。",
   "page.schedule.runs.openReadOnly": "该记录为隐藏记录，因此是只读的：其中内容无法发送或审批。",
   "page.schedule.runs.openFailed": "无法打开该次运行的记录。",
+  // 宿主为什么打不开某次运行的记录。页面把宿主的答复当作失败的句子来画，因此每种原因
+  // 写成一句，而不是一个代码：没有智能体的记录、未打开的落点、两条路径都读不了的记录、
+  // 抛出错误的读取，以及属于另一个智能体读取范围的记录。
+  "page.schedule.runOpen.noAgent": "该运行的记录未指明智能体，因此无法打开它写入的会话。",
+  "page.schedule.runOpen.recordsNotShown": "设置页未打开到其只读的隐藏记录。",
+  "page.schedule.runOpen.conversationNotShown": "该运行的会话页未能打开。",
+  "page.schedule.runOpen.missingRecord": "两条路径都无法读取该运行所指的记录。",
+  "page.schedule.runOpen.sendFailed": "读取隐藏记录时抛出错误，未给出答复。",
+  "page.schedule.runOpen.foreignRecord":
+    "隐藏记录按智能体分别读取，而此窗口当前显示 {shown}，因此未打开该记录。",
 };

@@ -28,6 +28,8 @@
  *   `a11y.action`
  * - `about` - `common.about`, `common.diagnostics`
  * - `component` - `component.*`
+ * - `notifications` - `common.notifications`
+ * - `takeover` - `common.takeover`
  * - `page-conversation` - `page.conversation`, `page.message`, `page.composer`
  * - `page-compaction` - `page.compaction`
  * - `page-context` - `page.context`
@@ -55,6 +57,8 @@ import type { LocaleMessages } from "../types.js";
 import { common } from "./en/common.js";
 import { about } from "./en/about.js";
 import { component } from "./en/component.js";
+import { notifications } from "./en/notifications.js";
+import { takeover } from "./en/takeover.js";
 import { pageConversation } from "./en/page-conversation.js";
 import { pageCompaction } from "./en/page-compaction.js";
 import { pageContext } from "./en/page-context.js";
@@ -78,6 +82,8 @@ export const en = {
   ...common,
   ...about,
   ...component,
+  ...notifications,
+  ...takeover,
   ...pageConversation,
   ...pageCompaction,
   ...pageContext,

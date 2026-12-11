@@ -121,7 +121,7 @@ describe("a frame becomes a phase change", () => {
 
     feed.accept(exited(0));
 
-    expect(signals).toEqual([{ kind: "exited", exitCode: 0, error: null }]);
+    expect(signals).toEqual([{ kind: "exited", terminalId: "t-1", exitCode: 0, error: null }]);
     expect(signals[0]?.kind).toBe("exited");
   });
 });
@@ -245,8 +245,13 @@ describe("sequences", () => {
     createTerminalFeed({ receive: (s) => clean.push(s) }).accept(exited(0));
     createTerminalFeed({ receive: (s) => failed.push(s) }).accept(exited(1, "spawn ENOENT"));
 
-    expect(clean[0]).toEqual({ kind: "exited", exitCode: 0, error: null });
-    expect(failed[0]).toEqual({ kind: "exited", exitCode: 1, error: "spawn ENOENT" });
+    expect(clean[0]).toEqual({ kind: "exited", terminalId: "t-1", exitCode: 0, error: null });
+    expect(failed[0]).toEqual({
+      kind: "exited",
+      terminalId: "t-1",
+      exitCode: 1,
+      error: "spawn ENOENT",
+    });
   });
 
   it("forwards a spawned frame that lost its race, because ordering is the reducer's job", () => {
@@ -345,7 +350,7 @@ describe("connecting a source to the reducer", () => {
 
     expect(seen).toEqual([
       { kind: "engine", ready: true },
-      { kind: "exited", exitCode: 0, error: null },
+      { kind: "exited", terminalId: "t-1", exitCode: 0, error: null },
     ]);
   });
 

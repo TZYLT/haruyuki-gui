@@ -21,11 +21,11 @@
  *   from being walked on mount.
  *
  * Why the explanation lives inside the folder's group
- *   Empty, permission, truncated and failed all describe one folder. Drawing them
- *   as a row would make them look like entries, and drawing one notice at the top
- *   of the tree would attach a folder's state to the whole tree. Inside the group
- *   the notice belongs to exactly the folder the reader just opened, and the retry
- *   control it may carry retries that folder.
+ *   Empty, partly readable, unconfirmed, permission, truncated and failed all
+ *   describe one folder. Drawing them as a row would make them look like entries,
+ *   and drawing one notice at the top of the tree would attach a folder's state to
+ *   the whole tree. Inside the group the notice belongs to exactly the folder the
+ *   reader just opened, and the retry control it may carry retries that folder.
  *
  * Accessibility
  *   The list is a `tree`, every row a `treeitem` with its level, and a folder
@@ -37,7 +37,12 @@
 
 import { useEffect, type ReactElement, type ReactNode } from "react";
 
-import { createFilesTranslator, filesNoticeCopyOf, type FilesTranslator } from "./copy.js";
+import {
+  createFilesTranslator,
+  fillFilesCopy,
+  filesNoticeCopyOf,
+  type FilesTranslator,
+} from "./copy.js";
 import {
   FILES_SOURCE_IDS,
   FILES_TREE_ROOT,
@@ -132,9 +137,20 @@ function renderContents(
   level: number,
 ): ReactNode {
   const node = filesNodeOf(state, directory);
-  const copy = filesNoticeCopyOf(filesNodeNoticeOf(node));
+  const notice = filesNodeNoticeOf(node);
+  const copy = filesNoticeCopyOf(notice);
 
-  const notice =
+  // A notice that states a number says which: the count comes from the state, and
+  // the sentence's placeholder is the catalogue's own grammar.
+  const description =
+    copy === null || copy.description === null
+      ? null
+      : fillFilesCopy(
+          translate(copy.description),
+          copy.count === null ? {} : { count: copy.count },
+        );
+
+  const block =
     copy === null ? null : (
       <div
         className="hz-files-notice"
@@ -142,9 +158,7 @@ function renderContents(
         data-testid={`files-notice-${directory === FILES_TREE_ROOT ? "root" : directory}`}
       >
         <p className="hz-files-notice-title">{translate(copy.title)}</p>
-        {copy.description === null ? null : (
-          <p className="hz-files-notice-body">{translate(copy.description)}</p>
-        )}
+        {description === null ? null : <p className="hz-files-notice-body">{description}</p>}
         {copy.retry ? (
           <button
             type="button"
@@ -167,7 +181,7 @@ function renderContents(
 
   return (
     <>
-      {notice}
+      {block}
       {rows}
     </>
   );

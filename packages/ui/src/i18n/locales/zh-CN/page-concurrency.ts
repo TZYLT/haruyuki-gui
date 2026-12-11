@@ -35,6 +35,11 @@ export const pageConcurrency = {
   "page.concurrency.subagents.emptyTitle": "没有子代理运行",
   "page.concurrency.subagents.emptyBody": "被委派的任务在运行期间及结束后会显示在此。",
   "page.concurrency.subagents.errorTitle": "无法读取子代理运行",
+  // 运行状态的四种取值，每项一个词，读起来是状态而不是句子；四种状态互不借用措辞。
+  "page.concurrency.subagents.pending": "待处理",
+  "page.concurrency.subagents.running": "运行中",
+  "page.concurrency.subagents.completed": "已完成",
+  "page.concurrency.subagents.error": "失败",
   "page.concurrency.subagents.tokens": "{count} 个 token",
   "page.concurrency.subagents.tokensUnknown": "未报告 token 数",
   "page.concurrency.subagents.duration": "{seconds} 秒",

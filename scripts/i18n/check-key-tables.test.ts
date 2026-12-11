@@ -134,6 +134,7 @@ describe("i18n gate: registered page key tables", () => {
         "page.search.dateClear",
         "page.schedule.action.load",
         "page.memory.filesTitle",
+        "page.memory.version.versionTitle",
         "page.topic.modeLabel",
         "page.dream.status.heading",
       ],
@@ -146,9 +147,16 @@ describe("i18n gate: registered page key tables", () => {
         "packages/ui/src/page/schedule/copy.ts": propertyTable("SCHEDULE_PAGE_COPY", [
           "page.schedule.action.load",
         ]),
-        "packages/ui/src/page/memory/copy.ts": keyArray("MEMORY_COPY_KEYS", [
-          "page.memory.filesTitle",
-        ]),
+        // The memory body registers twice: the page's own keys as array
+        // elements, and the version panel's sentences as a name-to-key mapping.
+        "packages/ui/src/page/memory/copy.ts": [
+          keyArray("MEMORY_COPY_KEYS", ["page.memory.filesTitle"]),
+          "",
+          searchTable(
+            [["versionTitle", "page.memory.version.versionTitle"]],
+            "MEMORY_VERSION_MESSAGE_KEYS",
+          ),
+        ].join("\n"),
         "packages/ui/src/page/topic/copy.ts": propertyTable("TOPIC_COPY_DEFAULTS", [
           "page.topic.modeLabel",
         ]),

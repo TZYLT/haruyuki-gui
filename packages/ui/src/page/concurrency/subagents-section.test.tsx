@@ -106,8 +106,8 @@ describe("a run row carries its status and its real figures", () => {
 
     expect(rows.map((row) => row.getAttribute("data-subagent-id"))).toEqual(["sub-1", "sub-2"]);
     expect(rows.map((row) => row.getAttribute("data-depth"))).toEqual(["0", "1"]);
-    expect(rows[0]?.textContent).toContain(copy("page.concurrency.subagents.status.pending"));
-    expect(rows[1]?.textContent).toContain(copy("page.concurrency.subagents.status.completed"));
+    expect(rows[0]?.textContent).toContain(copy("page.concurrency.subagents.pending"));
+    expect(rows[1]?.textContent).toContain(copy("page.concurrency.subagents.completed"));
     expect(screen.getAllByTestId("subagent-status")[0]?.getAttribute("data-tone")).toBe("neutral");
     expect(screen.getAllByTestId("subagent-status")[1]?.getAttribute("data-tone")).toBe("success");
   });

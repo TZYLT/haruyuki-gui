@@ -20,6 +20,13 @@ export const pageFiles = {
   "page.files.loading": "正在读取此文件夹…",
   "page.files.emptyTitle": "此文件夹为空",
   "page.files.emptyBody": "文件夹已读取，其中没有任何条目。",
+  // 读取结果与文件夹自己报出的条目数矛盾，以及读取结果让当前构建无法区分「空」与
+  // 「什么都没返回」。前者带上数量，因为数量正是画出这句话的原因。
+  "page.files.unreadableTitle": "此文件夹的一部分无法读取",
+  "page.files.unreadableBody":
+    "该文件夹报告有 {count} 个条目，但本次读取没有返回其中任何一个，因此这里不显示其内容。",
+  "page.files.unknownTitle": "没有可显示的条目",
+  "page.files.unknownBody": "已读取该文件夹，返回的条目为空。当前构建无法确认它是否为空。",
   "page.files.osPermissionTitle": "系统拒绝访问此文件夹",
   "page.files.osPermissionBody": "操作系统拒绝访问该文件夹，因此无法在此读取其内容。",
   "page.files.agentPermissionTitle": "此 Agent 不能读取此文件夹",

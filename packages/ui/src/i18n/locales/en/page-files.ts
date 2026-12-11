@@ -23,6 +23,15 @@ export const pageFiles = {
   "page.files.loading": "Reading this folder…",
   "page.files.emptyTitle": "This folder is empty",
   "page.files.emptyBody": "The folder was read, and it holds no entries.",
+  // A read that contradicts the folder's own entry count, and a read whose answer
+  // does not let this build tell "empty" from "nothing returned". The first
+  // carries the count because the count is the whole reason it is drawn.
+  "page.files.unreadableTitle": "Part of this folder could not be read",
+  "page.files.unreadableBody":
+    "The folder reports {count} entries, but the read returned none of them, so its contents are not shown here.",
+  "page.files.unknownTitle": "No entries to display",
+  "page.files.unknownBody":
+    "This folder was read and returned no entries. This build cannot confirm whether it is empty.",
   "page.files.osPermissionTitle": "The system refused this folder",
   "page.files.osPermissionBody":
     "The operating system denied access to the folder, so its contents cannot be read here.",

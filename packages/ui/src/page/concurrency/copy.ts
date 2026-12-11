@@ -2,20 +2,21 @@
  * The sentences the concurrent-work page draws, their English defaults, and the
  * translator that resolves them.
  *
- * The shared catalogues under `i18n/locales` are owned by the copy package and
- * this module may not edit them, so the page declares the keys it needs and
- * ships one English default per key. A host that owns the catalogue resolves
- * these keys to its own locale; a host that has not wired the catalogue yet gets
- * the defaults, which is the same arrangement the topic and dream pages use.
+ * Every key this page draws is a catalogue message, and the module ships one
+ * English default per key so a host whose locale has not copied a sentence yet
+ * still draws words instead of a hole. A host that owns the catalogue resolves
+ * these keys to its own locale; a host that has not wired the catalogue gets the
+ * defaults, which is the same arrangement the topic and dream pages use.
  *
  * The defaults are templates with `{name}` placeholders so a sentence can carry
  * a count or an excerpt and a translation can reorder it. Substitution is
  * literal: a value is inserted verbatim, and a placeholder with no supplied
  * value stays visible instead of quietly emptying the sentence.
  *
- * Every key stays inside the catalogue's grammar -- a `page.` prefix and four
- * lowerCamelCase segments -- so a catalogue entry can be added later without
- * renaming anything here.
+ * Every key stays inside the catalogue's grammar -- a `page.` prefix and at most
+ * three lowerCamelCase segments -- which is why the four run states are
+ * `page.concurrency.subagents.pending` rather than carrying a separate `status`
+ * segment: that spelling would have five segments and no catalogue could hold it.
  */
 
 /** The English defaults, one per key this page draws. Frozen so no caller edits them. */
@@ -46,10 +47,13 @@ export const CONCURRENCY_COPY_DEFAULTS = Object.freeze({
   "page.concurrency.subagents.emptyBody":
     "A delegated task appears here while it works and after it ends.",
   "page.concurrency.subagents.errorTitle": "The subagent runs could not be read",
-  "page.concurrency.subagents.status.pending": "Pending",
-  "page.concurrency.subagents.status.running": "Running",
-  "page.concurrency.subagents.status.completed": "Completed",
-  "page.concurrency.subagents.status.error": "Failed",
+  // The four states a run can be in. The catalogue grammar has room for two to
+  // four segments after the namespace, so the `status` segment the older
+  // spelling carried is gone: `page.concurrency.subagents.pending` is the key.
+  "page.concurrency.subagents.pending": "Pending",
+  "page.concurrency.subagents.running": "Running",
+  "page.concurrency.subagents.completed": "Completed",
+  "page.concurrency.subagents.error": "Failed",
   "page.concurrency.subagents.tokens": "{count} tokens",
   "page.concurrency.subagents.tokensUnknown": "tokens not reported",
   "page.concurrency.subagents.duration": "{seconds} s",

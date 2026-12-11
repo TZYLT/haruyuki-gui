@@ -41,6 +41,13 @@ export const pageConcurrency = {
   "page.concurrency.subagents.emptyBody":
     "A delegated task appears here while it works and after it ends.",
   "page.concurrency.subagents.errorTitle": "The subagent runs could not be read",
+  // The four states a run can be in. Each is one word so the row's status column
+  // reads as a state rather than a sentence, and no state borrows another's word:
+  // a completed run is not a running one, and a failed run is not merely over.
+  "page.concurrency.subagents.pending": "Pending",
+  "page.concurrency.subagents.running": "Running",
+  "page.concurrency.subagents.completed": "Completed",
+  "page.concurrency.subagents.error": "Failed",
   "page.concurrency.subagents.tokens": "{count} tokens",
   "page.concurrency.subagents.tokensUnknown": "tokens not reported",
   "page.concurrency.subagents.duration": "{seconds} s",

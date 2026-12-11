@@ -4,12 +4,16 @@
  *
  * ## Why the keys live here and the text arrives through `t`
  *
- * The shared catalogues under `i18n/locales` are owned by the copy package, and
- * this module may not edit them. So it declares the keys it needs, ships an
- * English default for each one, and takes a translator through the injection.
- * A host that owns the catalogue resolves these keys to its own locale and
- * passes the result in; a test or a shell that has not wired the catalogue yet
- * builds one with {@link createMemoryTranslator} and gets the defaults.
+ * The body declares the catalogue keys it needs, ships an English default for
+ * each one, and takes a translator through the injection. A host that owns the
+ * catalogue resolves these keys to its own locale and passes the result in; a
+ * test or a shell that has not wired the catalogue yet builds one with
+ * {@link createMemoryTranslator} and gets the defaults.
+ *
+ * The version panel is the one part of the page that names its sentences rather
+ * than addressing keys, because a host may replace a single sentence by name.
+ * Its catalogue keys are listed in {@link MEMORY_VERSION_MESSAGE_KEYS}, so the
+ * panel resolves in the shell's locale without the shell passing anything.
  *
  * The keys follow the catalogue's own grammar (a closed namespace, then two to
  * four lowerCamelCase segments) so they can be copied into `en` and `zh-CN`
@@ -32,6 +36,8 @@
  * wording; freezing makes that a failed write in strict mode instead of a
  * mystery on another screen.
  */
+
+import { CATALOGUES, type Locale, type MessageKey } from "../../i18n/core.js";
 
 /** Every key this module needs from the copy package, in catalogue order. */
 export const MEMORY_COPY_KEYS = [
@@ -440,19 +446,16 @@ export function createMemoryTranslator(overrides?: MemoryCopyOverrides): MemoryT
 /**
  * The sentences the version panel draws, as named strings rather than keys.
  *
- * ## Why these are not catalogue keys yet
+ * The words live in the shared catalogue, one key per sentence, and
+ * {@link MEMORY_VERSION_MESSAGE_KEYS} is the mapping from a name to its key.
+ * The panel's interface stays name-based because a host may replace one sentence
+ * (a test passes two) without owning the whole table, and because the page draws
+ * the map as resolved strings rather than formatting keys itself.
  *
- * Every other sentence on this page is a key the shared catalogue owns, and the
- * page asks for it through the translator a shell injects. A translator is typed
- * by the catalogue, so a key the catalogue does not carry could not be requested
- * through it without making the shell's own translator unsound -- and this
- * module may not add keys to the catalogue.
- *
- * The sentences therefore travel the same way the rest of the page's copy does,
- * defaults included and a caller's overrides merged over them, but they arrive
- * as resolved strings. A host that localises them passes the sentences it
- * resolved; a host that has not wired them gets the English defaults here. Once
- * the catalogue owns these keys, this interface is what a host stops passing.
+ * A shell that passes nothing gets the catalogue's sentences for its locale
+ * ({@link memoryVersionCopyFromCatalogue}); a host that passes overrides gets
+ * them merged over that catalogue. The English defaults below are the last
+ * fallback for a catalogue that has not copied a sentence yet.
  *
  * The version's content reuses the file reader's own sentences (`fileEmpty`,
  * `fileMissing`, `fileFailed`): a version is the same file read at another ref,
@@ -522,15 +525,81 @@ export const DEFAULT_MEMORY_VERSION_COPY: MemoryVersionCopy = Object.freeze({
 });
 
 /**
+ * The catalogue key that owns each version-panel sentence.
+ *
+ * The panel's own interface names its sentences (`versionTitle`, `diffBefore`)
+ * and a host may replace any of them by name, so the words have two addresses.
+ * This table is the one place that says which catalogue key corresponds to which
+ * name; `satisfies` is checked in both directions, so a sentence the catalogue
+ * does not carry is a compile error and a catalogue key the panel never draws is
+ * an excess property.
+ */
+export const MEMORY_VERSION_MESSAGE_KEYS = {
+  historySelect: "page.memory.version.historySelect",
+  versionTitle: "page.memory.version.versionTitle",
+  versionLoading: "page.memory.version.versionLoading",
+  diffTitle: "page.memory.version.diffTitle",
+  diffLoading: "page.memory.version.diffLoading",
+  diffFailed: "page.memory.version.diffFailed",
+  diffEmptyFile: "page.memory.version.diffEmptyFile",
+  diffEmptyCommit: "page.memory.version.diffEmptyCommit",
+  diffUnnamedFile: "page.memory.version.diffUnnamedFile",
+  diffLayoutLabel: "page.memory.version.diffLayoutLabel",
+  diffUnified: "page.memory.version.diffUnified",
+  diffSplit: "page.memory.version.diffSplit",
+  diffRangeLabel: "page.memory.version.diffRangeLabel",
+  diffRangeFile: "page.memory.version.diffRangeFile",
+  diffRangeCommit: "page.memory.version.diffRangeCommit",
+  diffBefore: "page.memory.version.diffBefore",
+  diffAfter: "page.memory.version.diffAfter",
+} as const satisfies Record<keyof MemoryVersionCopy, MessageKey>;
+
+/** One version-panel sentence name, as {@link MEMORY_VERSION_MESSAGE_KEYS} keys it. */
+export type MemoryVersionMessageName = keyof typeof MEMORY_VERSION_MESSAGE_KEYS;
+
+/**
+ * Resolve the version panel's sentences from one catalogue.
+ *
+ * The catalogue owns the words, so a shell that passes no `versionCopy` still
+ * gets its own language: the page asks this function for the active locale and
+ * merges any host overrides over the result. A key the locale has not copied
+ * falls back to English, and a key English has not copied either falls back to
+ * the frozen defaults, so a catalogue that lags one release behind cannot blank
+ * a working panel.
+ *
+ * @param locale the active locale
+ * @returns a frozen complete sentence map
+ */
+export function memoryVersionCopyFromCatalogue(locale: Locale): MemoryVersionCopy {
+  const messages = CATALOGUES[locale] as Readonly<Record<string, string | undefined>>;
+  const english = CATALOGUES.en as Readonly<Record<string, string | undefined>>;
+  const resolved = {} as Record<MemoryVersionMessageName, string>;
+
+  for (const name of Object.keys(MEMORY_VERSION_MESSAGE_KEYS) as MemoryVersionMessageName[]) {
+    const key = MEMORY_VERSION_MESSAGE_KEYS[name];
+
+    resolved[name] = messages[key] ?? english[key] ?? DEFAULT_MEMORY_VERSION_COPY[name];
+  }
+
+  return Object.freeze(resolved) as MemoryVersionCopy;
+}
+
+/**
  * Merge a caller's version sentences over the defaults.
  *
  * @param overrides sentences to replace, or `undefined` for the defaults
+ * @param locale the active locale, when the caller has one; omitted means the
+ *   module's English defaults
  * @returns a frozen complete sentence map
  */
 export function resolveMemoryVersionCopy(
   overrides?: MemoryVersionCopyOverrides,
+  locale?: Locale,
 ): MemoryVersionCopy {
-  if (overrides === undefined) return DEFAULT_MEMORY_VERSION_COPY;
+  const defaults =
+    locale === undefined ? DEFAULT_MEMORY_VERSION_COPY : memoryVersionCopyFromCatalogue(locale);
 
-  return Object.freeze({ ...DEFAULT_MEMORY_VERSION_COPY, ...overrides });
+  if (overrides === undefined) return defaults;
+
+  return Object.freeze({ ...defaults, ...overrides });
 }

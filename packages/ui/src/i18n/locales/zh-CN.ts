@@ -19,6 +19,8 @@ import type { LocaleMessages } from "../types.js";
 import { common } from "./zh-CN/common.js";
 import { about } from "./zh-CN/about.js";
 import { component } from "./zh-CN/component.js";
+import { notifications } from "./zh-CN/notifications.js";
+import { takeover } from "./zh-CN/takeover.js";
 import { pageConversation } from "./zh-CN/page-conversation.js";
 import { pageCompaction } from "./zh-CN/page-compaction.js";
 import { pageContext } from "./zh-CN/page-context.js";
@@ -42,6 +44,8 @@ export const zhCN = {
   ...common,
   ...about,
   ...component,
+  ...notifications,
+  ...takeover,
   ...pageConversation,
   ...pageCompaction,
   ...pageContext,

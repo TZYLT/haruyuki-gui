@@ -84,7 +84,15 @@ describe("terminal_spawned", () => {
       signalFromFrame(frame("terminal_spawned", { terminal_id: "t-1", pid: 4242 })),
     );
 
-    expect(signal).toEqual({ kind: "spawned", pid: 4242 });
+    expect(signal).toEqual({ kind: "spawned", terminalId: "t-1", pid: 4242 });
+  });
+
+  it("carries the terminal id, because one feed delivers every open terminal's frames", () => {
+    const signal = signalOf(
+      signalFromFrame(frame("terminal_spawned", { terminal_id: "terminal-b", pid: 77 })),
+    );
+
+    expect(signal).toEqual({ kind: "spawned", terminalId: "terminal-b", pid: 77 });
   });
 
   it("reports pid 0 rather than treating it as missing, because zero is a value a plugin may return", () => {
@@ -94,7 +102,7 @@ describe("terminal_spawned", () => {
       signalFromFrame(frame("terminal_spawned", { terminal_id: "t-1", pid: 0 })),
     );
 
-    expect(signal).toEqual({ kind: "spawned", pid: 0 });
+    expect(signal).toEqual({ kind: "spawned", terminalId: "t-1", pid: 0 });
   });
 
   it("refuses a frame with no pid, because a fabricated pid is a panel claiming a process it cannot see", () => {
@@ -134,7 +142,19 @@ describe("terminal_exited", () => {
       signalFromFrame(frame("terminal_exited", { terminal_id: "t-1", exitCode: 0 })),
     );
 
-    expect(signal).toEqual({ kind: "exited", exitCode: 0, error: null });
+    expect(signal).toEqual({ kind: "exited", terminalId: "t-1", exitCode: 0, error: null });
+  });
+
+  it("carries the terminal id, because one feed delivers every open terminal's frames", () => {
+    // The id was validated and thrown away before this: the panel could not tell
+    // its own exit from a sibling's, so one terminal's end moved another's phase.
+    const signal = signalOf(
+      signalFromFrame(
+        frame("terminal_exited", { terminal_id: "terminal-b", exitCode: 3, error: null }),
+      ),
+    );
+
+    expect(signal).toEqual({ kind: "exited", terminalId: "terminal-b", exitCode: 3, error: null });
   });
 
   it("carries a non-zero code as an ordinary exit, because not every non-zero code is a spawn failure", () => {
@@ -145,7 +165,7 @@ describe("terminal_exited", () => {
       signalFromFrame(frame("terminal_exited", { terminal_id: "t-1", exitCode: 127 })),
     );
 
-    expect(signal).toEqual({ kind: "exited", exitCode: 127, error: null });
+    expect(signal).toEqual({ kind: "exited", terminalId: "t-1", exitCode: 127, error: null });
   });
 
   it("carries the engine's error verbatim, because that text is the only clue a user gets", () => {
@@ -159,7 +179,12 @@ describe("terminal_exited", () => {
       ),
     );
 
-    expect(signal).toEqual({ kind: "exited", exitCode: 1, error: "spawn pty ENOENT" });
+    expect(signal).toEqual({
+      kind: "exited",
+      terminalId: "t-1",
+      exitCode: 1,
+      error: "spawn pty ENOENT",
+    });
   });
 
   it("keeps an empty error as present, because 'it said nothing' is not 'it did not speak'", () => {
@@ -169,7 +194,7 @@ describe("terminal_exited", () => {
       signalFromFrame(frame("terminal_exited", { terminal_id: "t-1", exitCode: 1, error: "" })),
     );
 
-    expect(signal).toEqual({ kind: "exited", exitCode: 1, error: "" });
+    expect(signal).toEqual({ kind: "exited", terminalId: "t-1", exitCode: 1, error: "" });
   });
 
   it("does not decide which meaning it is, because the decision already has one owner", () => {
@@ -198,7 +223,7 @@ describe("terminal_exited", () => {
       signalFromFrame(frame("terminal_exited", { terminal_id: "t-1", exitCode: 1, error: 500 })),
     );
 
-    expect(signal).toEqual({ kind: "exited", exitCode: 1, error: null });
+    expect(signal).toEqual({ kind: "exited", terminalId: "t-1", exitCode: 1, error: null });
   });
 });
 

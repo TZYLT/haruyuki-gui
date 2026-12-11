@@ -82,6 +82,13 @@ const KEY_TABLE_SOURCES = [
     shape: "elements",
     tables: ["MEMORY_COPY_KEYS"],
   },
+  // The memory page's commit browser keys its own sentences by name; the values
+  // are the catalogue keys the host resolves, so the same file registers twice.
+  {
+    file: "packages/ui/src/page/memory/copy.ts",
+    shape: "values",
+    tables: ["MEMORY_VERSION_MESSAGE_KEYS"],
+  },
   // The topic body's defaults use the keys as property names.
   {
     file: "packages/ui/src/page/topic/copy.ts",
@@ -156,6 +163,31 @@ const KEY_TABLE_SOURCES = [
     file: "apps/desktop/src/main/supervision/takeover-dialog.ts",
     shape: "properties",
     tables: ["TAKEOVER_DIALOG_COPY_EN"],
+  },
+  // The shell chrome those apps draw -- native notifications, the takeover
+  // dialog's own labels and pre-flight answers, and the reasons a scheduled
+  // run's record cannot be opened -- declares its keys here rather than in the
+  // app modules that draw them, because the app modules are not this gate's
+  // owners. The list is what a host resolves; see the file for why it holds keys
+  // rather than default sentences.
+  {
+    file: "packages/ui/src/i18n/host-keys.ts",
+    shape: "elements",
+    tables: [
+      "NOTIFICATION_MESSAGE_KEYS",
+      "TAKEOVER_MESSAGE_KEYS",
+      "SCHEDULE_RUN_OPEN_MESSAGE_KEYS",
+    ],
+  },
+  // The VS Code notification host now keeps its English fallbacks keyed by the
+  // catalogue's own keys, so the table is a real reference and registering it
+  // means a key it draws but no locale declares is reported here rather than
+  // reaching the reader as a raw id. Its labels are property names for the same
+  // reason the desktop conflict screen's are.
+  {
+    file: "apps/vscode/src/host/notifications.ts",
+    shape: "properties",
+    tables: ["NOTIFICATION_EN"],
   },
 ];
 
