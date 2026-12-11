@@ -24,6 +24,7 @@ import {
   takeoverBlockOf,
   takeoverFieldsOf,
   takeoverPromptOf,
+  takeoverSubjectOf,
   takenOverPromptOf,
   type HomeTakeoverFlowDeps,
   type HomeTakeoverPrompt,
@@ -197,6 +198,70 @@ describe("the conflict question", () => {
 
   it("has no question when nobody holds the home", () => {
     expect(takeoverPromptOf(inspectionOf(null))).toBeNull();
+  });
+});
+
+describe("the takeover subject", () => {
+  it("carries the engine image path and start the claim records", () => {
+    const subject = takeoverSubjectOf(
+      holderOf({
+        engineExePath: "C:\\Users\\example\\Haruyuki\\haruyuki.exe",
+        engineStartedAt: STARTED_AT + 1_500,
+      }),
+    );
+
+    expect(subject).toEqual({
+      hostPid: 1200,
+      enginePid: 4300,
+      startedAt: STARTED_AT,
+      shell: "desktop",
+      engineExePath: "C:\\Users\\example\\Haruyuki\\haruyuki.exe",
+      engineStartedAt: STARTED_AT + 1_500,
+    });
+  });
+
+  it("leaves both facts absent when the claim does not record them", () => {
+    // The installed core may not publish them yet; a subject that invented a
+    // path would answer a question the evidence gate never asked.
+    const subject = takeoverSubjectOf(holderOf());
+
+    expect(subject).toEqual({
+      hostPid: 1200,
+      enginePid: 4300,
+      startedAt: STARTED_AT,
+      shell: "desktop",
+    });
+    expect(subject).not.toHaveProperty("engineExePath");
+    expect(subject).not.toHaveProperty("engineStartedAt");
+  });
+
+  it("drops an unreadable identity instead of forwarding it", () => {
+    const subject = takeoverSubjectOf(
+      holderOf({ engineExePath: "   ", engineStartedAt: Number.NaN }),
+    );
+
+    expect(subject).not.toHaveProperty("engineExePath");
+    expect(subject).not.toHaveProperty("engineStartedAt");
+  });
+
+  it("reaches the stop with the recorded identity", async () => {
+    const run = harness({
+      holder: holderOf({ engineExePath: "/opt/haruyuki/engine.js", engineStartedAt: STARTED_AT }),
+      answers: ["take-over"],
+      confirmations: [true],
+    });
+    const flow = createHomeTakeoverFlow(run.deps);
+
+    await flow.request(HOME);
+
+    expect(run.subjects[0]?.engineExePath).toBe("/opt/haruyuki/engine.js");
+    expect(run.subjects[0]?.engineStartedAt).toBe(STARTED_AT);
+  });
+
+  it("asks nothing about a claim that names no engine, identity or not", () => {
+    const claimed = holderWithoutEngine();
+
+    expect(takeoverSubjectOf({ ...claimed, engineExePath: "/opt/engine.js" })).toBeNull();
   });
 });
 

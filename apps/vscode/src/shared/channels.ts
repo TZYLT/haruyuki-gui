@@ -111,6 +111,17 @@ export const COMMAND_OPEN_PAGE = "haruyuki.openPage";
 export const COMMAND_OPEN_CONVERSATION = "haruyuki.openConversation";
 export const COMMAND_NEW_CONVERSATION = "haruyuki.newConversation";
 export const COMMAND_RECONNECT = "haruyuki.reconnect";
+
+/**
+ * Command that reveals the log a failure notice is talking about.
+ *
+ * Declared in `package.json` `contributes.commands`, like the commands above. It
+ * is the second action on the engine crash and disconnect notices: the notice
+ * names a failure and offers the one recoverable step, and this is the step that
+ * explains a failure that cannot be recovered by trying again.
+ */
+export const COMMAND_OPEN_LOGS = "haruyuki.openLogs";
+
 export const COMMAND_OPEN_CONVERSATION_IN_GROUP = "haruyuki.openConversationInGroup";
 export const COMMAND_RENAME_CONVERSATION = "haruyuki.renameConversation";
 export const COMMAND_FORK_CONVERSATION = "haruyuki.forkConversation";

@@ -9,7 +9,12 @@
  */
 
 import { Engine } from "@haruyuki/core";
-import type { AppServerInfo, MergerChange, ModCommandChannel } from "@haruyuki/core";
+import type {
+  AppServerInfo,
+  HomeLockIdentity,
+  MergerChange,
+  ModCommandChannel,
+} from "@haruyuki/core";
 import { FRAME_PROTOCOL_VERSION } from "@haruyuki/protocol";
 
 import type { VSCodeHostPortProxy } from "../host-port-proxy.js";
@@ -63,6 +68,25 @@ export function handshakeFacts(info: AppServerInfo | null): {
 }
 
 /**
+ * The identity this child records when it claims the engine home.
+ *
+ * `hostPid` names the process that writes the holder record and keeps its
+ * heartbeat fresh, which is this process: `Engine` runs here and its beat timer
+ * runs here. The desktop shell records its own main process for the same reason.
+ * Naming the parent instead would name a process that never beats -- after this
+ * child died the claim would still read as alive, and the window could not
+ * restart its own engine until the whole stale window elapsed.
+ *
+ * Exported so the choice is asserted in a test rather than living only in the
+ * call site.
+ *
+ * @returns the identity handed to the engine's home claim
+ */
+export function engineHomeClaimIdentity(): HomeLockIdentity {
+  return { shell: "vscode", hostPid: process.pid };
+}
+
+/**
  * Start one engine and wire the command service over it.
  *
  * @param init the host's `init`, which names the engine and its directories
@@ -89,10 +113,10 @@ export async function startEngineWiring(
     spawnSpec,
     expectedEngineVersion: init.expectedVersion,
     tokenDir: init.paths.temp,
-    // The engine's host is the extension host that forked this core child, so
-    // its pid is this process's parent: the record names the process that owns
-    // the window and outlives a restarted core child, not this intermediate one.
-    identity: { shell: "vscode", hostPid: process.ppid },
+    // The claim and the beat that keeps it fresh are this process's (see
+    // `engineHomeClaimIdentity`): the record names the process the holder
+    // contract means, not a parent that never beats for it.
+    identity: engineHomeClaimIdentity(),
   });
 
   // The one pool this engine lifetime owns, and the mod route that shares it:

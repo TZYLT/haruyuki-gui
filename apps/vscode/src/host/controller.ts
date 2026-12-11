@@ -595,7 +595,13 @@ export function createController(options: ControllerOptions): WorkspaceControlle
           takenOver: (wasServing: boolean) =>
             takeoverFlow.describeTakenOver({
               wasServing,
-              ownHostPid: process.pid,
+              // The claim names the process that wrote it and keeps it fresh,
+              // which is the core child -- not this extension host. Comparing
+              // against the window's own pid would read every claim this window
+              // wrote as somebody else's, and a restarted child as a takeover.
+              // The host keeps the last child's pid for exactly this question,
+              // so a claim a crashed child left behind still reads as ours.
+              ownHostPid: core.pid?.() ?? process.pid,
               home: home.served(),
             }),
         }),

@@ -985,16 +985,15 @@ describe("the controller's home path", () => {
       failure: { kind: "start-failed", detail: "the engine home is already in use" },
     });
 
-    const statuses = posted.filter(
-      (
-        message,
-      ): message is {
-        readonly kind: string;
-        readonly failure?: { readonly homeInUse?: { readonly homeDir: string } };
-      } => typeof message === "object" && message !== null && "kind" in message,
-    );
+    // The claim is a file, so the status that names its holder is posted once that
+    // read settles.
+    await until(() => JSON.stringify(posted).includes('"homeInUse"'));
 
-    expect(statuses.at(-1)?.failure?.homeInUse).toEqual({ homeDir: second });
+    const last = posted.at(-1) as {
+      readonly failure?: { readonly homeInUse?: { readonly homeDir: string } };
+    };
+
+    expect(last.failure?.homeInUse).toEqual({ homeDir: second });
     expect(controller.homePath()).toBe(second);
   });
 });

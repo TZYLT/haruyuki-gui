@@ -22,6 +22,7 @@ import {
   COMMAND_OPEN_SCHEDULE,
   COMMAND_RECONNECT,
 } from "../../shared/channels.js";
+import { COMMAND_TAKE_OVER_HOME } from "../home-takeover-command.js";
 import { COMMAND_OPEN_RELEASE_PAGE, type NotificationWindowLike } from "../notifications.js";
 import type { DreamNotificationScope } from "../notification-sources.js";
 import {
@@ -364,7 +365,7 @@ describe("the five event families reach the reader", () => {
       {
         level: "warn",
         message: "The Haruyuki engine stopped unexpectedly.",
-        labels: ["Reconnect"],
+        labels: ["Reconnect", "View Logs"],
       },
       {
         level: "info",
@@ -406,6 +407,17 @@ describe("the five event families reach the reader", () => {
       COMMAND_OPEN_SCHEDULE,
       COMMAND_RECONNECT,
     ]);
+  });
+
+  it("offers the takeover instead of a retry when another shell took the home", async () => {
+    const case_ = harness({ answers: ["Take over this directory"] });
+
+    await case_.wiring.observeHomeTakenOver("another window holds this directory");
+
+    expect(case_.shown).toHaveLength(1);
+    expect(case_.shown[0]?.labels).toEqual(["Take over this directory", "View Logs"]);
+    expect(case_.executed.map((entry) => entry.command)).toEqual([COMMAND_TAKE_OVER_HOME]);
+    expect(case_.wiring.snapshot()[0]?.kind).toBe("engineUnavailable");
   });
 
   it("never raises a message for context percentage or concurrency movement", async () => {

@@ -175,6 +175,191 @@ describe("the fault page", () => {
     expect(screen.queryByText("The engine did not start")).toBeNull();
   });
 
+  it("draws who holds the directory, from the claim's own fields", () => {
+    // The heading alone says another window is there; the rows say which one, so
+    // the reader can go and close it. Every fact here is a field the host read out
+    // of the claim, not a sentence parsed back apart.
+    renderFault({
+      kind: "start-failed",
+      detail: "the engine home is already in use by another process",
+      homeInUse: {
+        homeDir: "/home/somebody/.haruyuki",
+        shell: "vscode",
+        hostPid: 100,
+        enginePid: 200,
+        startedAt: 1_700_000_000_000,
+        heartbeatAt: 1_700_000_050_000,
+        alive: true,
+      },
+    });
+
+    const facts = screen.getByTestId("shell-fault-facts").textContent ?? "";
+
+    expect(facts).toContain("Directory: /home/somebody/.haruyuki");
+    expect(facts).toContain("Shell: Haruyuki for VS Code");
+    expect(facts).toContain("Host process: 100");
+    expect(facts).toContain("Engine process: 200");
+    expect(facts).toContain(`Started: ${new Date(1_700_000_000_000).toISOString()}`);
+    expect(facts).toContain(`Last heartbeat: ${new Date(1_700_000_050_000).toISOString()}`);
+    // The holder is running, so the page says so instead of leaving the reader to
+    // infer it from a pid.
+    expect(facts).toContain("still running");
+  });
+
+  it("says a claim is stale rather than alive when the lock said so", () => {
+    // `stale` is the lock's verdict, not this page's reading of a heartbeat: the
+    // page must not decide it, or it could describe a claim the takeover flow
+    // would treat differently.
+    renderFault({
+      kind: "start-failed",
+      detail: "the engine home is already in use",
+      homeInUse: {
+        homeDir: "/home/somebody/.haruyuki",
+        hostPid: 100,
+        enginePid: 200,
+        stale: true,
+      },
+    });
+
+    const facts = screen.getByTestId("shell-fault-facts").textContent ?? "";
+
+    expect(facts).toContain("The holder stopped responding; its claim can be reclaimed.");
+    expect(facts).not.toContain("still running");
+  });
+
+  it("offers retry, takeover and another directory for a held home", () => {
+    renderFault({
+      kind: "start-failed",
+      detail: "the engine home is already in use",
+      homeInUse: { homeDir: "/home/somebody/.haruyuki", hostPid: 100, enginePid: 200 },
+    });
+
+    expect(actionLabels()).toEqual([
+      "Try again",
+      "Take over this engine directory",
+      "Choose another directory",
+    ]);
+  });
+
+  it("shows the takeover disabled, with the reason, when there is no engine to stop", () => {
+    // A claim that records no engine offers no process a takeover may stop. The
+    // answer stays on the row so the reader can tell a missing answer from a
+    // refusal, and the reason is the flow's own sentence for that code.
+    renderFault({
+      kind: "start-failed",
+      detail: "the engine home is already in use",
+      homeInUse: { homeDir: "/home/somebody/.haruyuki", hostPid: 100 },
+    });
+
+    const row = screen.getByTestId("shell-fault-actions");
+    const buttons = within(row).getAllByRole("button");
+
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      "Try again",
+      "Take over this engine directory",
+      "Choose another directory",
+    ]);
+    expect(buttons[1]?.hasAttribute("disabled")).toBe(true);
+    // Retry and another directory are still live answers.
+    expect(buttons[0]?.hasAttribute("disabled")).toBe(false);
+    expect(buttons[2]?.hasAttribute("disabled")).toBe(false);
+
+    expect(screen.getByTestId("shell-fault-takeover-blocked").textContent).toBe(
+      "The claim records no engine process, so there is no safe process to stop.",
+    );
+  });
+
+  it("says a legacy claim cannot be taken over safely", () => {
+    // A record written before the claim named its engine leaves nothing to
+    // compare and nothing to stop, so the page gives the one instruction it can.
+    renderFault({
+      kind: "start-failed",
+      detail: "the engine home is already in use",
+      homeInUse: { homeDir: "/home/somebody/.haruyuki", hostPid: 100, legacy: true },
+    });
+
+    const facts = screen.getByTestId("shell-fault-facts").textContent ?? "";
+
+    expect(facts).toContain("Engine process: Not recorded");
+    expect(facts).toContain("Close the other Haruyuki window by hand");
+    expect(screen.getByTestId("shell-fault-takeover-blocked").textContent).toContain(
+      "no safe process to stop",
+    );
+  });
+
+  it("asks for the impact before taking the directory over", () => {
+    const onAction = vi.fn();
+
+    renderFault(
+      {
+        kind: "start-failed",
+        detail: "the engine home is already in use",
+        homeInUse: { homeDir: "/home/somebody/.haruyuki", hostPid: 100, enginePid: 200 },
+      },
+      onAction,
+    );
+
+    fireEvent.click(within(screen.getByTestId("shell-fault-actions")).getAllByRole("button")[1]!);
+
+    // Nothing is stopped until the second answer arrives.
+    expect(onAction).not.toHaveBeenCalled();
+
+    const confirm = screen.getByTestId("shell-fault-takeover-confirm");
+
+    // The question names what the answer costs, in the user's words.
+    expect(confirm.textContent).toContain("Take over this directory?");
+    expect(confirm.textContent).toContain("disconnects the other Haruyuki");
+    expect(confirm.textContent).toContain("lose unsaved input");
+    expect(confirm.textContent).toContain("interrupts any answer or tool run");
+    // And the process it stops, which is the one fact a reader cannot see.
+    expect(confirm.textContent).toContain("engine process 200");
+
+    fireEvent.click(within(confirm).getByText("Stop the engine and take over"));
+
+    // One answer, once: a takeover that was sent twice would race itself.
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(onAction).toHaveBeenCalledWith("takeOverHome");
+  });
+
+  it("drops a takeover confirmation without answering", () => {
+    const onAction = vi.fn();
+
+    renderFault(
+      {
+        kind: "start-failed",
+        detail: "the engine home is already in use",
+        homeInUse: { homeDir: "/home/somebody/.haruyuki", hostPid: 100, enginePid: 200 },
+      },
+      onAction,
+    );
+
+    fireEvent.click(within(screen.getByTestId("shell-fault-actions")).getAllByRole("button")[1]!);
+    fireEvent.click(within(screen.getByTestId("shell-fault-takeover-confirm")).getByText("Cancel"));
+
+    expect(onAction).not.toHaveBeenCalled();
+    // The page returns to the answers it had, so the user can pick another one.
+    expect(screen.getByTestId("shell-fault-actions")).toBeTruthy();
+  });
+
+  it("sends the other-directory answer without a question", () => {
+    const onAction = vi.fn();
+
+    renderFault(
+      {
+        kind: "start-failed",
+        detail: "the engine home is already in use",
+        homeInUse: { homeDir: "/home/somebody/.haruyuki", hostPid: 100, enginePid: 200 },
+      },
+      onAction,
+    );
+
+    fireEvent.click(within(screen.getByTestId("shell-fault-actions")).getAllByRole("button")[2]!);
+
+    // Choosing a directory is the picker's own decision: the picker is the
+    // confirmation, so nothing else is asked.
+    expect(onAction).toHaveBeenCalledWith("chooseHomeDir");
+  });
+
   it("offers a retry when the engine was found and stopped", () => {
     // A crash is not a wrong directory: the engine was right a moment ago. The
     // page therefore leads with the one answer that assumes nothing has to be

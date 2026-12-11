@@ -24,13 +24,10 @@
  * ## Why the catalogues are read here and not in the shared page
  *
  * This page's copy keys are catalogue messages, and the catalogue is the `ui`
- * package's. Four of them -- the run statuses -- have no catalogue entry yet, and
- * a lookup for a key the catalogue does not have throws rather than blanking a
- * word. The container therefore resolves the keys the catalogue carries and
- * leaves the rest to the page's own English defaults, which is the same
- * documented fallback the topic page's exception keys take. A language pack that
- * lands those four needs no change here: they are looked up the moment the
- * catalogue has them.
+ * package's. The container therefore resolves them through the active
+ * translator, which is the only place a panel document can reach the catalogue;
+ * a shared page that read the catalogue itself would couple the body to one
+ * host's i18n setup.
  *
  * ## Where the body comes from
  *
@@ -44,9 +41,7 @@ import { useCallback, useMemo, type ReactElement } from "react";
 import {
   ConcurrencyPage,
   ConcurrencyPageProvider,
-  DEFAULT_CONCURRENCY_TRANSLATOR,
   useT,
-  type ConcurrencyCopyKey,
   type ConcurrencyTranslator,
   type MessageKey,
   type PageDefinition,
@@ -66,33 +61,6 @@ export {
 } from "./concurrency-page-transport.js";
 
 /**
- * The page's copy keys the shared catalogue does not carry yet.
- *
- * They are the four run statuses. The page draws its own English words for them
- * until the catalogue has entries, and this list is what keeps a lookup for one
- * from throwing on a build whose catalogue has not grown.
- */
-const CATALOGUE_PENDING = [
-  "page.concurrency.subagents.status.pending",
-  "page.concurrency.subagents.status.running",
-  "page.concurrency.subagents.status.completed",
-  "page.concurrency.subagents.status.error",
-] as const satisfies readonly ConcurrencyCopyKey[];
-
-/** One copy key whose catalogue entry has not landed yet. */
-type CataloguePendingKey = (typeof CATALOGUE_PENDING)[number];
-
-/**
- * Whether a copy key is one the catalogue does not carry yet.
- *
- * @param key the page's copy key
- * @returns whether it resolves from the page's own English table
- */
-function isCataloguePending(key: ConcurrencyCopyKey): key is CataloguePendingKey {
-  return (CATALOGUE_PENDING as readonly string[]).includes(key);
-}
-
-/**
  * Build the page's translator from the active catalogue.
  *
  * The translation happens per call rather than once per key: several of this
@@ -107,12 +75,9 @@ function useConcurrencyTranslator(): ConcurrencyTranslator {
 
   return useCallback<ConcurrencyTranslator>(
     (key, values) => {
-      // A sentence declared ahead of the catalogue resolves from the page's own
-      // English table; a catalogue that has not grown yet must not blank out a
-      // working page.
-      if (isCataloguePending(key)) return DEFAULT_CONCURRENCY_TRANSLATOR(key, values);
-
-      const messageKey = key as Exclude<ConcurrencyCopyKey, CataloguePendingKey> as MessageKey;
+      // Every copy key this page draws is a catalogue message now, including the
+      // four run statuses, so one lookup resolves all of them.
+      const messageKey = key as MessageKey;
 
       return values === undefined ? t(messageKey) : t(messageKey, values);
     },

@@ -114,17 +114,69 @@ export function searchedPathsOf(
 }
 
 /**
+ * The facts about the holder of a refused home, as the page draws them.
+ *
+ * A second instance cannot start, and the only useful thing it can say is who
+ * holds the directory and whether that holder can be taken over. Those facts
+ * live in the claim; this module carries them out of it without re-deriving
+ * anything -- `alive` and `stale` are the lock's own verdicts, not this shell's.
+ *
+ * Everything but `homeDir` is optional on purpose: the claim may predate a field
+ * (a legacy record has no engine pid, shell or heartbeat), and a page that
+ * invented one would offer a takeover it cannot perform.
+ */
+export interface HomeInUseHolder {
+  /** The directory the other process holds. */
+  readonly homeDir: string;
+  /** Shell family that holds it, when the claim names one. */
+  readonly shell?: "desktop" | "vscode" | null;
+  /** Process that wrote the claim; never a stop target. */
+  readonly hostPid?: number;
+  /** Child engine that host started; the only stop target a takeover may use. */
+  readonly enginePid?: number;
+  /** When the holder claimed the home, in epoch milliseconds. */
+  readonly startedAt?: number;
+  /** The holder's last beat, in epoch milliseconds, when one was recorded. */
+  readonly heartbeatAt?: number | null;
+  /** Whether the holder's process still existed when the claim was read. */
+  readonly alive?: boolean;
+  /** Whether the claim counts as reclaimable by the lock's own threshold. */
+  readonly stale?: boolean;
+  /** True when the record predates the identity fields. */
+  readonly legacy?: boolean;
+}
+
+/**
  * The extra field the panel needs when the engine refused a home another
  * process owns.
  *
  * The core child reports the refusal as `start-failed`, the same kind it uses
  * for every start that did not come up, so the kind alone cannot name the cause.
  * `homeInUse` is that name: the page switches on it and shows the directory the
- * other process holds. It is not part of the child's message, because the child
- * has no structural fact to send -- the detail it produces is a sentence.
+ * other process holds, plus -- when the claim was readable -- who holds it and
+ * what a takeover would act on. It is not part of the child's message, because
+ * the child has no structural fact to send -- the detail it produces is a
+ * sentence.
  */
 export interface HomeRefusal {
-  readonly homeInUse: { readonly homeDir: string };
+  readonly homeInUse: HomeInUseHolder;
+}
+
+/**
+ * The holder view the claim reader returns, narrowed to what the page draws.
+ *
+ * Structural rather than imported: this module stays pure data in and data out,
+ * and it has no business knowing which package owns the lock.
+ */
+export interface HomeHolderFacts {
+  readonly shell?: "desktop" | "vscode" | null;
+  readonly hostPid?: number;
+  readonly enginePid?: number;
+  readonly startedAt?: number;
+  readonly heartbeatAt?: number | null;
+  readonly alive?: boolean;
+  readonly stale?: boolean;
+  readonly legacy?: boolean;
 }
 
 /**
@@ -136,17 +188,42 @@ export interface HomeRefusal {
  * time the status arrives means the other process let go, and the failure then
  * stays the generic one a retry can clear.
  *
+ * The holder's details travel only when the caller read them; a claim that was
+ * present but unreadable still produces the directory, which is the one fact the
+ * heading needs.
+ *
  * @param failure the child's failure, when it sent one
  * @param home the engine home from the child's own `paths.userData`
  * @param claimed whether a claim directory exists at `home`
+ * @param holder the holder's structured facts, when the caller read the claim
  * @returns the extra field, or nothing when this is not a held home
  */
 export function homeRefusalOf(
   failure: { readonly kind: string } | undefined,
   home: string,
   claimed: boolean,
+  holder?: HomeHolderFacts | null,
 ): HomeRefusal | undefined {
   if (failure === undefined || failure.kind !== "start-failed" || !claimed) return undefined;
 
-  return { homeInUse: { homeDir: home } };
+  if (holder === undefined || holder === null) return { homeInUse: { homeDir: home } };
+
+  const enginePid = holder.enginePid;
+  const hostPid = holder.hostPid;
+  const startedAt = holder.startedAt;
+  const heartbeatAt = holder.heartbeatAt;
+
+  return {
+    homeInUse: {
+      homeDir: home,
+      ...(holder.shell === undefined ? {} : { shell: holder.shell }),
+      ...(hostPid === undefined ? {} : { hostPid }),
+      ...(enginePid === undefined ? {} : { enginePid }),
+      ...(startedAt === undefined ? {} : { startedAt }),
+      ...(heartbeatAt === undefined ? {} : { heartbeatAt }),
+      ...(holder.alive === undefined ? {} : { alive: holder.alive }),
+      ...(holder.stale === undefined ? {} : { stale: holder.stale }),
+      ...(holder.legacy === undefined ? {} : { legacy: holder.legacy }),
+    },
+  };
 }

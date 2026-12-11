@@ -46,6 +46,11 @@ import {
   type WorkspaceFactsSource,
 } from "./notification-wiring.js";
 import type { NotificationLog, NotificationWindowLike } from "./notifications.js";
+import {
+  createNotificationPoll,
+  type NotificationPoll,
+  type PollTimer,
+} from "./notification-poll.js";
 
 /** One status item's line, as `notificationSummary` renders it. */
 export type NotificationSummaryLine = NonNullable<ReturnType<typeof notificationSummary>>;
@@ -54,6 +59,28 @@ export type NotificationSummaryLine = NonNullable<ReturnType<typeof notification
 export interface NotificationDreamScope {
   readonly agentId: string | null;
   readonly conversationId: string | null;
+}
+
+/**
+ * The two background readings, as the composition root can perform them.
+ *
+ * Read functions rather than results: the poller decides when to read, and the
+ * entry decides how -- through the workspace runtime and the panel host, which
+ * this module cannot reach.
+ */
+export interface NotificationPollReads {
+  /** Read the schedule listing the window is watching, or `null` when it cannot. */
+  readonly readSchedule: () => Promise<readonly ScheduleTaskView[] | null>;
+  /** Read the dream status for the pair in front, or `null` when it cannot. */
+  readonly readDream: () => Promise<DreamStatusView | null>;
+  /** The pair the dream reading belongs to, or `null` before the window has one. */
+  readonly dreamScope: () => NotificationDreamScope | null;
+  /** Whether the dream page for that pair is on screen right now. */
+  readonly dreamVisible: () => boolean;
+  /** Timer seam, for a test that advances the interval by hand. */
+  readonly timer?: PollTimer;
+  /** Override of the polling interval. */
+  readonly intervalMs?: number;
 }
 
 /** What the activation hands this module: the editor, bound by the entry. */
@@ -71,6 +98,14 @@ export interface NotificationActivationOptions {
   ) => NotificationCommandRegistration;
   /** Reads one contributed setting; absent means nothing is muted and delivery is on. */
   readonly readSetting?: NotificationWiringOptions["readSetting"];
+  /**
+   * The shell's catalogue translator, when it has one.
+   *
+   * Absent means a notice resolves from the notification module's English
+   * defaults; the entry passes the catalogue's translator so a translated
+   * editor gets translated notices.
+   */
+  readonly translate?: NotificationWiringOptions["translate"];
   /** The editor's `commands.executeCommand`, for a notice's buttons. */
   readonly executeCommand?: NotificationWiringOptions["executeCommand"];
   /**
@@ -100,6 +135,20 @@ export interface NotificationActivation {
   followApprovals(source: WorkspaceFactsSource): void;
   /** Subscribe to one child's status reports, replacing the previous child's. */
   followEngine(source: EngineStatusSource): void;
+  /**
+   * Begin the background readings that make the schedule and dream notices
+   * independent of their pages.
+   *
+   * The poller is owned here rather than by the entry so `dispose` releases its
+   * interval with every other subscription; the reads and the visibility answer
+   * stay the caller's, because only the composition root can reach the engine and
+   * the panel.
+   *
+   * @param reads the two readings and the visibility answer
+   */
+  startPolling(reads: NotificationPollReads): void;
+  /** Record that another shell took this window's engine home over. */
+  observeHomeTakenOver(detail?: string): void;
   /** Release every subscription and registration. Idempotent. */
   dispose(): void;
 }
@@ -123,12 +172,15 @@ export function createNotificationActivation(
     currentVersion: options.currentVersion,
     register: options.register,
     ...(options.readSetting === undefined ? {} : { readSetting: options.readSetting }),
+    ...(options.translate === undefined ? {} : { translate: options.translate }),
     ...(options.executeCommand === undefined ? {} : { executeCommand: options.executeCommand }),
     ...(options.log === undefined ? {} : { log: options.log }),
   });
 
   const releases = new Set<() => void>();
   let engine: (() => void) | null = null;
+  /** The background poller, once a caller has asked for one. */
+  let poll: NotificationPoll | null = null;
   let disposed = false;
 
   /** Remember one unsubscribe so {@link NotificationActivation.dispose} runs it. */
@@ -165,28 +217,36 @@ export function createNotificationActivation(
     draw();
   }
 
+  // The two feeds are defined once, outside the returned object, so the poller
+  // and the page-facing methods reach exactly the same behaviour: an object
+  // method reached through `this` would break the moment a caller destructures
+  // the handle, and the poller would then feed nothing at all.
+  const feedSchedule = (tasks: readonly ScheduleTaskView[]): void => {
+    if (disposed) return;
+
+    void wiring.observeSchedule(tasks);
+  };
+
+  const feedDream = (
+    status: DreamStatusView | null,
+    scope: NotificationDreamScope,
+    visible: boolean,
+  ): void => {
+    if (disposed) return;
+
+    // The wiring records the run either way and only suppresses the message:
+    // a completion the reader is looking at is not news, but it is a fact.
+    const observation: DreamObservation = { visible };
+
+    void wiring.observeDream(status, scope, observation);
+  };
+
   return {
     wiring,
 
-    observeSchedule(tasks: readonly ScheduleTaskView[]): void {
-      if (disposed) return;
+    observeSchedule: feedSchedule,
 
-      void wiring.observeSchedule(tasks);
-    },
-
-    observeDream(
-      status: DreamStatusView | null,
-      scope: NotificationDreamScope,
-      visible: boolean,
-    ): void {
-      if (disposed) return;
-
-      // The wiring records the run either way and only suppresses the message:
-      // a completion the reader is looking at is not news, but it is a fact.
-      const observation: DreamObservation = { visible };
-
-      void wiring.observeDream(status, scope, observation);
-    },
+    observeDream: feedDream,
 
     followApprovals(source: WorkspaceFactsSource): void {
       if (disposed) return;
@@ -202,6 +262,36 @@ export function createNotificationActivation(
       engine?.();
 
       engine = track(wiring.followEngine(source));
+    },
+
+    startPolling(reads: NotificationPollReads): void {
+      if (disposed || poll !== null) return;
+
+      // The poller feeds the same two entry points a page feeds, so the source's
+      // identity tracking sees one stream: a run the page just announced is not
+      // announced again by the next tick.
+      const started = createNotificationPoll({
+        readSchedule: reads.readSchedule,
+        readDream: reads.readDream,
+        dreamScope: reads.dreamScope,
+        dreamVisible: reads.dreamVisible,
+        observeSchedule: feedSchedule,
+        observeDream: feedDream,
+        ...(reads.timer === undefined ? {} : { timer: reads.timer }),
+        ...(reads.intervalMs === undefined ? {} : { intervalMs: reads.intervalMs }),
+        ...(options.log === undefined ? {} : { log: options.log }),
+      });
+
+      poll = started;
+      track(() => started.stop());
+
+      if (!disposed) started.start();
+    },
+
+    observeHomeTakenOver(detail?: string): void {
+      if (disposed) return;
+
+      void wiring.observeHomeTakenOver(detail);
     },
 
     dispose(): void {

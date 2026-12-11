@@ -13,9 +13,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   COMMAND_OPEN_CONVERSATION,
+  COMMAND_OPEN_LOGS,
   COMMAND_OPEN_SCHEDULE,
   COMMAND_RECONNECT,
 } from "../../shared/channels.js";
+import { COMMAND_TAKE_OVER_HOME } from "../home-takeover-command.js";
 import {
   COMMAND_OPEN_RELEASE_PAGE,
   createMuteReader,
@@ -221,7 +223,7 @@ describe("the five event families", () => {
 });
 
 describe("the action every plan names", () => {
-  it("is one command per family, and the command the button runs", () => {
+  it("names the commands each family offers, and every label", () => {
     const cases: readonly (readonly [NotificationKind, NotificationEvent])[] = [
       ["approvalPending", APPROVAL],
       ["scheduleRunFailed", SCHEDULE_FAILED],
@@ -233,7 +235,9 @@ describe("the action every plan names", () => {
       ["approvalPending", [COMMAND_OPEN_CONVERSATION]],
       ["scheduleRunFailed", [COMMAND_OPEN_SCHEDULE]],
       ["dreamCompleted", [COMMAND_OPEN_CONVERSATION]],
-      ["engineUnavailable", [COMMAND_RECONNECT]],
+      // The crash and the disconnect offer the recoverable step and the one that
+      // explains a failure retrying cannot fix.
+      ["engineUnavailable", [COMMAND_RECONNECT, COMMAND_OPEN_LOGS]],
       ["updateAvailable", [COMMAND_OPEN_RELEASE_PAGE]],
     ]);
 
@@ -244,6 +248,30 @@ describe("the action every plan names", () => {
       expect(plan.actions.map((action) => action.command)).toEqual(commands.get(kind));
       expect(plan.actions.every((action) => action.label.length > 0)).toBe(true);
     }
+  });
+
+  it("offers the takeover, not a retry, when another shell took the home", () => {
+    // Reconnecting would start an engine the other shell's claim refuses again,
+    // so the two answers are the takeover and the log.
+    const plan = planFor({ kind: "engineUnavailable", failure: "disconnected", takenOver: true });
+
+    expect(plan.actions.map((action) => action.command)).toEqual([
+      COMMAND_TAKE_OVER_HOME,
+      COMMAND_OPEN_LOGS,
+    ]);
+  });
+
+  it("resolves its copy from the catalogue when the shell supplies one", () => {
+    // A key the catalogue carries wins over the module's English default, which
+    // is what a translated editor must see.
+    const plan = planFor(ENGINE_CRASHED, (key) =>
+      key === "common.notifications.engineCrashed" ? "Der Motor ist ausgefallen." : undefined,
+    );
+
+    expect(plan.message).toBe("Der Motor ist ausgefallen.");
+    // A key the catalogue does not answer keeps the English default rather than
+    // printing the key.
+    expect(plan.actions[0]?.label).toBe("Reconnect");
   });
 });
 

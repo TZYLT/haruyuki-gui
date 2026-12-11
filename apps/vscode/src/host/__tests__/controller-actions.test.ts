@@ -32,6 +32,7 @@ import type { CoreFrame, CoreStatusSnapshot } from "../../core/ipc.js";
 import type { CoreHost } from "../core-host.js";
 import { createController, type ControllerEditor, type ControllerOptions } from "../controller.js";
 import type { PanelHost, PanelLink, PanelLinkFactory } from "../panel.js";
+import type { HomeTakeoverFlow } from "../takeover-home.js";
 import { TESTED_ENGINE_VERSION } from "../../shared/version.js";
 
 /** Every message the assembly posted into a panel, in order. */
@@ -545,6 +546,107 @@ describe("the fault page's answers, as the host handles them", () => {
     // setting keeps what it had and no engine is started from nowhere.
     expect(written).toEqual([]);
     expect(core.startCalls).toBe(0);
+  });
+
+  it("takes the held home over when the page's confirmed answer arrives", async () => {
+    // The page has already asked twice by the time this action is sent; what the
+    // host must not do is stop anything on the first click. The flow is the
+    // cursor's, so the assertion is that exactly one question reached it, for the
+    // directory the user was shown.
+    const root = makeRoot();
+    const asked: string[] = [];
+    const takeoverFlow: HomeTakeoverFlow = {
+      async request(home) {
+        asked.push(home);
+
+        return { outcome: "cancelled", home };
+      },
+      noteStart: () => "normal-start",
+      async describeTakenOver() {
+        return null;
+      },
+    };
+
+    const controller = createController(options({ storageRoot: root, homeTakeover: takeoverFlow }));
+
+    controller.open();
+
+    await until(() => lastStatus()?.["phase"] === "failed");
+
+    const home = join(root, "userData");
+
+    mkdirSync(join(home, ".haruyuki-engine-home-lock"), { recursive: true });
+
+    core.emitStatus({
+      phase: "failed",
+      failure: { kind: "start-failed", detail: "the engine home is already in use" },
+    });
+
+    await until(() => {
+      const failure = lastStatus()?.["failure"] as { homeInUse?: unknown } | undefined;
+
+      return failure?.homeInUse !== undefined;
+    });
+
+    panel.link?.receive({ kind: "action", action: "takeOverHome" });
+
+    await until(() => lines.includes("HOST_HOME_TAKEOVER_PANEL_KEPT"));
+
+    expect(asked).toEqual([home]);
+    // A cancelled question is an answer, not an unanswered action: the page is
+    // left exactly as it was.
+    expect(unhandled()).toEqual([]);
+  });
+
+  it("reports the takeover unanswered when this build has no flow", async () => {
+    const controller = createController(options());
+
+    controller.open();
+    panel.link?.receive({ kind: "action", action: "takeOverHome" });
+
+    // No held home is on screen and no flow exists, so the honest outcome is the
+    // diagnostic rather than a button that appears to work.
+    expect(unhandled()).toEqual(["PANEL_ACTION_UNHANDLED"]);
+  });
+
+  it("hands a picked home to the cursor instead of adopting it here", async () => {
+    // The picker is the editor's and the inspect/trial/persist sequence is the
+    // cursor's, so this path's whole job is to ask and hand over.
+    const root = makeRoot();
+    const picked = join(root, "another-home");
+
+    const controller = createController(
+      options({ storageRoot: root, editor: { pickHomeDirectory: async () => picked } }),
+    );
+
+    controller.open();
+    panel.link?.receive({ kind: "action", action: "chooseHomeDir" });
+
+    await until(() => lines.includes("HOST_HOME_PICKED"));
+
+    expect(unhandled()).toEqual([]);
+  });
+
+  it("leaves the page alone when the home picker is dismissed", async () => {
+    const root = makeRoot();
+    const controller = createController(
+      options({ storageRoot: root, editor: { pickHomeDirectory: async () => undefined } }),
+    );
+
+    controller.open();
+
+    await until(() => lastStatus() !== undefined);
+
+    const before = posted.length;
+
+    panel.link?.receive({ kind: "action", action: "chooseHomeDir" });
+
+    await until(() => lines.includes("HOST_HOME_PICK_CANCELLED"));
+
+    // A dismissed dialog answers nothing: the failure the user was reading is
+    // still the one that applies, so it is re-posted rather than cleared.
+    expect(posted.length).toBeGreaterThan(before);
+    expect(lastStatus()?.["phase"]).toBe("failed");
   });
 });
 

@@ -13,9 +13,11 @@
  * and every mutation it makes is one the assembly asked for through a port.
  */
 
+import { inspectHomeLock } from "@haruyuki/core";
+
 import type { CoreStatusSnapshot } from "../core/ipc.js";
 import type { LogListener, StatusListener } from "./core-host.js";
-import { homeRefusalOf } from "./engine-failure.js";
+import { homeRefusalOf, type HomeHolderFacts } from "./engine-failure.js";
 import { isHomeClaimed } from "./home-claim.js";
 import { clearSupportOf, decideLocalClear } from "./local-backend-clear.js";
 import type { ShellLog } from "./log.js";
@@ -59,6 +61,15 @@ export interface CoreReportDeps {
   readonly takenOver?: (wasServing: boolean) => Promise<TakenOverPrompt | null>;
   /** Tell the reader the home was taken over; absent means the log alone. */
   readonly notifyTakenOver?: (prompt: TakenOverPrompt) => void;
+  /**
+   * Read the claim of a home, for the holder facts a refusal page draws.
+   *
+   * Defaults to the core's own passive reader. Injected so a test can describe a
+   * claim without writing one, and so this module never re-derives liveness or
+   * staleness: those are the lock's verdicts, and a copy here could disagree
+   * with the process a takeover would stop.
+   */
+  readonly inspectClaim?: (home: string) => Promise<{ readonly holder: HomeHolderFacts | null }>;
 }
 
 /** The two listeners the assembly installs on the child. */
@@ -74,6 +85,31 @@ export interface CoreReportListeners {
  * @returns one listener per report kind, each ready to install
  */
 export function createCoreReportListeners(deps: CoreReportDeps): CoreReportListeners {
+  /**
+   * Read who holds a home, or `null` when the claim says nothing about it.
+   *
+   * A claim that cannot be read is not a reason to post a different failure: the
+   * child did refuse, the directory is taken, and the holder's details are the
+   * extra facts rather than the verdict. The read is logged and the page falls
+   * back to the one fact the heading needs.
+   *
+   * @param home the home the child refused
+   * @returns the holder, or `null`
+   */
+  const holderOf = async (home: string): Promise<HomeHolderFacts | null> => {
+    const read = deps.inspectClaim ?? inspectHomeLock;
+
+    try {
+      const inspection = await read(home);
+
+      return inspection.holder;
+    } catch (error) {
+      deps.log.failure("CORE_STATUS_HOME_LOCK_READ_FAILED", error);
+
+      return null;
+    }
+  };
+
   /** One status snapshot from the child, to both sinks. */
   const onStatus: StatusListener = (snapshot) => {
     // Read before `markStopped` below: what a lost home means depends on whether
@@ -123,14 +159,7 @@ export function createCoreReportListeners(deps: CoreReportDeps): CoreReportListe
     // it; the panel can only name the cause if this process says which failure
     // it was, and the evidence is on disk rather than in the sentence.
     const refusalHome = deps.servedHome();
-
-    const failure: ReportedFailure | undefined =
-      snapshot.failure === undefined
-        ? undefined
-        : {
-            ...snapshot.failure,
-            ...homeRefusalOf(snapshot.failure, refusalHome, isHomeClaimed(refusalHome)),
-          };
+    const claimed = isHomeClaimed(refusalHome);
 
     /** Post the phase with the failure the reader is meant to see. */
     const postFailure = (reported: ReportedFailure | undefined): void => {
@@ -142,11 +171,19 @@ export function createCoreReportListeners(deps: CoreReportDeps): CoreReportListe
       });
     };
 
-    // A window whose engine died because another shell took its home is not
-    // crashing: it is disconnected. Proving that needs one read of the claim,
-    // and the child's own failure is already remembered above, so the post waits
-    // for that read rather than drawing a crash sentence and correcting it.
-    if (ending && deps.takenOver !== undefined) {
+    /** Post the ending, or the child's own failure, once the facts are known. */
+    const finish = (failure: ReportedFailure | undefined): void => {
+      // A window whose engine died because another shell took its home is not
+      // crashing: it is disconnected. Proving that needs one read of the claim,
+      // and the child's own failure is already remembered above, so the post
+      // waits for that read rather than drawing a crash sentence and correcting
+      // it.
+      if (!ending || deps.takenOver === undefined) {
+        postFailure(failure);
+
+        return;
+      }
+
       void deps
         .takenOver(wasServing)
         .then((prompt) => {
@@ -173,11 +210,31 @@ export function createCoreReportListeners(deps: CoreReportDeps): CoreReportListe
           deps.log.failure("CORE_STATUS_TAKEN_OVER_FAILED", error);
           postFailure(failure);
         });
+    };
+
+    const failure = snapshot.failure;
+    const held = failure !== undefined && failure.kind === "start-failed" && claimed;
+
+    // A held home is the one failure whose explanation is another process, and
+    // who that process is lives in a file: the page shows the holder's shell, its
+    // pids and its last beat, and a takeover acts on the engine pid it records.
+    // Those are the lock's own facts, read through its passive reader rather than
+    // inferred here -- parsing the child's sentence or re-implementing staleness
+    // would let the page describe a claim the takeover flow would refuse. Every
+    // other report is posted without that read.
+    if (failure === undefined || !held) {
+      finish(
+        failure === undefined
+          ? undefined
+          : { ...failure, ...homeRefusalOf(failure, refusalHome, claimed) },
+      );
 
       return;
     }
 
-    postFailure(failure);
+    void holderOf(refusalHome).then((holder) =>
+      finish({ ...failure, ...homeRefusalOf(failure, refusalHome, claimed, holder) }),
+    );
   };
 
   /** One log line from the child, tagged so a pasted log names its source. */

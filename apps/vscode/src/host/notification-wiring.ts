@@ -61,6 +61,7 @@ import {
   type NotificationLog,
   type NotificationRecord,
   type NotificationService,
+  type NotificationTranslate,
   type NotificationWindowLike,
 } from "./notifications.js";
 import {
@@ -135,6 +136,13 @@ export interface NotificationWiringOptions {
   ) => NotificationCommandRegistration;
   /** Reads one contributed setting; absent means nothing is muted and delivery is on. */
   readonly readSetting?: (key: string, fallback: boolean) => boolean;
+  /**
+   * The shell's catalogue translator, when it has one.
+   *
+   * Absent means every notice resolves from the notification module's English
+   * table, which is what a plain `node` test gets.
+   */
+  readonly translate?: NotificationTranslate;
   /** The editor's `commands.executeCommand`, for the buttons a notice offers. */
   readonly executeCommand?: (
     command: string,
@@ -171,6 +179,17 @@ export interface NotificationWiring {
   ): Promise<void>;
   /** Feed one core status snapshot. */
   observeEngine(snapshot: CoreStatusSnapshot | undefined): Promise<void>;
+  /**
+   * Record that another shell took this window's home over.
+   *
+   * A distinct notice rather than a second detail on the disconnect one: the
+   * buttons differ, and a reader whose window is disconnected because somebody
+   * else holds the directory must not be offered "Reconnect", which the other
+   * shell's claim would refuse again.
+   *
+   * @param detail the takeover's own sentence, when the caller has one
+   */
+  observeHomeTakenOver(detail?: string): Promise<void>;
   /** Subscribe to the core host's status reports. */
   followEngine(source: EngineStatusSource): () => void;
   /** Run the manual update check the command owns. */
@@ -238,6 +257,7 @@ export function createNotificationWiring(options: NotificationWiringOptions): No
     ...(options.executeCommand === undefined ? {} : { executeCommand: options.executeCommand }),
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.mergeWindowMs === undefined ? {} : { mergeWindowMs: options.mergeWindowMs }),
+    ...(options.translate === undefined ? {} : { translate: options.translate }),
     log,
   });
 
@@ -347,6 +367,17 @@ export function createNotificationWiring(options: NotificationWiringOptions): No
     },
 
     observeEngine,
+
+    async observeHomeTakenOver(detail?: string): Promise<void> {
+      await raise([
+        {
+          kind: "engineUnavailable",
+          failure: "disconnected",
+          takenOver: true,
+          ...(detail === undefined ? {} : { detail }),
+        },
+      ]);
+    },
 
     followEngine(source: EngineStatusSource): () => void {
       return track(

@@ -28,7 +28,12 @@ import {
 
 import { TESTED_ENGINE_VERSION } from "../shared/version.js";
 import type { EngineSource } from "../core/ipc.js";
-import type { ControllerOptions, FoundEngine } from "./controller-contract.js";
+import type {
+  ControllerOptions,
+  FoundEngine,
+  HomeSelectionOutcome,
+  HomeTakeoverResult,
+} from "./controller-contract.js";
 import type { ConversationFeed } from "./conversation-feed.js";
 import type { CoreHost, CoreHostInit } from "./core-host.js";
 import { failureKindFor, missingEntriesOf, searchedPathsOf } from "./engine-failure.js";
@@ -82,6 +87,24 @@ export interface ControllerStartDeps {
    * refuses the start.
    */
   readonly noteStart?: (home: string) => Promise<void>;
+  /**
+   * The confirmed takeover of a home another window holds.
+   *
+   * The takeover flow asks its own question and the evidence-gated stop is the
+   * core's, so this port is the cursor's verb rather than a copy of either: it
+   * waits for an in-flight start, refuses a home this window would not serve, and
+   * starts the child after the claim is freed. Absent when this build has no
+   * home cursor, and then the answer reports itself unanswered.
+   */
+  readonly takeOverHome?: (home: string) => Promise<HomeTakeoverResult>;
+  /**
+   * Adopt a home the user picked, trial first.
+   *
+   * The cursor owns the sequence -- inspect, trial start, persist or roll back --
+   * so the fault page's "use another directory" is this one call and not a second
+   * copy of that order.
+   */
+  readonly selectHome?: (home: string) => Promise<HomeSelectionOutcome>;
 }
 
 /** The entry points the assembly uses. */
@@ -515,9 +538,132 @@ export function createControllerStart(deps: ControllerStartDeps): ControllerStar
 
         return;
 
+      case "takeOverHome":
+        // The page has already asked twice; this is the answer that stops the
+        // other window's engine, so it goes through the cursor's own flow rather
+        // than to anything that would have to grow a second copy of it.
+        void takeOverHeldHome();
+
+        return;
+
+      case "chooseHomeDir":
+        void chooseHomeDir();
+
+        return;
+
       default:
         // Not ours: the entry owns whatever is left.
         options.onAction?.(action);
+    }
+  }
+
+  /**
+   * The home the last failure named as another window's.
+   *
+   * A takeover only ever frees the directory the page is about: the failure the
+   * panel was told is the one whose held home the user read before pressing the
+   * button. Nothing is derived from the log or from the cursor, so the answer
+   * cannot act on a directory the user was not shown.
+   *
+   * @returns the held home, or `undefined` when the last status named none
+   */
+  function heldHomeOf(): string | undefined {
+    return deps.lastStatus()?.failure?.homeInUse?.homeDir;
+  }
+
+  /**
+   * Take over the directory the fault page named.
+   *
+   * The result is a value, not a throw: every refusal is already a sentence the
+   * flow or the cursor composed, and the page is left showing the failure it
+   * showed before. It is logged so a button that changed nothing says so
+   * somewhere, and a start that followed posts its own status.
+   */
+  async function takeOverHeldHome(): Promise<void> {
+    const home = heldHomeOf();
+    const takeOver = deps.takeOverHome;
+
+    if (home === undefined || takeOver === undefined) {
+      log.event("PANEL_ACTION_UNHANDLED", { action: "takeOverHome" });
+
+      return;
+    }
+
+    let result: HomeTakeoverResult;
+
+    try {
+      result = await takeOver(home);
+    } catch (error) {
+      log.failure("HOST_HOME_TAKEOVER_PANEL_FAILED", error);
+
+      return;
+    }
+
+    if (result.kind === "started") {
+      log.event("HOST_HOME_TAKEOVER_PANEL_STARTED", {
+        enginePid: result.enginePid,
+        staleRecovery: result.staleRecovery,
+      });
+
+      return;
+    }
+
+    log.event("HOST_HOME_TAKEOVER_PANEL_KEPT", {
+      reason: result.reason,
+      ...(result.code === undefined ? {} : { code: result.code }),
+    });
+
+    // The user chose another directory inside the takeover question. The
+    // cursor's answer is final, so the page keeps the failure it has and the
+    // next answer is the "use another directory" button.
+  }
+
+  /**
+   * Ask for a home directory and hand it to the cursor.
+   *
+   * The picker is the editor's and the sequence is the cursor's. A dismissed
+   * dialog answers nothing -- the page is still the one the user was looking at
+   * -- so the last status is re-posted whole rather than left to look answered.
+   */
+  async function chooseHomeDir(): Promise<void> {
+    const pick = options.editor?.pickHomeDirectory;
+
+    if (pick === undefined) {
+      answerWith("chooseHomeDir");
+
+      return;
+    }
+
+    const picked = await pick().catch(() => undefined);
+
+    if (picked === undefined || picked.trim() === "") {
+      log.event("HOST_HOME_PICK_CANCELLED", {});
+
+      const last = deps.lastStatus();
+
+      if (last !== null) deps.postStatus(last);
+
+      return;
+    }
+
+    const selectHome = deps.selectHome;
+
+    if (selectHome === undefined) {
+      log.event("PANEL_ACTION_UNHANDLED", { action: "chooseHomeDir" });
+
+      return;
+    }
+
+    try {
+      const outcome = await selectHome(picked.trim());
+
+      log.event("HOST_HOME_PICKED", {
+        home: outcome.home,
+        adopted: outcome.kind === "adopted",
+        ...(outcome.kind === "kept" ? { reason: outcome.reason } : {}),
+      });
+    } catch (error) {
+      log.failure("HOST_HOME_PICK_FAILED", error);
     }
   }
 

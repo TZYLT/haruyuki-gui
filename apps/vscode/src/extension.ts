@@ -24,7 +24,11 @@ import { homedir } from "node:os";
 import * as vscode from "vscode";
 
 import { createTranslator, type PageId } from "@haruyuki/ui";
-import { CATALOGUES } from "@haruyuki/ui/i18n/core";
+import {
+  CATALOGUES,
+  NOTIFICATION_MESSAGE_KEYS,
+  type NotificationMessageKey,
+} from "@haruyuki/ui/i18n/core";
 
 import { createAgentCommandAssembly } from "./host/agent-command-assembly.js";
 import { installVSCodeAutostart } from "./host/autostart-wiring.js";
@@ -76,6 +80,10 @@ import { probeMemoryFolder, probeNativeFile } from "./host/native-fs-probes.js";
 import { MAX_EDITOR_FILE_BYTES } from "./host/native-file-commands.js";
 import { registerEditorSurfaceCommands } from "./host/native-surface-commands.js";
 import { createNotificationActivation } from "./host/notification-activation.js";
+import type { NotificationTranslate } from "./host/notifications.js";
+import { createNotificationPollReads } from "./host/notification-poll-reads.js";
+import { createOpenLogsCommand } from "./host/open-logs-command.js";
+import { canonicalHomeKey } from "./host/settings-first-tier.js";
 import { createPanelActionEditor } from "./host/panel-action-editor.js";
 import { createPanelCommandChain } from "./host/panel-command-chain.js";
 import { createPanelCommandOwnerList } from "./host/panel-command-owners.js";
@@ -105,6 +113,7 @@ import {
 import { createWorkspaceFirstConversation } from "./host/workspace-first-conversation.js";
 import {
   COMMAND_OPEN_DREAM,
+  COMMAND_OPEN_LOGS,
   COMMAND_OPEN_SEARCH,
   COMMAND_RECONNECT,
   OUTPUT_CHANNEL_NAME,
@@ -314,6 +323,21 @@ export function activate(context: vscode.ExtensionContext): void {
   // commands and starts nothing -- no timer, no check, no subscription to the
   // engine. The two follow calls below decide what is watched, and both are made
   // only when the surface that feeds them exists.
+  // The notification copy: the catalogue's own sentences, resolved through the
+  // non-React translator. A key the catalogue does not carry yet answers
+  // `undefined`, which is what makes the notification module fall back to its
+  // English default instead of blanking a working notice.
+  const notificationCopy = createTranslator(vscode.env.language);
+  const notificationTranslate: NotificationTranslate = (key, values) => {
+    if (!(NOTIFICATION_MESSAGE_KEYS as readonly string[]).includes(key)) return undefined;
+
+    const messageKey = key as NotificationMessageKey;
+
+    return values === undefined
+      ? notificationCopy(messageKey)
+      : notificationCopy(messageKey, values);
+  };
+
   const notifications = createNotificationActivation({
     window: vscode.window,
     openExternal: (url) => vscode.env.openExternal(vscode.Uri.parse(url)),
@@ -321,6 +345,7 @@ export function activate(context: vscode.ExtensionContext): void {
     register: (command, handler) => vscode.commands.registerCommand(command, handler),
     readSetting: readNotificationSetting,
     executeCommand: (command, args) => vscode.commands.executeCommand(command, ...args),
+    translate: notificationTranslate,
     // A record set is not a state: the summary is a line of the item's tooltip,
     // and the phase word above it stays the engine's.
     publishSummary: (summary) => status.setNotifications(summary),
@@ -372,6 +397,10 @@ export function activate(context: vscode.ExtensionContext): void {
    * @param prompt the disconnected state the takeover module described
    */
   const notifyHomeTakenOver = (prompt: TakenOverPrompt): void => {
+    // The notice half records the takeover with the two answers it has, so a
+    // reader who dismissed the dialog can still reach them from the record set.
+    notifications.observeHomeTakenOver(prompt.detail);
+
     void vscode.window
       .showWarningMessage(
         `${prompt.title}`,
@@ -472,6 +501,68 @@ export function activate(context: vscode.ExtensionContext): void {
   // already waiting when the wiring attaches is news, which is why the wiring
   // reads once on attach.
   notifications.followApprovals(workspace.statusFacts);
+
+  // The schedule and dream notices cannot wait for their pages: nothing opens a
+  // page on a scheduled run's behalf, and a background dream finishes while the
+  // reader is somewhere else. One low-frequency poll of the two readings is what
+  // makes those notices true, and the pair it reads is the window's own confirmed
+  // scope -- a window with none is not polled, because an unconfirmed pair has no
+  // task and no conversation to announce.
+  const pollReads = createNotificationPollReads({
+    invoke: (home, call) => controller.workspace.invoke(home, call),
+    scope: () => {
+      const focused = workspace.scopes.focused();
+
+      if (focused !== null) {
+        return {
+          home: focused.home,
+          agentId: focused.agentId,
+          conversationId: focused.conversationId,
+        };
+      }
+
+      // A window whose front panel is not a conversation still has a selected
+      // agent; the schedule belongs to the agent, so its listing is readable even
+      // with no conversation in front. The dream status is not: it is per
+      // conversation, so the dream half answers `null` for this window and the
+      // poller skips it.
+      const connection = controller.workspace.connection();
+      const agentId = workspace.scopes.current().agentId;
+
+      if (connection.phase !== "connected" || agentId === null) return null;
+
+      return { home: connection.home, agentId, conversationId: "" };
+    },
+    log: report,
+  });
+
+  notifications.startPolling({
+    readSchedule: () => pollReads.readSchedule(),
+    readDream: () => pollReads.readDream(),
+    dreamScope: () => {
+      const focused = workspace.scopes.focused();
+
+      return focused === null
+        ? null
+        : { agentId: focused.agentId, conversationId: focused.conversationId };
+    },
+    // A completion the reader is looking at is recorded and not announced. The
+    // panel host answers which page is on screen; a build with no such host
+    // reports "not visible", which errs towards announcing.
+    dreamVisible: () => {
+      const shown = controller.panelHost().visiblePageScope?.("dream");
+      const focused = workspace.scopes.focused();
+
+      return (
+        shown !== undefined &&
+        shown !== null &&
+        focused !== null &&
+        canonicalHomeKey(shown.home) === canonicalHomeKey(focused.home) &&
+        shown.agentId === focused.agentId &&
+        shown.conversationId === focused.conversationId
+      );
+    },
+  });
   const installedOpener: PanelOpener = {
     open: () => {
       controller.open();
@@ -577,6 +668,13 @@ export function activate(context: vscode.ExtensionContext): void {
   // The search command: the workspace scope's own answer, handed to the opener.
   const openSearch = createSearchCommand(pageEntryScope, openAtScope, warnCommandRefused, log);
   context.subscriptions.push(vscode.commands.registerCommand(COMMAND_OPEN_SEARCH, openSearch));
+
+  // The log command: the second action on every failure notice, and a palette
+  // entry of its own. Registered here because the channel is created above, and
+  // answered from the same handle the notice's button reaches.
+  context.subscriptions.push(
+    vscode.commands.registerCommand(COMMAND_OPEN_LOGS, createOpenLogsCommand(log)),
+  );
 
   // The dream command: the same confirmed place, opened on the shared dream page.
   const openDream = createDreamCommand(pageEntryScope, openAtScope, warnCommandRefused, log);

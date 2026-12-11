@@ -366,6 +366,21 @@ export interface PanelHost {
    */
   activeConversationScope?(): PanelConversationScope | null;
   /**
+   * The confirmed pair of a page whose panel is on screen right now.
+   *
+   * The dream notification's rule is that a completion the reader is looking at
+   * is recorded and not announced, and the background poller asks that question
+   * without a document having just read anything -- so the answer has to come
+   * from the panel's own visibility flag rather than from a page's read. Only a
+   * panel that is both visible and carrying a confirmed pair answers; a page that
+   * follows the window, a hidden tab and a page this build does not show all
+   * answer `null`, which the caller treats as "not on screen".
+   *
+   * @param pageId the page to ask about
+   * @returns the visible panel's scope, or `null`
+   */
+  visiblePageScope?(pageId: PageId): PanelConversationScope | null;
+  /**
    * Mark the panels of one conversation as no longer readable, without closing
    * them.
    *
@@ -648,6 +663,29 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
       }
 
       return { home: active.home, agentId, conversationId };
+    },
+
+    visiblePageScope(pageId: PageId): PanelConversationScope | null {
+      const shown = [...(panels.get(pageId)?.values() ?? [])].find((live) => live.panel.visible);
+
+      if (shown === undefined || shown.home === null) return null;
+
+      const agentId = shown.params["agentId"];
+      const conversationId = shown.params["conversationId"];
+
+      // A page on screen with no confirmed pair is still not something a notice
+      // can be suppressed against: "the reader is looking at a dream panel for
+      // this pair" is the fact the caller needs, and half of it is not that fact.
+      if (
+        typeof agentId !== "string" ||
+        agentId === "" ||
+        typeof conversationId !== "string" ||
+        conversationId === ""
+      ) {
+        return null;
+      }
+
+      return { home: shown.home, agentId, conversationId };
     },
 
     invalidateConversation(scope: PanelConversationScope, detail: string): void {

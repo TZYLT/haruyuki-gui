@@ -964,6 +964,8 @@ describe("controller: the child's phases", () => {
       failure: { kind: "start-failed", detail: "the engine home is already in use" },
     });
 
+    // The claim is a file: the post that names its holder waits for that read.
+    await until(() => JSON.stringify(panel.posted).includes('"homeInUse"'));
     const posted = panel.posted.filter(
       (message) => (message as { kind: string }).kind === "status",
     ) as { failure?: { kind: string; homeInUse?: { homeDir: string } } }[];

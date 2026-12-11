@@ -148,7 +148,10 @@ describe("the fault model", () => {
     });
 
     expect(held.situation).toBe("homeInUse");
-    expect(held.actions).toEqual(["retry", "openLogs"]);
+    // Three answers, and the takeover is one of them: the user reading this page
+    // is the second instance, and being told to try again forever is not a
+    // repair. Another directory is the answer that needs nothing from the holder.
+    expect(held.actions).toEqual(["retry", "takeOverHome", "chooseHomeDir"]);
     expect(held.confirmsHomeDir).toBe(false);
 
     // The same kind without the marker keeps the generic situation: the marker is
@@ -156,6 +159,52 @@ describe("the fault model", () => {
     expect(toShellFault({ kind: "start-failed", detail: "no spawn" }).situation).toBe(
       "engineStopped",
     );
+  });
+
+  it("offers the takeover only for a claim that names a stoppable engine", () => {
+    const claim = { kind: "start-failed", detail: "the engine home is already in use" };
+
+    // The claim names an engine that is not its own host: the takeover can stop
+    // it, and the page therefore asks for the second answer before sending it.
+    const takeover = toShellFault({
+      ...claim,
+      homeInUse: { homeDir: "/home/a", hostPid: 100, enginePid: 200 },
+    });
+
+    expect(takeover.takeOverBlock).toBeNull();
+    expect(takeover.confirmsTakeOver).toBe(true);
+
+    // No engine pid: a claim that names only its host offers no process a
+    // takeover may stop, so the answer is shown disabled with that reason.
+    const noEngine = toShellFault({
+      ...claim,
+      homeInUse: { homeDir: "/home/a", hostPid: 100 },
+    });
+
+    expect(noEngine.takeOverBlock).toBe("noEnginePid");
+    expect(noEngine.confirmsTakeOver).toBe(false);
+    // The answer is still in the row: a hidden button would leave the user unable
+    // to tell a missing answer from a claim that cannot be taken over.
+    expect(noEngine.actions).toContain("takeOverHome");
+
+    // The engine pid is the host's own: stopping it would end another
+    // application's process, which is the same refusal one step further along.
+    const hostEngine = toShellFault({
+      ...claim,
+      homeInUse: { homeDir: "/home/a", hostPid: 100, enginePid: 100 },
+    });
+
+    expect(hostEngine.takeOverBlock).toBe("enginePidIsHost");
+    expect(hostEngine.confirmsTakeOver).toBe(false);
+
+    // A record written before the claim carried an engine pid is the same
+    // refusal, and the page can say which one it is.
+    const legacy = toShellFault({
+      ...claim,
+      homeInUse: { homeDir: "/home/a", hostPid: 100, legacy: true },
+    });
+
+    expect(legacy.takeOverBlock).toBe("noEnginePid");
   });
 
   it("keeps the held-home marker when the message is narrowed", () => {
@@ -172,6 +221,75 @@ describe("the fault model", () => {
     expect(
       narrowStatusFailure({ kind: "start-failed", detail: "x", homeInUse: {} })?.homeInUse,
     ).toBeUndefined();
+  });
+
+  it("carries the holder's structured facts through the message", () => {
+    // What the host reads out of the claim, as the page needs it: who holds the
+    // home, whether that holder is alive, and whether its claim can be reclaimed.
+    const narrowed = narrowStatusFailure({
+      kind: "start-failed",
+      detail: "the engine home is already in use",
+      homeInUse: {
+        homeDir: "/home/somebody/.haruyuki",
+        shell: "vscode",
+        hostPid: 100,
+        enginePid: 200,
+        startedAt: 1_700_000_000_000,
+        heartbeatAt: 1_700_000_050_000,
+        alive: true,
+        stale: false,
+        legacy: false,
+      },
+    });
+
+    expect(narrowed?.homeInUse).toEqual({
+      homeDir: "/home/somebody/.haruyuki",
+      shell: "vscode",
+      hostPid: 100,
+      enginePid: 200,
+      startedAt: 1_700_000_000_000,
+      heartbeatAt: 1_700_000_050_000,
+      alive: true,
+      stale: false,
+      legacy: false,
+    });
+
+    // The page draws its three state sentences from exactly these three fields,
+    // so a message that lost them would make every holder look live.
+    const held = toShellFault(narrowed!);
+
+    expect(held.takeOverBlock).toBeNull();
+  });
+
+  it("drops holder fields that are not what the page draws", () => {
+    // The message is untrusted input. A pid that names no process, an instant
+    // that is not one and a shell neither product ships are dropped rather than
+    // carried: a guessed value would let the page offer a takeover of a process
+    // the claim never named.
+    const narrowed = narrowStatusFailure({
+      kind: "start-failed",
+      detail: "x",
+      homeInUse: {
+        homeDir: "/home/a",
+        shell: "electron",
+        hostPid: 0,
+        enginePid: "200",
+        startedAt: "yesterday",
+        alive: "yes",
+      },
+    });
+
+    expect(narrowed?.homeInUse).toEqual({ homeDir: "/home/a" });
+
+    // A heartbeat of `null` is a fact -- no beat was read -- and is kept so the
+    // page can say "not recorded" instead of drawing a blank row.
+    expect(
+      narrowStatusFailure({
+        kind: "start-failed",
+        detail: "x",
+        homeInUse: { homeDir: "/home/a", heartbeatAt: null, shell: null },
+      })?.homeInUse,
+    ).toEqual({ homeDir: "/home/a", heartbeatAt: null, shell: null });
   });
 
   it("falls back to the missing-engine page for a kind it cannot place", () => {

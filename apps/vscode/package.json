@@ -27,6 +27,7 @@
     "onCommand:haruyuki.openConcurrency",
     "onCommand:haruyuki.openSettings",
     "onCommand:haruyuki.reconnect",
+    "onCommand:haruyuki.openLogs",
     "onCommand:haruyuki.takeOverHome",
     "onCommand:haruyuki.openTerminal",
     "onCommand:haruyuki.openMemoryFolder",
@@ -100,6 +101,11 @@
       {
         "command": "haruyuki.reconnect",
         "title": "Reconnect",
+        "category": "Haruyuki"
+      },
+      {
+        "command": "haruyuki.openLogs",
+        "title": "Open Haruyuki Logs",
         "category": "Haruyuki"
       },
       {

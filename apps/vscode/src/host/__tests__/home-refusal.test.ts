@@ -62,10 +62,70 @@ describe("homeRefusalOf", () => {
     });
   });
 
+  it("carries the holder's structured facts when the claim was read", () => {
+    // A second instance has to name who holds the directory and what a takeover
+    // would act on, so the facts travel with the refusal instead of being read
+    // again by the page.
+    const refusal = homeRefusalOf({ kind: "start-failed" }, "C:/home", true, {
+      shell: "desktop",
+      hostPid: 1200,
+      enginePid: 4300,
+      startedAt: 1_767_000_000_000,
+      heartbeatAt: 1_767_000_030_000,
+      alive: true,
+      stale: false,
+      legacy: false,
+    });
+
+    expect(refusal).toEqual({
+      homeInUse: {
+        homeDir: "C:/home",
+        shell: "desktop",
+        hostPid: 1200,
+        enginePid: 4300,
+        startedAt: 1_767_000_000_000,
+        heartbeatAt: 1_767_000_030_000,
+        alive: true,
+        stale: false,
+        legacy: false,
+      },
+    });
+  });
+
+  it("keeps only the fields the claim actually recorded", () => {
+    // A legacy claim names no engine and no shell; forwarding `undefined` as a
+    // value would let a page draw "not recorded" for a fact it never received.
+    const refusal = homeRefusalOf({ kind: "start-failed" }, "C:/home", true, { legacy: true });
+
+    expect(refusal).toEqual({ homeInUse: { homeDir: "C:/home", legacy: true } });
+    expect(refusal?.homeInUse).not.toHaveProperty("enginePid");
+    expect(refusal?.homeInUse).not.toHaveProperty("shell");
+  });
+
+  it("still names the directory when the claim could not be read", () => {
+    // The heading only needs the directory, and a claim that is present but
+    // unreadable must not take that fact away with it.
+    expect(homeRefusalOf({ kind: "start-failed" }, "C:/home", true, null)).toEqual({
+      homeInUse: { homeDir: "C:/home" },
+    });
+  });
+
+  it("forwards a host-named engine pid rather than deciding what to do with it", () => {
+    // Whether that pid may be stopped is the takeover page's question: this layer
+    // carries the claim's fields as they are, so the page and the flow answer with
+    // the same rule instead of one of them guessing here.
+    expect(
+      homeRefusalOf({ kind: "start-failed" }, "C:/home", true, { hostPid: 1200, enginePid: 1200 }),
+    ).toEqual({ homeInUse: { homeDir: "C:/home", hostPid: 1200, enginePid: 1200 } });
+  });
+
   it("leaves a start failure alone when the claim is gone", () => {
     // The other process let go between the refusal and this status: retry is the
     // honest answer, and the generic start page already offers it.
     expect(homeRefusalOf({ kind: "start-failed" }, "C:/home", false)).toBeUndefined();
+    expect(
+      homeRefusalOf({ kind: "start-failed" }, "C:/home", false, { enginePid: 4300 }),
+    ).toBeUndefined();
   });
 
   it("leaves every other failure kind alone", () => {

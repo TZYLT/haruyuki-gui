@@ -127,6 +127,11 @@ export function createEntryStart(deps: EntryStartDeps): EntryStart {
     nextGeneration: deps.nextGeneration,
     postStatus: deps.postStatus,
     lastStatus: deps.lastStatus,
+    // The fault page's two home answers are the cursor's own verbs: a takeover
+    // waits for the running start, refuses a home this window would not serve and
+    // starts the child, and a picked home is trialled and adopted or rolled back.
+    takeOverHome: (target: string) => deps.home.takeOver(target),
+    selectHome: (target: string) => deps.home.select(target),
     ...(deps.noteStart === undefined ? {} : { noteStart: deps.noteStart }),
   });
 

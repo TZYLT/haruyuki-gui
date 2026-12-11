@@ -38,6 +38,7 @@ import { RENDER_MATH_SAVE_FAILED } from "./render-math-preference.js";
 
 import type { RuntimeFailure } from "../core/ipc.js";
 import type { ConversationIdentity } from "./conversation-feed.js";
+import type { HomeRefusal } from "./engine-failure.js";
 import type { PanelPrefsStore } from "./prefs.js";
 
 /** The announcement a panel makes, in the two versions the core compares. */
@@ -52,10 +53,14 @@ export type BridgeAnnouncement = {
  * `homeInUse` is added by the host process when the engine refused a home
  * another process owns: the child's message cannot carry it (it sends the kind
  * and a sentence), and the panel needs the cause as a value rather than prose.
+ *
+ * The marker carries the holder's structured facts, read from the claim by the
+ * lock's own reader: the page names the other window and offers a takeover, and
+ * a takeover may only stop the engine pid the claim records. The type is the one
+ * `./engine-failure.ts` produces, so the writer and the reader of these fields
+ * cannot drift into two shapes.
  */
-export type ReportedFailure = RuntimeFailure & {
-  readonly homeInUse?: { readonly homeDir: string };
-};
+export type ReportedFailure = RuntimeFailure & Partial<HomeRefusal>;
 
 /**
  * The `status` message the panel accepts.

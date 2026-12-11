@@ -406,23 +406,74 @@ export function takeoverBlockOf(holder: HomeLockHolder): TakeoverBlock | null {
 }
 
 /**
+ * A claim plus the two engine-identity facts the holder view is growing.
+ *
+ * The takeover evidence gate compares the engine process's image path and its
+ * creation instant against what the caller says it spawned. A claim that carries
+ * neither can only be compared on the claim time, which precedes the spawn by an
+ * unknown delay; carrying them turns a tolerant comparison into an exact one.
+ *
+ * These two members are read defensively -- `undefined` when the installed core
+ * does not write them yet -- so this shell works against both the current holder
+ * view and the one that will publish them. Nothing here invents a value.
+ */
+export type TakeoverHolderView = HomeLockHolder & {
+  /** Absolute image path of the engine process the holder started. */
+  readonly engineExePath?: string | null;
+  /** `Date.now()` when that engine process was created, in epoch milliseconds. */
+  readonly engineStartedAt?: number | null;
+};
+
+/**
+ * The subject a takeover is asked about, widened with the engine's start instant.
+ *
+ * {@link TakeoverSubject} names the host's claim time as its start; when the
+ * claim also records when the engine itself was created, that instant is the
+ * better evidence anchor and travels beside it. The field names are the ones the
+ * holder view publishes, so a core that consumes them needs no translation here.
+ */
+export type TakeoverSubjectFacts = TakeoverSubject & {
+  readonly engineStartedAt?: number | null;
+};
+
+/**
+ * Read one optional engine-identity member off a claim that may not carry it.
+ *
+ * @param value whatever the holder object holds under that name
+ * @returns the value when it is usable, else `undefined`
+ */
+function enginePathOf(value: unknown): string | null | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+
+/** @returns the instant when it is a finite positive number, else `undefined` */
+function engineInstantOf(value: unknown): number | null | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+/**
  * The subject a takeover is asked about, or `null` when the claim names no engine.
  *
- * The engine image path and token file are not in the claim, so they stay absent:
- * the evidence gate needs facts, and a guessed one would answer a question nobody
- * asked.
+ * The token file is not in the claim, so it stays absent: the evidence gate needs
+ * facts, and a guessed one would answer a question nobody asked. The image path
+ * and the engine's own start instant are carried when the claim records them.
  *
- * @param holder the structured claim
+ * @param holder the structured claim, possibly with the engine-identity fields
  * @returns the subject, or `null` when there is no engine pid
  */
-export function takeoverSubjectOf(holder: HomeLockHolder): TakeoverSubject | null {
+export function takeoverSubjectOf(holder: TakeoverHolderView): TakeoverSubjectFacts | null {
   if (takeoverBlockOf(holder) !== null) return null;
+
+  const engineExePath = enginePathOf(holder.engineExePath);
+  const engineStartedAt = engineInstantOf(holder.engineStartedAt);
 
   return {
     hostPid: holder.hostPid,
     enginePid: holder.enginePid ?? null,
     startedAt: holder.startedAt,
     shell: holder.shell,
+    ...(engineExePath === undefined ? {} : { engineExePath }),
+    ...(engineStartedAt === undefined ? {} : { engineStartedAt }),
   };
 }
 

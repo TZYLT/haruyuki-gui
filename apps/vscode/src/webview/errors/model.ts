@@ -17,9 +17,15 @@
  * | the directory is not an engine | choose another directory, read the log |
  * | the build was never tested | connect anyway, choose another directory |
  * | no folder is open | open a folder, or accept the home directory |
+ * | another window holds the home | retry, take it over, or use another directory |
  *
  * A page that offered the same buttons in all four cases would be a page the user
  * has to diagnose before they can use it, which is the state this replaces.
+ *
+ * The held-home row is the one whose answers are conditional, which is why it has
+ * two members of its own below: a takeover is only offered when the claim names an
+ * engine process that is not the holder's own host, and the page has to show the
+ * reason instead of a button it cannot honour.
  */
 
 /**
@@ -36,7 +42,9 @@ export type ShellFaultAction =
   | "openFolder"
   | "connectAnyway"
   | "useHomeDir"
-  | "retry";
+  | "retry"
+  | "takeOverHome"
+  | "chooseHomeDir";
 
 /**
  * Which of the four situations the page is in.
@@ -75,8 +83,47 @@ export interface FaultInput {
    * failure and this process adds the cause. A page that switched on `kind`
    * alone could not tell this refusal from a spawn that simply failed.
    */
-  readonly homeInUse?: { readonly homeDir: string };
+  readonly homeInUse?: HomeOwner;
 }
+
+/**
+ * Who holds the refused home, as far as the claim records it.
+ *
+ * The host reads these fields out of the claim with the lock's own reader; this
+ * module only narrows what arrived, so a page never re-derives `alive` or `stale`
+ * and never parses a sentence. Everything but `homeDir` is optional because a
+ * claim written before a field existed does not carry it -- and an invented value
+ * would let the page offer a takeover the host would refuse.
+ */
+export interface HomeOwner {
+  /** The directory the other process holds. */
+  readonly homeDir: string;
+  /** Shell family that holds it, or `null` when the claim does not say. */
+  readonly shell?: "desktop" | "vscode" | null;
+  /** The process that claimed the home; never a stop target. */
+  readonly hostPid?: number;
+  /** The engine that host started; the only process a takeover may stop. */
+  readonly enginePid?: number;
+  /** When the holder claimed the home, in epoch milliseconds. */
+  readonly startedAt?: number;
+  /** The holder's last beat in epoch milliseconds, or `null` when none was read. */
+  readonly heartbeatAt?: number | null;
+  /** Whether the holder's process existed when the claim was read. */
+  readonly alive?: boolean;
+  /** Whether the claim counts as reclaimable by the lock's own threshold. */
+  readonly stale?: boolean;
+  /** True when the record predates the engine-identity fields. */
+  readonly legacy?: boolean;
+}
+
+/**
+ * Why a takeover is not offered, in the takeover flow's own words.
+ *
+ * The two values are the refusal codes the host's flow uses, so the page and the
+ * host cannot disagree about which claim is takeable: the page shows the reason
+ * and disables the button, and the host would answer the same code.
+ */
+export type TakeOverBlock = "noEnginePid" | "enginePidIsHost";
 
 /** What the page renders, decided once, here. */
 export interface ShellFaultView {
@@ -93,6 +140,22 @@ export interface ShellFaultView {
    * the second answer itself rather than leaving it to the host.
    */
   readonly confirmsHomeDir: boolean;
+  /**
+   * Why the takeover answer is not offered, or `null` when it is.
+   *
+   * The page renders the answer disabled and shows this as the reason, rather
+   * than hiding it: a user who cannot see the button cannot tell whether the
+   * page is missing an answer or whether this claim cannot be taken over.
+   */
+  readonly takeOverBlock: TakeOverBlock | null;
+  /**
+   * Whether the takeover answer must be confirmed before it is sent.
+   *
+   * Taking a directory over stops another window's engine, so the impact is
+   * shown beside the button that carries it -- and only while the answer is
+   * available at all.
+   */
+  readonly confirmsTakeOver: boolean;
 }
 
 /**
@@ -151,11 +214,34 @@ const ACTIONS: Readonly<Record<ShellFaultSituation, readonly ShellFaultAction[]>
   // Retry is the whole answer here: the core is the shell's own child, and the
   // folder has not changed.
   coreStopped: ["retry", "openLogs"],
-  // The directory belongs to another live Haruyuki, so neither retry nor another
-  // engine folder is guaranteed to help: retry leads because the other window may
-  // have been closed since, and the log is what explains which process it was.
-  homeInUse: ["retry", "openLogs"],
+  // The directory belongs to another live Haruyuki. Retry leads because the
+  // other window may have been closed since; the takeover is the answer for a
+  // holder that is still there; another directory is the answer for a user who
+  // does not want to stop anything.
+  homeInUse: ["retry", "takeOverHome", "chooseHomeDir"],
 };
+
+/**
+ * Why a takeover of this home is not offered, if it is not.
+ *
+ * The rule is the takeover flow's, written out again here because a document
+ * cannot import the host: a claim that names no engine process offers only its
+ * host pid, and that pid is never a stop target -- stopping it would end another
+ * application's process. `enginePid === hostPid` is the same refusal one step
+ * further along, and both have to be visible instead of silently missing.
+ *
+ * @param owner the holder the failure carried, when it carried one
+ * @returns the reason, or `null` when the claim names a stoppable engine
+ */
+function takeOverBlockOf(owner: HomeOwner | undefined): TakeOverBlock | null {
+  const enginePid = owner?.enginePid;
+
+  if (enginePid === undefined || !Number.isInteger(enginePid) || enginePid <= 0) {
+    return "noEnginePid";
+  }
+
+  return enginePid === owner?.hostPid ? "enginePidIsHost" : null;
+}
 
 /**
  * Decide the page for one failure.
@@ -171,10 +257,14 @@ export function toShellFault(failure: FaultInput): ShellFaultView {
   const situation =
     failure.homeInUse === undefined ? (SITUATIONS[failure.kind] ?? "engineMissing") : "homeInUse";
 
+  const takeOverBlock = failure.homeInUse === undefined ? null : takeOverBlockOf(failure.homeInUse);
+
   return {
     situation,
     actions: ACTIONS[situation],
     failure,
     confirmsHomeDir: situation === "noWorkspace",
+    takeOverBlock,
+    confirmsTakeOver: situation === "homeInUse" && takeOverBlock === null,
   };
 }
