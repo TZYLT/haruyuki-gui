@@ -529,6 +529,34 @@ describe("createMessageSearch", () => {
     });
   });
 
+  it("forwards the date bounds the caller stated, unchanged", async () => {
+    const { action, send } = actionWith({ ok: true, response: responseOf([]) });
+
+    await action.search({
+      ...REQUEST,
+      startDate: "2026-11-01T00:00:00.000Z",
+      endDate: "2026-11-30T23:59:59.999Z",
+    });
+
+    expect(wireOf(send)).toEqual({
+      runtime: { agent_id: AGENT, conversation_id: CONVERSATION },
+      query: "hello",
+      search_mode: "fts",
+      limit: 10,
+      start_date: "2026-11-01T00:00:00.000Z",
+      end_date: "2026-11-30T23:59:59.999Z",
+    });
+  });
+
+  it("sends no date bound when the caller stated none", async () => {
+    const { action, send } = actionWith({ ok: true, response: responseOf([]) });
+
+    await action.search(REQUEST);
+
+    expect("start_date" in wireOf(send)).toBe(false);
+    expect("end_date" in wireOf(send)).toBe(false);
+  });
+
   it("maps the engine's scope refusal to its own failure code", async () => {
     const refusal = `invalid_scope: ${wireIdOf("message.search")} requires runtime.agent_id, or all_agents: true`;
     const { action, send } = actionWith({ ok: true, response: refusalOf(refusal) });
@@ -732,6 +760,12 @@ describe("createMessageSearch", () => {
       asRequest({ query: "hello", limit: "10", runtime: { agentId: AGENT } }),
       asRequest({ query: "hello", searchMode: "bm25", runtime: { agentId: AGENT } }),
       asRequest({ query: "hello", startDate: "tomorrow", runtime: { agentId: AGENT } }),
+      asRequest({
+        query: "hello",
+        startDate: "2026-12-02T00:00:00.000Z",
+        endDate: "2026-12-01T00:00:00.000Z",
+        runtime: { agentId: AGENT },
+      }),
       asRequest({ query: "hello", allAgents: true }),
     ];
 

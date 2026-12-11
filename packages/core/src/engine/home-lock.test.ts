@@ -19,7 +19,7 @@ import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -27,8 +27,11 @@ import {
   acquireHomeLock,
   HOME_LOCK_DIR_NAME,
   HOME_LOCK_HELD,
+  inspectHomeLock,
   isHomeLockHeldError,
 } from "./home-lock";
+import { takeOverStaleHome } from "../supervision/takeover";
+import type { ProcessEvidence } from "../supervision/types";
 import {
   delay,
   makeDir,
@@ -116,8 +119,15 @@ describe("acquireHomeLock", () => {
     expect(error.code).toBe(HOME_LOCK_HELD);
     expect(error.home).toBe(path.resolve(home));
     expect(error.holder?.pid).toBe(pid);
+    expect(error.holder?.hostPid).toBe(pid);
+    expect(error.holder?.shell).toBeNull();
+    expect(error.holder?.enginePid).toBeUndefined();
     expect(error.holder?.startedAt).toBe(startedAt);
     expect(error.holder?.alive).toBe(true);
+    expect(error.holder?.stale).toBe(false);
+    // The record this test writes is the pre-identity format, and the refusal
+    // says so instead of pretending the claim names an engine.
+    expect(error.holder?.legacy).toBe(true);
     expect(error.message).toContain(`pid ${pid}`);
     expect(error.message).toContain("choose another directory");
     expect(error.message).toContain(path.resolve(home));
@@ -203,6 +213,199 @@ describe("acquireHomeLock", () => {
   });
 });
 
+describe("holder identity", () => {
+  it("records the host pid, shell and engine pid in holder.json", async () => {
+    const home = await makeDir(await makeRoot(), "home");
+    const lock = await acquireHomeLock(home, { identity: { shell: "desktop" } });
+
+    expect(lock.holder).toMatchObject({
+      pid: process.pid,
+      hostPid: process.pid,
+      shell: "desktop",
+      alive: true,
+      stale: false,
+      legacy: false,
+    });
+    expect(lock.holder?.enginePid).toBeUndefined();
+
+    const initial = await readHolderRecord(lockDirectory(home));
+    expect(initial.pid).toBe(process.pid);
+    expect(initial.hostPid).toBe(process.pid);
+    expect(initial.shell).toBe("desktop");
+    expect(initial.heartbeatAt).toBeGreaterThan(0);
+    expect(initial.enginePid).toBeUndefined();
+
+    // The child does not exist when the claim is taken, so its pid arrives
+    // afterwards, and the first one wins because one claim is one engine tree.
+    expect(await lock.recordEnginePid(424_242)).toBe(true);
+    expect(lock.holder?.enginePid).toBe(424_242);
+    expect(await lock.recordEnginePid(424_243)).toBe(false);
+    // A host pid is never recorded as the engine: a takeover would kill the host.
+    expect(await lock.recordEnginePid(process.pid)).toBe(false);
+
+    const updated = await readHolderRecord(lockDirectory(home));
+    expect(updated.enginePid).toBe(424_242);
+    expect(updated.nonce).toBe(initial.nonce);
+
+    await lock.release();
+
+    // A claim can also be created with an engine already known, which is what a
+    // shell that adopts a running engine does.
+    const seeded = await acquireHomeLock(await makeDir(await makeRoot(), "home"), {
+      identity: { hostPid: process.pid, enginePid: 777, shell: "vscode" },
+    });
+    expect(seeded.holder?.enginePid).toBe(777);
+
+    if (seeded.home === null) {
+      throw new Error("expected the seeded claim to name its home");
+    }
+
+    expect((await readHolderRecord(lockDirectory(seeded.home))).enginePid).toBe(777);
+    await seeded.release();
+  });
+
+  it("mirrors the heartbeat into holder.json while the claim is held", async () => {
+    const home = await makeDir(await makeRoot(), "home");
+    const lock = await acquireHomeLock(home, { heartbeatIntervalMs: 40 });
+    const first = await readHolderRecord(lockDirectory(home));
+
+    await delay(200);
+
+    const later = await readHolderRecord(lockDirectory(home));
+    expect(later.nonce).toBe(first.nonce);
+    expect(later.heartbeatAt ?? 0).toBeGreaterThan(first.startedAt);
+    await lock.release();
+  });
+
+  it("inspects a claim without taking it", async () => {
+    const home = await makeDir(await makeRoot(), "home");
+
+    expect(await inspectHomeLock(undefined)).toEqual({
+      home: null,
+      present: false,
+      holder: null,
+      stale: false,
+    });
+
+    const lock = await acquireHomeLock(home, { identity: { shell: "vscode" } });
+    const inspection = await inspectHomeLock(home);
+
+    expect(inspection.home).toBe(path.resolve(home));
+    expect(inspection.present).toBe(true);
+    expect(inspection.stale).toBe(false);
+    expect(inspection.holder).toMatchObject({
+      pid: process.pid,
+      hostPid: process.pid,
+      shell: "vscode",
+      alive: true,
+      legacy: false,
+    });
+
+    await lock.release();
+    expect((await inspectHomeLock(home)).present).toBe(false);
+  });
+});
+
+describe("stale claim observability", () => {
+  it("reports the claim it replaced as a value", async () => {
+    const home = await makeDir(await makeRoot(), "home");
+    await writeForeignClaim(home, {
+      pid: process.pid,
+      startedAt: 1_000,
+      heartbeatAt: Date.now() - 10_000,
+    });
+
+    const lock = await acquireHomeLock(home, { staleAfterMs: 1_000 });
+
+    expect(lock.reclaimed).toMatchObject({
+      kind: "stale-lock-reclaimed",
+      home: path.resolve(home),
+      at: expect.any(Number),
+      previous: expect.objectContaining({
+        pid: process.pid,
+        alive: true,
+        stale: true,
+        legacy: true,
+      }),
+    });
+
+    await lock.release();
+  });
+
+  it("reports no reclaim for a home it created itself", async () => {
+    const home = await makeDir(await makeRoot(), "home");
+    const lock = await acquireHomeLock(home);
+
+    expect(lock.reclaimed).toBeNull();
+    await lock.release();
+  });
+});
+
+describe("takeover hand-off", () => {
+  it("refuses to blind-kill a legacy claim that names no engine", async () => {
+    const home = await makeDir(await makeRoot(), "home");
+    await writeForeignClaim(home, { pid: 999_999, startedAt: 1_000, heartbeatAt: Date.now() });
+
+    const inspection = await inspectHomeLock(home);
+    if (inspection.holder === null) {
+      throw new Error("expected the claim to report a holder");
+    }
+
+    const killed: number[] = [];
+    const result = await takeOverStaleHome(inspection.holder, {
+      collect: () =>
+        Promise.reject(new Error("a claim with no engine pid must not even collect evidence")),
+      kill: (marker) => {
+        killed.push(marker.pid);
+        return Promise.resolve({ ok: true });
+      },
+    });
+
+    expect(result.outcome).toBe("refused");
+    expect(result.code).toBe("no-engine-pid");
+    expect(killed).toEqual([]);
+  });
+
+  it("kills the recorded engine once the evidence identifies it", async () => {
+    const home = await makeDir(await makeRoot(), "home");
+    const lock = await acquireHomeLock(home);
+
+    await lock.recordEnginePid(31_337);
+
+    // Read the holder after recording: the handle's view is live, and a snapshot
+    // taken before the record would carry no engine pid.
+    const claimed = lock.holder;
+
+    if (claimed === null) {
+      throw new Error("expected the claim to report a holder");
+    }
+
+    const killed: number[] = [];
+    const result = await takeOverStaleHome(
+      { ...claimed, engineExePath: "engine-node" },
+      {
+        collect: (marker) =>
+          Promise.resolve(
+            evidenceFor({
+              pid: marker.pid,
+              imagePath: "engine-node",
+              createdAt: new Date(claimed.startedAt).toISOString(),
+            }),
+          ),
+        kill: (marker) => {
+          killed.push(marker.pid);
+          return Promise.resolve({ ok: true });
+        },
+      },
+    );
+
+    expect(result.outcome).toBe("killed");
+    expect(result.enginePid).toBe(31_337);
+    expect(killed).toEqual([31_337]);
+    await lock.release();
+  });
+});
+
 describe("same-process re-entry", () => {
   it("shares one claim and removes it only with the last release", async () => {
     const home = await makeDir(await makeRoot(), "home");
@@ -244,7 +447,9 @@ describe("cross-process reclaim", () => {
     const modulePath = fileURLToPath(new URL("./home-lock.ts", import.meta.url));
     const script = path.join(root, "race.mjs");
     const goFile = path.join(root, "go");
+    const hooks = path.join(root, "resolve-hooks.mjs");
     await writeFile(script, RACE_SOURCE, "utf8");
+    await writeFile(hooks, RESOLVE_HOOKS_SOURCE, "utf8");
 
     // A stale claim both processes will see at the same moment: the pid is alive
     // (this test process), the heartbeat is far past the child's threshold.
@@ -254,8 +459,8 @@ describe("cross-process reclaim", () => {
       heartbeatAt: Date.now() - 10_000,
     });
 
-    const first = spawnRaceChild(script, modulePath, home, goFile);
-    const second = spawnRaceChild(script, modulePath, home, goFile);
+    const first = spawnRaceChild(script, hooks, modulePath, home, goFile);
+    const second = spawnRaceChild(script, hooks, modulePath, home, goFile);
 
     await waitFor(
       () =>
@@ -279,6 +484,34 @@ describe("cross-process reclaim", () => {
 });
 
 // --- helpers ---------------------------------------------------------------
+
+/**
+ * Resolution the children need to run the module from source.
+ *
+ * Node runs a `.ts` entry natively, but a relative import inside that source
+ * names its sibling without an extension because the repository is bundled
+ * rather than executed raw. The hook supplies what the bundler would: for a
+ * relative specifier with no file of its own, try `.ts` and then `index.ts`.
+ */
+const RESOLVE_HOOKS_SOURCE = `import { existsSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { fileURLToPath } from "node:url";
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const plain = /^\\.[^/]*(\\/|$)/.test(specifier) && !/\\.[cm]?[jt]sx?$/.test(specifier);
+    if (plain && context.parentURL !== undefined) {
+      for (const suffix of [".ts", "/index.ts"]) {
+        const candidate = new URL(specifier + suffix, context.parentURL);
+        if (existsSync(fileURLToPath(candidate))) {
+          return nextResolve(specifier + suffix, context);
+        }
+      }
+    }
+    return nextResolve(specifier, context);
+  },
+});
+`;
 
 /**
  * A child that waits for the parent's start file and then races to claim `home`.
@@ -326,14 +559,26 @@ type RaceChild = {
 
 function spawnRaceChild(
   script: string,
+  hooks: string,
   modulePath: string,
   home: string,
   goFile: string,
 ): RaceChild {
   const child = track(
-    spawn(process.execPath, [script, modulePath, home, goFile], {
-      stdio: ["ignore", "pipe", "pipe"],
-    }),
+    spawn(
+      process.execPath,
+      [
+        // `--import` takes a URL, not a Windows path: a drive letter would be read
+        // as a package name and the hook would never load.
+        "--import",
+        pathToFileURL(hooks).href,
+        script,
+        modulePath,
+        home,
+        goFile,
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    ),
   );
   const lines: string[] = [];
 
@@ -367,6 +612,10 @@ type HolderRecord = {
   nonce: string;
   pid: number;
   startedAt: number;
+  hostPid?: number;
+  enginePid?: number;
+  shell?: string;
+  heartbeatAt?: number;
 };
 
 async function readHolderRecord(directory: string): Promise<HolderRecord> {
@@ -377,6 +626,22 @@ async function readHolderRecord(directory: string): Promise<HolderRecord> {
   }
 
   return parsed as HolderRecord;
+}
+
+/** Synthetic evidence for a takeover decision; the OS reader is exercised elsewhere. */
+function evidenceFor(overrides: Partial<ProcessEvidence>): ProcessEvidence {
+  return {
+    pid: 0,
+    alive: true,
+    imagePath: null,
+    createdAt: null,
+    runToken: null,
+    tokenFileExists: false,
+    portListening: false,
+    matched: false,
+    reason: "",
+    ...overrides,
+  };
 }
 
 type ForeignClaim = {

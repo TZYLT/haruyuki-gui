@@ -14,14 +14,31 @@
  * either creates it or fails with `EEXIST` atomically on every platform we ship.
  * Inside it the owner writes, in this order:
  *
- * - `holder.json`: `{ "nonce": string, "pid": number, "startedAt": number }`,
- *   written once and never rewritten;
+ * - `holder.json`: `{ "nonce": string, "pid": number, "hostPid": number,
+ *   "startedAt": number, "heartbeatAt": number }`, plus `"enginePid": number`
+ *   once the child exists and `"shell": "desktop" | "vscode"` when the claiming
+ *   shell names itself. The record is defined in `home-lock-holder.ts`, which
+ *   also documents the compatibility rule: a file with only `nonce`, `pid` and
+ *   `startedAt` is a valid, older record and is read as `legacy: true`.
  * - `heartbeat`: an empty file whose mtime is refreshed every 2 s while the claim
  *   is held.
  *
- * The heartbeat is an mtime rather than a rewritten JSON field on purpose: a
- * reader can never observe a half-written heartbeat, and one `utimes` is one
- * metadata update instead of a truncate-and-write that a crash can leave empty.
+ * The heartbeat file's mtime is the authoritative beat: one `utimes` is one
+ * metadata update a reader can never observe half-written, and every build
+ * understands it. `holder.json` mirrors that beat in `heartbeatAt` for a
+ * structured reader, and the mirror is written with an atomic rename, which a
+ * crash cannot leave truncated either. A reader prefers the file's mtime and
+ * falls back to the mirrored field when the heartbeat file is unreadable.
+ *
+ * Host and engine
+ * ---------------
+ * The claim names two processes: `hostPid` claimed the home and keeps it fresh,
+ * `enginePid` is the child it spawned. They die independently, so a crashed host
+ * leaves an engine that still writes the same tree; recording the engine pid is
+ * what lets a later start decide whether a forced takeover is safe. Killing is
+ * not this module's decision: a stale claim is only ever killed through the
+ * evidence-gated primitive in `supervision/takeover.ts`, which accepts a
+ * `HomeLockHolder` as its subject.
  *
  * Staleness
  * ---------
@@ -75,6 +92,32 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rmdir, stat, unlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import {
+  createHolderRecord,
+  HOLDER_FILE_NAME,
+  HOLDER_TEMP_FILE_NAME,
+  holderConflictMessage,
+  holderView,
+  isHomeLockShell,
+  isUsablePid,
+  parseHolderRecord,
+  writeHolderRecord,
+} from "./home-lock-holder";
+import type {
+  HolderRecord,
+  HomeLockHolder,
+  HomeLockIdentity,
+  HomeLockShell,
+} from "./home-lock-holder";
+import { isProcessAlive } from "../supervision/reclaim";
+
+/**
+ * The holder view and its identity types are declared beside the record they
+ * describe (`home-lock-holder.ts`) and are republished here, where callers
+ * already import the lock from.
+ */
+export type { HomeLockHolder, HomeLockIdentity, HomeLockShell } from "./home-lock-holder";
+
 /** Environment variable through which the child learns its engine home. */
 export const ENGINE_HOME_ENV = "HARUYUKI_HOME";
 
@@ -84,7 +127,6 @@ export const HOME_LOCK_DIR_NAME = ".haruyuki-engine-home-lock";
 /** Stable code carried by {@link HomeLockHeldError}. */
 export const HOME_LOCK_HELD = "HOME_LOCK_HELD";
 
-const HOLDER_FILE_NAME = "holder.json";
 const HEARTBEAT_FILE_NAME = "heartbeat";
 const GUARD_DIR_SUFFIX = ".reclaim";
 
@@ -117,16 +159,23 @@ const RELEASE_GUARD_ATTEMPTS = 10;
 /** Pause between release attempts to take the reclaim guard. */
 const RELEASE_GUARD_WAIT_MS = 50;
 
-/** What the caller learns about the current holder of a home. */
-export type HomeLockHolder = {
-  /** Process id of the holder. */
-  readonly pid: number;
-  /** `Date.now()` when the holder claimed the home. */
-  readonly startedAt: number;
-  /** `Date.now()`-comparable mtime of the last heartbeat, or `null` if unknown. */
-  readonly heartbeatAt: number | null;
-  /** Whether the holder's process still exists at the moment of the read. */
-  readonly alive: boolean;
+/**
+ * A stale claim this process replaced.
+ *
+ * A reclaim is a normal start-up path, not an error, but it is the moment one
+ * instance takes a home away from a previous one, so it is reported as a value:
+ * the caller can log it, count it or ignore it, and a test can observe it
+ * without reading logs. Nothing in this module renders a message for it - the
+ * surface that decides whether to tell the user lives in the shells.
+ */
+export type HomeLockReclaimEvent = {
+  readonly kind: "stale-lock-reclaimed";
+  /** Resolved home whose claim was replaced. */
+  readonly home: string;
+  /** `Date.now()` when the old claim was dropped and the new one created. */
+  readonly at: number;
+  /** The holder that was replaced, or `null` when its record was unreadable. */
+  readonly previous: HomeLockHolder | null;
 };
 
 /** How a handle relates to the claim it returned. */
@@ -145,6 +194,19 @@ export type HomeLockHandle = {
   readonly mode: HomeLockMode;
   /** The holder at acquire time, or `null` for a no-op handle. */
   readonly holder: HomeLockHolder | null;
+  /** What this acquire reclaimed, or `null` when it created a fresh claim. */
+  readonly reclaimed: HomeLockReclaimEvent | null;
+  /**
+   * Record the spawn pid of the child engine on this claim.
+   *
+   * The claim exists before the child does, so the engine pid arrives later. The
+   * file is rewritten atomically, and ownership is verified first: a handle whose
+   * claim was already reclaimed records nothing and returns `false`. The first
+   * pid recorded wins, because one claim holds one engine tree; a second engine
+   * in the same process joins the same claim without changing who a takeover
+   * would target.
+   */
+  recordEnginePid(enginePid: number): Promise<boolean>;
   release(): Promise<void>;
 };
 
@@ -154,6 +216,36 @@ export type HomeLockOptions = {
   staleAfterMs?: number;
   /** Clock used for staleness; injectable so a test does not have to wait. */
   now?: () => number;
+  /**
+   * Who is claiming, recorded in `holder.json`.
+   *
+   * Both shells should pass `shell` and the pid of the process that owns the
+   * claim; `enginePid` is normally recorded later with
+   * {@link HomeLockHandle.recordEnginePid} because the child does not exist yet.
+   */
+  identity?: HomeLockIdentity;
+};
+
+/** Read-only options for {@link inspectHomeLock}. */
+export type HomeLockReadOptions = Pick<HomeLockOptions, "staleAfterMs" | "now">;
+
+/**
+ * What a reader learns about a home without claiming it.
+ *
+ * This is the structured answer the refusal error also carries: identity of the
+ * host and its engine, the last beat, liveness, staleness and whether the record
+ * came from an older build. A shell renders a conflict page from these fields
+ * instead of parsing a sentence.
+ */
+export type HomeLockInspection = {
+  /** Resolved home that was read, or `null` when the caller named no home. */
+  readonly home: string | null;
+  /** Whether a claim directory exists. */
+  readonly present: boolean;
+  /** The holder, or `null` when there is no claim or its record is unreadable. */
+  readonly holder: HomeLockHolder | null;
+  /** Whether the claim is reclaimable by the caller's threshold. */
+  readonly stale: boolean;
 };
 
 /**
@@ -172,7 +264,7 @@ export class HomeLockHeldError extends Error {
   readonly holder: HomeLockHolder | null;
 
   constructor(home: string, holder: HomeLockHolder | null) {
-    super(heldMessage(home, holder));
+    super(holderConflictMessage(home, holder));
     this.name = "HomeLockHeldError";
     this.home = home;
     this.holder = holder;
@@ -250,12 +342,14 @@ export async function acquireHomeLock(
     home: resolved,
     holder: claimed.holder,
     nonce: claimed.nonce,
+    reclaimed: claimed.reclaimed,
     holders: 1,
     timer: null,
     releasing: null,
+    writes: Promise.resolve(),
   };
 
-  claim.timer = startHeartbeat(resolved, settings.heartbeatIntervalMs);
+  claim.timer = startHeartbeat(claim, settings);
   processClaims.set(resolved, claim);
 
   return handleFor(claim, "owner");
@@ -263,19 +357,26 @@ export async function acquireHomeLock(
 
 // --- process-wide registry --------------------------------------------------
 
-type Settings = {
-  readonly heartbeatIntervalMs: number;
+type ReadSettings = {
   readonly staleAfterMs: number;
   readonly now: () => number;
 };
 
+type Settings = ReadSettings & {
+  readonly heartbeatIntervalMs: number;
+  readonly identity: HomeLockIdentity | undefined;
+};
+
 type ProcessClaim = {
   readonly home: string;
-  readonly holder: HomeLockHolder;
+  holder: HomeLockHolder;
   readonly nonce: string;
+  readonly reclaimed: HomeLockReclaimEvent | null;
   holders: number;
   timer: NodeJS.Timeout | null;
   releasing: Promise<void> | null;
+  /** Serialises every holder-file write this process makes for the claim. */
+  writes: Promise<void>;
 };
 
 const processClaims = new Map<string, ProcessClaim>();
@@ -289,7 +390,16 @@ function handleFor(claim: ProcessClaim, mode: "owner" | "reentry"): HomeLockHand
   return {
     home: claim.home,
     mode,
-    holder: claim.holder,
+    // Getters, not snapshots: `recordEnginePid` and the heartbeat update the
+    // holder while the handle is live, and a caller that reads it late should
+    // see the engine it recorded rather than the claim-time view.
+    get holder(): HomeLockHolder {
+      return claim.holder;
+    },
+    get reclaimed(): HomeLockReclaimEvent | null {
+      return claim.reclaimed;
+    },
+    recordEnginePid: (enginePid: number): Promise<boolean> => recordEnginePid(claim, enginePid),
     release: (): Promise<void> => {
       if (released) {
         return claim.releasing ?? Promise.resolve();
@@ -336,22 +446,20 @@ function noopHandle(): HomeLockHandle {
     home: null,
     mode: "noop",
     holder: null,
+    reclaimed: null,
+    // Nothing was claimed, so there is no record to attach an engine pid to.
+    recordEnginePid: () => Promise.resolve(false),
     release: () => Promise.resolve(),
   };
 }
 
 // --- acquisition and reclamation -------------------------------------------
 
-type HolderRecord = {
-  readonly nonce: string;
-  readonly pid: number;
-  readonly startedAt: number;
-};
-
 /** A claim this module created: the public holder view plus its private nonce. */
 type Claim = {
   readonly holder: HomeLockHolder;
   readonly nonce: string;
+  readonly reclaimed: HomeLockReclaimEvent | null;
 };
 
 type Snapshot = {
@@ -361,7 +469,7 @@ type Snapshot = {
 
 async function claimHome(home: string, settings: Settings): Promise<Claim> {
   for (let attempt = 0; attempt < RECLAIM_ATTEMPTS; attempt += 1) {
-    const created = await tryCreateClaim(home, settings.now);
+    const created = await tryCreateClaim(home, settings);
 
     if (created !== null) {
       return created;
@@ -401,13 +509,22 @@ async function claimHome(home: string, settings: Settings): Promise<Claim> {
 }
 
 /**
- * Create the claim directory and write its holder heartbeat.
+ * Create the claim directory and write its holder record and heartbeat file.
  *
  * Returns `null` when the directory already exists, which is the only ordinary
  * "someone else may own this" answer; any other filesystem fault is propagated
  * because the caller cannot classify it as a held home.
+ *
+ * `reclaimedFrom` separates the two ways a claim can be created: omitted means
+ * this is a fresh home, `null` means a stale claim was dropped but its holder was
+ * unreadable, and a holder means a stale claim named whom it replaced. Only the
+ * last two produce a {@link HomeLockReclaimEvent}.
  */
-async function tryCreateClaim(home: string, now: () => number): Promise<Claim | null> {
+async function tryCreateClaim(
+  home: string,
+  settings: Settings,
+  reclaimedFrom?: HomeLockHolder | null,
+): Promise<Claim | null> {
   const directory = lockDirectory(home);
 
   try {
@@ -420,14 +537,19 @@ async function tryCreateClaim(home: string, now: () => number): Promise<Claim | 
     throw error;
   }
 
-  const record: HolderRecord = {
+  const identity = resolveClaimIdentity(settings.identity);
+  const startedAt = settings.now();
+  const record = createHolderRecord({
     nonce: randomBytes(16).toString("hex"),
-    pid: process.pid,
-    startedAt: now(),
-  };
+    hostPid: identity.hostPid,
+    startedAt,
+    shell: identity.shell,
+    ...(identity.enginePid === undefined ? {} : { enginePid: identity.enginePid }),
+    heartbeatAt: startedAt,
+  });
 
   try {
-    await writeFile(path.join(directory, HOLDER_FILE_NAME), JSON.stringify(record), "utf8");
+    await writeHolderRecord(directory, record);
     await writeFile(path.join(directory, HEARTBEAT_FILE_NAME), "", "utf8");
   } catch (error) {
     // A claim nobody can read is useless to its owner; do not leave it behind.
@@ -435,18 +557,19 @@ async function tryCreateClaim(home: string, now: () => number): Promise<Claim | 
     throw error;
   }
 
+  const reclaimed: HomeLockReclaimEvent | null =
+    reclaimedFrom === undefined
+      ? null
+      : { kind: "stale-lock-reclaimed", home, at: startedAt, previous: reclaimedFrom };
+
   return {
-    holder: {
-      pid: record.pid,
-      startedAt: record.startedAt,
-      heartbeatAt: now(),
-      alive: true,
-    },
+    holder: holderView(record, { heartbeatAt: startedAt, alive: true, stale: false }),
     nonce: record.nonce,
+    reclaimed,
   };
 }
 
-async function readSnapshot(home: string, settings: Settings): Promise<Snapshot | null> {
+async function readSnapshot(home: string, settings: ReadSettings): Promise<Snapshot | null> {
   const directory = lockDirectory(home);
   const directoryStat = await statOrNull(directory);
 
@@ -460,24 +583,58 @@ async function readSnapshot(home: string, settings: Settings): Promise<Snapshot 
 
   if (record === null) {
     // The holder file is missing or unreadable. A fresh directory is still being
-    // set up; an old one has no owner that can explain itself.
+    // set up, and a fresh heartbeat proves a live owner even when the record
+    // cannot be read this instant (a read racing an atomic replacement); only a
+    // directory with neither is a claim nobody explains.
+    const beat = heartbeatAt ?? directoryStat.mtimeMs;
+    const age = settings.now() - directoryStat.mtimeMs;
+    const sinceBeat = settings.now() - beat;
+
     return {
       holder: null,
-      stale: settings.now() - directoryStat.mtimeMs > SETUP_GRACE_MS,
+      stale: age > SETUP_GRACE_MS && sinceBeat > settings.staleAfterMs,
     };
   }
 
-  const beat = heartbeatAt ?? directoryStat.mtimeMs;
-  const alive = isProcessAlive(record.pid);
+  const hostPid = record.hostPid ?? record.pid;
+  const beat = heartbeatAt ?? record.heartbeatAt ?? directoryStat.mtimeMs;
+  const alive = isProcessAlive(hostPid);
+  const stale = !alive || settings.now() - beat > settings.staleAfterMs;
 
   return {
-    holder: {
-      pid: record.pid,
-      startedAt: record.startedAt,
-      heartbeatAt,
-      alive,
-    },
-    stale: !alive || settings.now() - beat > settings.staleAfterMs,
+    holder: holderView(record, { heartbeatAt, alive, stale }),
+    stale,
+  };
+}
+
+/**
+ * Read the current holder of `home` without claiming it.
+ *
+ * The passive counterpart of {@link acquireHomeLock}: a start-up that only wants
+ * to explain "the home is in use" reads the same structured fields the refusal
+ * error carries, and the evidence-gated takeover in `supervision/takeover.ts`
+ * takes a `HomeLockHolder` as its subject, so no translation layer is needed.
+ */
+export async function inspectHomeLock(
+  home: string | null | undefined,
+  options: HomeLockReadOptions = {},
+): Promise<HomeLockInspection> {
+  if (home === undefined || home === null || home.trim().length === 0) {
+    return { home: null, present: false, holder: null, stale: false };
+  }
+
+  const resolved = path.resolve(home);
+  const settings: ReadSettings = {
+    staleAfterMs: positive(options.staleAfterMs, DEFAULT_STALE_AFTER_MS),
+    now: options.now ?? (() => Date.now()),
+  };
+  const snapshot = await readSnapshot(resolved, settings);
+
+  return {
+    home: resolved,
+    present: snapshot !== null,
+    holder: snapshot?.holder ?? null,
+    stale: snapshot?.stale ?? false,
   };
 }
 
@@ -518,11 +675,13 @@ async function reclaim(home: string, settings: Settings): Promise<Claim | null> 
       return null;
     }
 
+    const previous = snapshot?.holder ?? null;
+
     if (snapshot !== null) {
       await removeClaimFiles(home);
     }
 
-    return await tryCreateClaim(home, settings.now);
+    return await tryCreateClaim(home, settings, previous);
   } finally {
     await rmdir(guard).catch(() => undefined);
   }
@@ -541,6 +700,10 @@ async function deleteOwnedClaim(claim: ProcessClaim): Promise<void> {
   let guarded = false;
 
   try {
+    // A queued heartbeat mirror must land before the delete, or it would recreate
+    // the holder file the delete just removed.
+    await settleWrites(claim);
+
     for (let attempt = 0; attempt < RELEASE_GUARD_ATTEMPTS && !guarded; attempt += 1) {
       try {
         await mkdir(guard);
@@ -587,10 +750,10 @@ async function deleteOwnedClaim(claim: ProcessClaim): Promise<void> {
 
 // --- heartbeat --------------------------------------------------------------
 
-function startHeartbeat(home: string, intervalMs: number): NodeJS.Timeout {
+function startHeartbeat(claim: ProcessClaim, settings: Settings): NodeJS.Timeout {
   const timer = setInterval(() => {
-    void beat(home);
-  }, intervalMs);
+    void beat(claim, settings);
+  }, settings.heartbeatIntervalMs);
 
   // A held claim must never keep the host process alive on its own.
   timer.unref();
@@ -598,14 +761,126 @@ function startHeartbeat(home: string, intervalMs: number): NodeJS.Timeout {
   return timer;
 }
 
-async function beat(home: string): Promise<void> {
-  const now = new Date();
+/**
+ * Refresh one beat: the heartbeat file's mtime first, then the JSON mirror.
+ *
+ * The mtime is written first because it is the signal every build understands; a
+ * failure there means the claim is gone or being released, so the beat stops and
+ * the reclaim/release path owns the outcome. The mirror is written only after
+ * re-reading the record and confirming the nonce, so a handle whose claim was
+ * reclaimed while it was silent can never overwrite the new owner's record.
+ */
+function beat(claim: ProcessClaim, settings: Settings): Promise<void> {
+  return enqueueWrite(claim, async () => {
+    const at = settings.now();
+    const directory = lockDirectory(claim.home);
 
-  try {
-    await utimes(path.join(lockDirectory(home), HEARTBEAT_FILE_NAME), now, now);
-  } catch {
-    // The claim is gone or being released; reclaim and release own the outcome.
+    try {
+      const when = new Date(at);
+      await utimes(path.join(directory, HEARTBEAT_FILE_NAME), when, when);
+    } catch {
+      stopHeartbeat(claim);
+      return;
+    }
+
+    const current = await readHolder(directory);
+
+    if (current === null || current.nonce !== claim.nonce) {
+      stopHeartbeat(claim);
+      return;
+    }
+
+    try {
+      await writeHolderRecord(directory, { ...current, heartbeatAt: at });
+    } catch {
+      // A heartbeat is best effort; the next beat retries and release settles the
+      // queue, so a failed mirror cannot block teardown.
+      return;
+    }
+
+    claim.holder = holderView(current, { heartbeatAt: at, alive: true, stale: false });
+  });
+}
+
+/** Stop beating: the claim this handle refers to is no longer ours. */
+function stopHeartbeat(claim: ProcessClaim): void {
+  if (claim.timer !== null) {
+    clearInterval(claim.timer);
+    claim.timer = null;
   }
+}
+
+/**
+ * Record the spawned engine's pid on the claim.
+ *
+ * Owned by the handle rather than the acquire call because the claim exists
+ * before the child does. The record is re-read first: a claim that was reclaimed
+ * in the meantime belongs to another process and must not be rewritten. The
+ * first engine pid wins, because one claim is one engine tree; recording a
+ * different one later would change which process a takeover targets.
+ */
+function recordEnginePid(claim: ProcessClaim, enginePid: number): Promise<boolean> {
+  if (!isUsablePid(enginePid) || enginePid === claim.holder.hostPid) {
+    return Promise.resolve(false);
+  }
+
+  // A release already started deleting this claim; a rewrite queued now could
+  // recreate the holder file after the delete and leave a claim nobody beats.
+  if (claim.releasing !== null) {
+    return Promise.resolve(false);
+  }
+
+  return enqueueWrite(claim, async () => {
+    if (claim.holder.enginePid !== undefined) {
+      return claim.holder.enginePid === enginePid;
+    }
+
+    const directory = lockDirectory(claim.home);
+    const current = await readHolder(directory);
+
+    if (current === null || current.nonce !== claim.nonce) {
+      return false;
+    }
+
+    if (current.enginePid !== undefined) {
+      claim.holder = { ...claim.holder, enginePid: current.enginePid };
+      return current.enginePid === enginePid;
+    }
+
+    try {
+      await writeHolderRecord(directory, { ...current, enginePid });
+    } catch {
+      return false;
+    }
+
+    claim.holder = { ...claim.holder, enginePid };
+    return true;
+  });
+}
+
+/**
+ * Serialise the holder-file writes of one claim.
+ *
+ * The heartbeat mirror and {@link recordEnginePid} both read-modify-write the
+ * same file; without a queue a beat that read before a recorded engine pid could
+ * write it back away, and a takeover would lose its target.
+ */
+function enqueueWrite<T>(claim: ProcessClaim, task: () => Promise<T>): Promise<T> {
+  const run = claim.writes.then(
+    () => task(),
+    () => task(),
+  );
+  claim.writes = run.then(
+    () => undefined,
+    () => undefined,
+  );
+
+  return run;
+}
+
+/** Wait for the queued holder writes of `claim` to settle. */
+async function settleWrites(claim: ProcessClaim): Promise<void> {
+  await claim.writes;
 }
 
 // --- filesystem helpers -----------------------------------------------------
@@ -619,46 +894,36 @@ function guardDirectory(home: string): string {
 }
 
 async function readHolder(directory: string): Promise<HolderRecord | null> {
+  const file = path.join(directory, HOLDER_FILE_NAME);
   let text: string;
 
   try {
-    text = await readFile(path.join(directory, HOLDER_FILE_NAME), "utf8");
-  } catch {
-    return null;
+    text = await readFile(file, "utf8");
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") {
+      return null;
+    }
+
+    // A record is replaced atomically, so a transient open failure (a scanner
+    // holding the file, a rename in flight) must not read as "no holder". One
+    // retry, then report unknown; the caller treats that as unreadable, not as
+    // an owner that never existed.
+    try {
+      text = await readFile(file, "utf8");
+    } catch {
+      return null;
+    }
   }
 
-  try {
-    const parsed: unknown = JSON.parse(text);
-
-    if (typeof parsed !== "object" || parsed === null) {
-      return null;
-    }
-
-    const record = parsed as Record<string, unknown>;
-
-    if (typeof record.nonce !== "string" || record.nonce.length === 0) {
-      return null;
-    }
-
-    if (typeof record.pid !== "number" || !Number.isInteger(record.pid) || record.pid <= 0) {
-      return null;
-    }
-
-    if (typeof record.startedAt !== "number" || !Number.isFinite(record.startedAt)) {
-      return null;
-    }
-
-    return { nonce: record.nonce, pid: record.pid, startedAt: record.startedAt };
-  } catch {
-    return null;
-  }
+  return parseHolderRecord(text);
 }
 
-/** Delete the two files this module owns, then the claim directory itself. */
+/** Delete the files this module owns, including a leftover temporary, then the directory. */
 async function removeClaimFiles(home: string): Promise<void> {
   const directory = lockDirectory(home);
 
   await unlink(path.join(directory, HOLDER_FILE_NAME)).catch(() => undefined);
+  await unlink(path.join(directory, HOLDER_TEMP_FILE_NAME)).catch(() => undefined);
   await unlink(path.join(directory, HEARTBEAT_FILE_NAME)).catch(() => undefined);
   await rmdir(directory).catch(() => undefined);
 }
@@ -684,23 +949,37 @@ function errorCode(error: unknown): string | undefined {
   return typeof code === "string" ? code : undefined;
 }
 
-function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM means the process exists but this user may not signal it.
-    return errorCode(error) === "EPERM";
-  }
-}
-
 // --- settings and messages --------------------------------------------------
+
+/**
+ * Who this claim belongs to.
+ *
+ * An invalid pid falls back to this process rather than failing the acquire: the
+ * lock's job is exclusivity, and a claim that cannot name its host is still a
+ * valid claim. An `enginePid` equal to the host pid is dropped here because the
+ * record must never point a takeover at the host itself.
+ */
+function resolveClaimIdentity(identity: HomeLockIdentity | undefined): {
+  hostPid: number;
+  shell: HomeLockShell | null;
+  enginePid: number | undefined;
+} {
+  const hostPid = isUsablePid(identity?.hostPid) ? identity.hostPid : process.pid;
+  const shell = isHomeLockShell(identity?.shell) ? identity.shell : null;
+  const enginePid =
+    isUsablePid(identity?.enginePid) && identity.enginePid !== hostPid
+      ? identity.enginePid
+      : undefined;
+
+  return { hostPid, shell, enginePid };
+}
 
 function resolveSettings(options: HomeLockOptions): Settings {
   return {
     heartbeatIntervalMs: positive(options.heartbeatIntervalMs, DEFAULT_HEARTBEAT_INTERVAL_MS),
     staleAfterMs: positive(options.staleAfterMs, DEFAULT_STALE_AFTER_MS),
     now: options.now ?? (() => Date.now()),
+    identity: options.identity,
   };
 }
 
@@ -716,21 +995,4 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
-}
-
-function heldMessage(home: string, holder: HomeLockHolder | null): string {
-  const base = `the engine home "${home}" is already in use by another process`;
-
-  if (holder === null) {
-    return `${base} (its claim is still being written); choose another directory`;
-  }
-
-  const started = new Date(holder.startedAt).toISOString();
-  const beat = holder.heartbeatAt === null ? "never" : new Date(holder.heartbeatAt).toISOString();
-  const liveness = holder.alive ? "the process is alive" : "the process is gone";
-
-  return (
-    `${base}: pid ${holder.pid}, started ${started}, last heartbeat ${beat} ` +
-    `(${liveness}); choose another directory`
-  );
 }

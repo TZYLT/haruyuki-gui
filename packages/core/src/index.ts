@@ -211,6 +211,36 @@ export * from "./session/approval-answer.js";
 
 export * from "./supervision/index.js";
 
+/**
+ * The engine-home lock's structured surface.
+ *
+ * Both shells need the same facts about a home another process holds: who holds
+ * it, which child engine that host started, whether the claim is stale, and
+ * whether it came from an older build that recorded no engine. The refusal error
+ * already carried a sentence; these names carry the fields, so a conflict surface
+ * can be built without parsing prose. The only primitive allowed to kill the
+ * recorded engine is `takeOverStaleHome` in `./supervision`, which refuses when
+ * the evidence does not identify that pid.
+ */
+export {
+  acquireHomeLock,
+  HOME_LOCK_HELD,
+  HomeLockHeldError,
+  inspectHomeLock,
+  isHomeLockHeldError,
+} from "./engine/home-lock.js";
+export type {
+  HomeLockHandle,
+  HomeLockHolder,
+  HomeLockIdentity,
+  HomeLockInspection,
+  HomeLockMode,
+  HomeLockOptions,
+  HomeLockReadOptions,
+  HomeLockReclaimEvent,
+  HomeLockShell,
+} from "./engine/home-lock.js";
+
 // The capability availability verdict (`availabilityOf` and its
 // `CapabilityAvailability` result). Exported by name rather than by wildcard:
 // `isVersionAtLeast` and `isOffered` are the module's own helpers, and widening

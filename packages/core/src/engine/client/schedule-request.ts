@@ -24,6 +24,7 @@ import type {
   ScheduleUpdateBody,
   ScheduleUpdateInput,
 } from "./schedule-contract.js";
+import { isValidScheduleTimeZone } from "./schedule-syntax-grammar.js";
 
 /* Request builders --------------------------------------------------------- */
 
@@ -51,6 +52,30 @@ function minutesOf(value: unknown): number | null | undefined {
     return undefined;
   }
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/**
+ * Validate one optional time zone with the grammar's own IANA check.
+ *
+ * A zone this runtime does not know is refused before the send: the engine would
+ * otherwise read the expression in some fallback zone, which silently moves
+ * every future run of the task. The grammar owns the check (it also validates a
+ * `--timezone` flag), so a create and an edit cannot disagree about which names
+ * are legal. Surrounding whitespace is trimmed first, as every other text field
+ * here does, and the trimmed spelling is what travels.
+ *
+ * @param value the caller's spelling
+ * @returns the zone, `undefined` when absent, or `null` when refused
+ */
+function timeZoneOf(value: unknown): string | null | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const trimmed = requiredText(value);
+  if (trimmed === null) {
+    return null;
+  }
+  return isValidScheduleTimeZone(trimmed) ? trimmed : null;
 }
 
 /** Validate the wire target and map it from the page's camel case. */
@@ -130,9 +155,9 @@ export function buildScheduleAddBody(input: ScheduleAddInput): ScheduleResult<Sc
   if (conversationId === null) {
     return invalid("a conversation id must not be empty");
   }
-  const timezone = input.timezone === undefined ? undefined : requiredText(input.timezone);
+  const timezone = timeZoneOf(input.timezone);
   if (timezone === null) {
-    return invalid("a timezone must not be empty");
+    return invalid("a timezone must be an IANA zone name this runtime knows");
   }
   if (
     target !== undefined &&
@@ -227,9 +252,9 @@ export function buildScheduleUpdateBody(
     fields.cron = cron;
   }
   if (input.timezone !== undefined) {
-    const timezone = requiredText(input.timezone);
-    if (timezone === null) {
-      return invalid("an updated timezone must not be empty");
+    const timezone = timeZoneOf(input.timezone);
+    if (timezone === null || timezone === undefined) {
+      return invalid("an updated timezone must be an IANA zone name this runtime knows");
     }
     fields.timezone = timezone;
   }

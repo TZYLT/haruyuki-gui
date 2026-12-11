@@ -48,5 +48,6 @@ export type {
   SchedulePageTask,
   SchedulePageTaskType,
   SchedulePageTriggerOutcome,
+  SchedulePageUpdateInput,
   SchedulePageWriteReceipt,
 } from "./types.js";

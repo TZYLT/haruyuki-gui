@@ -173,6 +173,24 @@ export interface SearchPageRequest {
    * {@link SearchPageBodyProps.allAgents}, which defaults to `false`.
    */
   readonly allAgents: boolean;
+  /**
+   * The lower time bound, when the reader narrowed the result range.
+   *
+   * The value is the engine's own `start_date` spelling, forwarded unchanged:
+   * the page parses no clock and states no second rule for what a date means.
+   * The host proves it parses and that the pair is ordered before sending, so a
+   * malformed or reversed pair is refused rather than widened silently.
+   */
+  readonly startDate?: string;
+  /**
+   * The upper time bound, when the reader narrowed the result range.
+   *
+   * `startDate` and this field are one range as the engine defines it: a pair
+   * that agrees exactly is a legal one-instant window, and only the engine
+   * decides whether an endpoint falls inside it. Absent means the engine applies
+   * its own upper end; neither the page nor the client substitutes a clock value.
+   */
+  readonly endDate?: string;
 }
 
 /**

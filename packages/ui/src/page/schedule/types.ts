@@ -251,6 +251,56 @@ export type SchedulePageCreateAnswer =
   | { readonly state: "invalid"; readonly issues: readonly SchedulePageCreateIssue[] }
   | { readonly state: "failed"; readonly failure: SchedulePageFailure };
 
+/* Update ------------------------------------------------------------------- */
+
+/**
+ * One partial edit of an existing task.
+ *
+ * The shape is the engine's update input restated in the page's vocabulary: only
+ * the fields the reader changed are named, and every absent member means "leave
+ * this as the engine has it". An edit that names only `taskId` is refused by the
+ * action layer, because it would be a write that changes nothing.
+ *
+ * `type` omits `dream`: a dream task is engine-owned, and an edit may only choose
+ * one of the kinds a reader creates. `scheduledFor: null` is the explicit
+ * "clear the instant" spelling for a one-off task, while an absent member means
+ * the engine keeps whatever instant the task already has.
+ */
+export interface SchedulePageUpdateInput {
+  /** The task being edited; required, because an edit changes one task. */
+  readonly taskId: string;
+  /** The new name, when it changed. */
+  readonly name?: string;
+  /** The new description, when it changed; empty text is a legal description. */
+  readonly description?: string;
+  /** The conversation the runs belong to, when it changed. */
+  readonly conversationId?: string;
+  /** The new cron or one-off expression, when it changed. */
+  readonly cron?: string;
+  /** The IANA zone the expression is read in, when it changed. */
+  readonly timezone?: string;
+  /** Whether the task repeats, when that changed. */
+  readonly recurring?: boolean;
+  /** The prompt a `prompt` task runs, when it changed. */
+  readonly prompt?: string;
+  /** The one-off instant, or `null` to clear it. */
+  readonly scheduledFor?: string | null;
+  /** The task kind, when it changed; `dream` is never editable here. */
+  readonly type?: "prompt" | "command";
+  /** The command a `command` task runs, when it changed. */
+  readonly payload?: string;
+  /** Where a run goes, when it changed. */
+  readonly target?: SchedulePageTarget;
+  /** The permission tier the run uses, when it changed. */
+  readonly permission?: SchedulePagePermission;
+  /** Whether a missed run is caught up, when that changed. */
+  readonly catchUp?: boolean;
+  /** The run's timeout in whole minutes, when it changed. */
+  readonly timeoutMinutes?: number;
+  /** How long a run waits before starting, in whole minutes. */
+  readonly waitMinutes?: number;
+}
+
 /* Actions a host injects -------------------------------------------------- */
 
 /** Which tasks to read; both filters are optional. */
@@ -307,6 +357,18 @@ export interface SchedulePageActions {
    * set. Absent means this shell has no create surface.
    */
   readonly create?: (line: string) => Promise<SchedulePageCreateAnswer>;
+  /**
+   * Edit one existing task.
+   *
+   * The host validates the input before anything is written, sends only the
+   * fields the edit names, and follows the write with the read its receipt points
+   * at: a write receipt cannot project the task's next run, so a caller that
+   * needs it reads the task back rather than assuming a value. Absent means this
+   * shell has no edit surface.
+   */
+  readonly update?: (
+    input: SchedulePageUpdateInput,
+  ) => Promise<SchedulePageResult<SchedulePageWriteReceipt>>;
   /** Show the run records for one task; settles an `unknown` trigger. */
   readonly openRunLog?: (taskId: string) => void;
 }

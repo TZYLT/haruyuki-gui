@@ -407,6 +407,74 @@ describe("schedule writes", () => {
     expect(requests).toHaveLength(0);
   });
 
+  it("refuses a time zone this runtime does not know, on a create and on an edit", async () => {
+    const create = harness(() => succeeded({}));
+    const createResult = await createScheduleActions(create.port).add({
+      agentId: AGENT_ID,
+      name: "Nightly summary",
+      description: "",
+      cron: "0 9 * * *",
+      recurring: true,
+      prompt: "Summarize the day",
+      timezone: "Mars/Olympus",
+    });
+
+    expect(createResult.ok).toBe(false);
+    if (createResult.ok) {
+      return;
+    }
+    expect(createResult.error.code).toBe("invalid-input");
+    expect(create.requests).toHaveLength(0);
+
+    const edit = harness(() => succeeded({}));
+    const editResult = await createScheduleActions(edit.port).update({
+      taskId: TASK_ID,
+      timezone: "Mars/Olympus",
+    });
+
+    expect(editResult.ok).toBe(false);
+    if (editResult.ok) {
+      return;
+    }
+    expect(editResult.error.code).toBe("invalid-input");
+    expect(edit.requests).toHaveLength(0);
+  });
+
+  it("forwards a zone the runtime knows on an edit", async () => {
+    const { port, requests } = harness(() => succeeded({ task: rawTask() }));
+
+    await createScheduleActions(port).update({ taskId: TASK_ID, timezone: "Asia/Tokyo" });
+
+    expect(requests[0]).toEqual({
+      action: "update",
+      body: { task_id: TASK_ID, timezone: "Asia/Tokyo" },
+    });
+  });
+
+  it("answers an edit with a get read-back the caller can follow", async () => {
+    const { port, requests } = harness((request) =>
+      request.action === "update"
+        ? succeeded({ task: rawTask({ name: "Renamed" }) })
+        : succeeded({ found: true, task: rawTask({ name: "Renamed" }) }),
+    );
+    const actions = createScheduleActions(port);
+
+    const updated = await actions.update({ taskId: TASK_ID, name: "Renamed" });
+
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) {
+      return;
+    }
+    expect(updated.value.nextRunAt).toEqual({ state: "not-in-receipt" });
+    expect(updated.value.readback).toEqual({ action: "get", taskId: TASK_ID });
+
+    const read = await actions.get(TASK_ID);
+
+    expect(read.ok && read.value.name).toBe("Renamed");
+    expect(requests.map((request) => request.action)).toEqual(["update", "get"]);
+    expect(requests[1]).toEqual({ action: "get", body: { task_id: TASK_ID } });
+  });
+
   it("uses found on delete to tell deleted from never-there", async () => {
     const deleted = harness(() => succeeded({ found: true }));
     const missing = harness(() => succeeded({ found: false }));

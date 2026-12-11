@@ -336,6 +336,7 @@ export {
   type SchedulePageTaskType,
   type SchedulePageTranslate,
   type SchedulePageTriggerOutcome,
+  type SchedulePageUpdateInput,
   type SchedulePageValues,
   type SchedulePageWriteReceipt,
 } from "./schedule/index.js";

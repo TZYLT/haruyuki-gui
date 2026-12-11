@@ -23,5 +23,6 @@ export * from "./types";
 export * from "./marker";
 export * from "./evidence";
 export * from "./reclaim";
+export * from "./takeover";
 export * from "./autostart";
 export * from "./task-command";
