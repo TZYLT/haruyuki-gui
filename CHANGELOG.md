@@ -23,7 +23,24 @@ release needs.
 
 ## [Unreleased]
 
-Work landed after the `1.0.0` release candidate will collect here.
+Work landed after `1.0.1-preview` will collect here.
+
+## [1.0.1-preview] — unreleased
+
+### Fixed
+
+- **Engine child process `NODE_OPTIONS` isolation.** Cleared the injected watchdog `--require` entry from `process.env.NODE_OPTIONS` upon preload and skipped attaching `stdin` listeners in Electron-as-Node mode so grandchild processes (`image-resize-worker.js` and `stdin`-driven subagents such as `/reflect`) receive their full `stdin` payload without interference.
+- **Conversation scroll position across tab switches.** Made `PageHost` reactively track Dockview visibility/active state and restored the remembered conversation scroll offset when returning to a hidden tab, while ignoring `0`-height detached scroll events.
+- **Last displayed agent persistence.** Preserved the restored active agent from `desktop.json` across startup runtime conversation bindings and hydrated the header agent selector once the saved layout loads.
+- **Spurious workspace layout save warning.** Gated premature pre-hydration layout saves, added bounded stale-revision retries and Windows `atomicWrite` rename retries, avoided duplicate `"main"` panel IDs on empty split branches, and deferred initial layout publishing until `did-finish-load`.
+
+### Changed
+
+- **Vector index settings UI.** Rewrote the Settings → Vector index settings sub-page with token-based styling, structured cards, responsive form grids, styled profile tables, and standard design-system feedback components.
+
+### Added
+
+- **Collapsible recall block in conversation stream.** Parsed `<recall-injected>` reminders into dedicated `RecallBlock` items and rendered them as collapsed-by-default disclosure cards in the conversation stream.
 
 ## [1.0.0] — unreleased
 

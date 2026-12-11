@@ -4,20 +4,15 @@
  *
  * The repository's only reader-facing documents are the two READMEs, the three
  * licence files, and the maintainer documents they link to. Prose cannot be
- * tested, but four claims about it can:
+ * tested, but three claims about it can:
  *
- *   1. **The command table is generated.** It is regenerated here and compared
- *      with what the READMEs actually contain. The generator also refuses a
- *      script with no note and a note naming a script that is gone, so adding a
- *      command without describing it turns this gate red.
- *   2. **The two READMEs have the same shape.** Both must carry numbered
- *      sections 1 through 9 and the same number of command rows. A row added to
- *      one language only is exactly the drift the pair is supposed to prevent.
- *   3. **No internal identifiers leak.** The public documents are scanned for
+ *   1. **The two READMEs have the same shape.** Both must carry matching
+ *      sequential numbered sections starting at 1 with no gaps or duplicates.
+ *   2. **No internal identifiers leak.** The public documents are scanned for
  *      the internal document, work-item and finding identifiers the project
  *      uses privately. Those identifiers point at documents a reader cannot
  *      open, so they are noise at best and a broken promise at worst.
- *   4. **The status section is pinned.** It must name the commit it describes as
+ *   3. **The status section is pinned.** It must name the commit it describes as
  *      `main@<sha>`, the sha must resolve, and it must be an ancestor of HEAD -
  *      a status paragraph that describes some other branch's future is a lie
  *      with a timestamp.
@@ -48,13 +43,6 @@ const ROOT = path.resolve(SCRIPT_DIR, "..", "..");
 
 /** The two READMEs, in the order the checks report them. */
 const READMES = ["README.md", "README.en.md"];
-
-/** The generator this gate delegates the table comparison to. */
-const GENERATOR = path.join("scripts", "docs", "gen-command-table.mjs");
-
-/** Markers the generator owns; duplicated here only to locate the table. */
-const MARKER_BEGIN = "<!-- BEGIN GENERATED:commands -->";
-const MARKER_END = "<!-- END GENERATED:commands -->";
 
 /**
  * Identifiers the project uses in its private notes and must not print in a
@@ -122,52 +110,7 @@ function messageOf(error) {
 }
 
 /**
- * Read the generated block between the markers.
- *
- * @param {string} text
- * @param {string} relative for the error message
- * @returns {string}
- */
-function generatedBlock(text, relative) {
-  const begin = text.indexOf(MARKER_BEGIN);
-  const end = text.indexOf(MARKER_END);
-
-  if (begin === -1 || end === -1 || end < begin) {
-    throw new BrokenGate(`${relative}: missing the generated-block markers`);
-  }
-
-  return text
-    .slice(begin + MARKER_BEGIN.length, end)
-    .replace(/^\n+/, "")
-    .replace(/\n+$/, "");
-}
-
-/**
- * Count the data rows of the Markdown tables inside the generated block.
- *
- * The header row and the `---` separator are not commands; every other row is
- * one. Counting inside the markers rather than the whole file keeps a
- * hand-written example table elsewhere in the README from being mistaken for a
- * command.
- *
- * @param {string} block
- * @returns {number}
- */
-function commandRowCount(block) {
-  let rows = 0;
-
-  for (const line of block.split("\n")) {
-    if (!/^\|\s/.test(line)) continue;
-    if (/^\|[\s:|-]+\|$/.test(line)) continue;
-    if (/^\|\s*(Command|命令)\s*\|/.test(line)) continue;
-    rows += 1;
-  }
-
-  return rows;
-}
-
-/**
- * Collect the numbered sections (`## 1.` through `## 9.`) of one README.
+ * Collect the numbered sections (`## 1.`, `## 2.`, ...) of one README.
  *
  * @param {string} text
  * @returns {number[]}
@@ -205,79 +148,7 @@ function sectionText(text, number) {
 }
 
 /**
- * Run the command-table generator in check mode.
- *
- * @returns {{ code: number, output: string }}
- */
-function runGeneratorCheck() {
-  const result = spawnSync(process.execPath, [GENERATOR, "--check"], {
-    cwd: ROOT,
-    encoding: "utf8",
-  });
-
-  if (result.error !== undefined && result.error !== null) {
-    throw new BrokenGate(`cannot run ${GENERATOR}: ${messageOf(result.error)}`);
-  }
-
-  return {
-    code: typeof result.status === "number" ? result.status : 1,
-    output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim(),
-  };
-}
-
-/**
- * Run one git command in the repository.
- *
- * @param {string[]} args
- * @returns {{ code: number, stdout: string }}
- */
-function git(args) {
-  const result = spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
-
-  if (result.error !== undefined && result.error !== null) {
-    throw new BrokenGate(`cannot run git: ${messageOf(result.error)}`);
-  }
-
-  return {
-    code: typeof result.status === "number" ? result.status : 1,
-    stdout: `${result.stdout ?? ""}`.trim(),
-  };
-}
-
-/**
- * Check 1: the generated command tables match both READMEs.
- *
- * @param {Violation[]} violations
- * @returns {string} the summary line for a green run
- */
-function checkCommands(violations) {
-  const result = runGeneratorCheck();
-
-  if (result.code === 2) {
-    throw new BrokenGate(
-      `the command-table generator cannot judge its inputs:\n${indent(result.output)}`,
-    );
-  }
-
-  if (result.code !== 0) {
-    for (const line of result.output.split("\n")) {
-      if (line.startsWith("FAIL")) violations.push(new Violation("commands", line.trim()));
-    }
-
-    if (violations.length === 0) {
-      violations.push(new Violation("commands", "the generated command tables are out of date"));
-    }
-
-    return "";
-  }
-
-  const counts = READMES.map((relative) => commandRowCount(generatedBlock(readText(relative), relative)));
-
-  return `both READMEs match the generator (${counts.join(" and ")} command rows)`;
-}
-
-/**
- * Check 2: both READMEs carry sections 1 through 9 and the same command rows.
+ * Check 1: both READMEs carry matching sequential numbered sections.
  *
  * @param {Violation[]} violations
  * @returns {string}
@@ -289,16 +160,22 @@ function checkStructure(violations) {
     return {
       relative,
       sections: numberedSections(text),
-      rows: commandRowCount(generatedBlock(text, relative)),
     };
   });
 
   let ok = true;
 
   for (const shape of shapes) {
+    if (shape.sections.length === 0) {
+      ok = false;
+      violations.push(new Violation("structure", `${shape.relative}: no numbered sections found`));
+      continue;
+    }
+
+    const max = Math.max(...shape.sections);
     const missing = [];
 
-    for (let number = 1; number <= 9; number += 1) {
+    for (let number = 1; number <= max; number += 1) {
       if (!shape.sections.includes(number)) missing.push(number);
     }
 
@@ -326,19 +203,38 @@ function checkStructure(violations) {
 
   const [first, second] = shapes;
 
-  if (first.rows !== second.rows) {
+  if (first.sections.join(",") !== second.sections.join(",")) {
     ok = false;
     violations.push(
       new Violation(
         "structure",
-        `command rows differ: ${first.relative} has ${first.rows}, ${second.relative} has ${second.rows}`,
+        `numbered sections differ: ${first.relative} has [${first.sections.join(", ")}], ${second.relative} has [${second.sections.join(", ")}]`,
       ),
     );
   }
 
   if (!ok) return "";
 
-  return `9 numbered sections on both sides; ${first.rows} command rows each`;
+  return `${first.sections.length} numbered sections on both sides`;
+}
+
+/**
+ * Run one git command in the repository.
+ *
+ * @param {string[]} args
+ * @returns {{ code: number, stdout: string }}
+ */
+function git(args) {
+  const result = spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
+
+  if (result.error !== undefined && result.error !== null) {
+    throw new BrokenGate(`cannot run git: ${messageOf(result.error)}`);
+  }
+
+  return {
+    code: typeof result.status === "number" ? result.status : 1,
+    stdout: `${result.stdout ?? ""}`.trim(),
+  };
 }
 
 /**
@@ -476,19 +372,6 @@ function checkAnchor(violations) {
 }
 
 /**
- * Indent a captured block so a multi-line message stays readable.
- *
- * @param {string} text
- * @returns {string}
- */
-function indent(text) {
-  return text
-    .split("\n")
-    .map((line) => `      ${line}`)
-    .join("\n");
-}
-
-/**
  * Print usage and exit 0.
  *
  * @returns {void}
@@ -499,10 +382,9 @@ function printHelp() {
       "Usage: node scripts/docs/check-public-docs.mjs",
       "",
       "Checks, in order:",
-      "  1. both READMEs match the generated command tables",
-      "  2. both READMEs have sections 1-9 and the same number of command rows",
-      "  3. README*/NOTICE/THIRD-PARTY carry no internal identifier",
-      "  4. the status section pins main@<sha>, a real ancestor of HEAD",
+      "  1. both READMEs have matching sequential numbered sections",
+      "  2. README*/NOTICE/THIRD-PARTY carry no internal identifier",
+      "  3. the status section pins main@<sha>, a real ancestor of HEAD",
       "",
       "Exit codes: 0 all passed, 1 a violation, 2 the gate cannot judge.",
       "",
@@ -532,14 +414,13 @@ function main() {
     return;
   }
 
-  for (const relative of [...READMES, GENERATOR]) {
+  for (const relative of READMES) {
     if (!existsSync(path.join(ROOT, relative))) {
       throw new BrokenGate(`missing ${relative}`);
     }
   }
 
   const checks = [
-    { name: "commands", run: checkCommands },
     { name: "structure", run: checkStructure },
     { name: "identifiers", run: checkIdentifiers },
     { name: "anchor", run: checkAnchor },

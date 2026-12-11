@@ -15,26 +15,26 @@ Haruyuki is designed around long-term companionship and local ownership—featur
 
 ### Goals
 
-| Goal | What it means |
-| --- | --- |
-| **Capable, everyday dual shells** | More than a plain chat window: covers conversation, split reading, memory palace, topics, schedule, Dream, search, terminal, and settings, sharing the same page bodies across Desktop and VS Code. |
-| **100% local and self-contained** | Zero cloud services and zero outbound telemetry. Agent state, memory repositories, secrets, drafts, and diagnostic logs stay on your machine. |
-| **Clear visualization & daily polish** | Ships theme tone presets, crisp Markdown/math rendering, and GUI-first visualizations for context composition, usage heatmaps, MemFS commits, and per-turn metrics. |
+| Goal                                   | What it means                                                                                                                                                                                       |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Capable, everyday dual shells**      | More than a plain chat window: covers conversation, split reading, memory palace, topics, schedule, Dream, search, terminal, and settings, sharing the same page bodies across Desktop and VS Code. |
+| **100% local and self-contained**      | Zero cloud services and zero outbound telemetry. Agent state, memory repositories, secrets, drafts, and diagnostic logs stay on your machine.                                                       |
+| **Clear visualization & daily polish** | Ships theme tone presets, crisp Markdown/math rendering, and GUI-first visualizations for context composition, usage heatmaps, MemFS commits, and per-turn metrics.                                 |
 
 ### Core Highlights
 
-| Feature | Summary |
-| --- | --- |
-| **Unified Desktop & VS Code shells** | Electron Desktop and the VS Code extension share `@haruyuki/protocol`, `@haruyuki/core`, and `@haruyuki/ui`, reading the same local history and engine homes. |
-| **Visual Context, Usage & Turn insights** | Shows a 3-part context composition bar below the composer; the **Context & Cost** page renders a hero usage figure, a 4-week activity heatmap, proportion bars, and detailed breakdowns; Desktop side rails feature live **Context & Turn** and **MemFS** cards. |
-| **Flexible workspace & split reading** | Desktop supports fast agent switching, draggable side-rail cards, split panes for the same conversation with scroll-position restoration, and per-agent layouts/drafts; VS Code restores open conversations and domain tabs across reloads. |
-| **Rich conversation & safety controls** | Streaming Markdown with KaTeX mathematical typesetting, collapsible long replies, tool execution details with explicit single-use vs. confirmed standing approvals, read-only subagent transcripts, and inline system-reminder toggles. |
-| **Memory, topics, recall & automation** | Built-in UI and slash commands for MemFS browsing, memory palace graph & backup-guarded reset, topic markers & preview-first `/compact`, vector recall builds/resets, scheduled tasks, and on-demand Dream runs. |
-| **Themes, tone presets & integrated chrome** | **Settings → Display** includes light/dark, contrast modes, and Neutral / Warm / Snow tone presets, paired with an integrated theme-synced window titlebar on Windows. |
+| Feature                                      | Summary                                                                                                                                                                                                                                                          |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Unified Desktop & VS Code shells**         | Electron Desktop and the VS Code extension share `@haruyuki/protocol`, `@haruyuki/core`, and `@haruyuki/ui`, reading the same local history and engine homes.                                                                                                    |
+| **Visual Context, Usage & Turn insights**    | Shows a 3-part context composition bar below the composer; the **Context & Cost** page renders a hero usage figure, a 4-week activity heatmap, proportion bars, and detailed breakdowns; Desktop side rails feature live **Context & Turn** and **MemFS** cards. |
+| **Flexible workspace & split reading**       | Desktop supports fast agent switching, draggable side-rail cards, split panes for the same conversation with scroll-position restoration, and per-agent layouts/drafts; VS Code restores open conversations and domain tabs across reloads.                      |
+| **Rich conversation & safety controls**      | Streaming Markdown with KaTeX mathematical typesetting, collapsible long replies, tool execution details with explicit single-use vs. confirmed standing approvals, read-only subagent transcripts, and inline system-reminder toggles.                          |
+| **Memory, topics, recall & automation**      | Built-in UI and slash commands for MemFS browsing, memory palace graph & backup-guarded reset, topic markers & preview-first `/compact`, vector recall builds/resets, scheduled tasks, and on-demand Dream runs.                                                 |
+| **Themes, tone presets & integrated chrome** | **Settings → Display** includes light/dark, contrast modes, and Neutral / Warm / Snow tone presets, paired with an integrated theme-synced window titlebar on Windows.                                                                                           |
 
 ## 2. Current Status
 
-This section reflects `main@3de7a41c` on the main branch (version `1.0.0`). Full release details are recorded in [`CHANGELOG.md`](CHANGELOG.md). Every item sits in one of three states:
+This section reflects `main@3de7a41c` on the main branch (version `1.0.1-preview`). Full release details are recorded in [`CHANGELOG.md`](CHANGELOG.md). Every item sits in one of three states:
 
 - **Available** — implemented, wired, and usable in packaged artifacts or local builds;
 - **Shell only, not wired** — UI or layout scaffold exists without live backing data or entry;
@@ -68,6 +68,7 @@ This section reflects `main@3de7a41c` on the main branch (version `1.0.0`). Full
 - **VS Code Extension**: install `haruyuki-<version>.vsix` via **Extensions → Install from VSIX...** or `code --install-extension haruyuki-<version>.vsix`. Set `haruyuki.enginePath` in VS Code settings if the engine is not on `PATH`.
 
 **First-time setup in 3 steps**:
+
 1. Open **Settings** (gear icon on Desktop, or **Open Haruyuki Settings** in VS Code) to confirm your engine home and add a model API key under **Providers**.
 2. Select or create an agent under **Agents** and pick its initial model.
 3. Open a **Conversation** tab and start chatting; type `/` to explore available commands, or inspect model, reasoning effort, and context occupancy below the composer.
@@ -103,14 +104,14 @@ This section reflects `main@3de7a41c` on the main branch (version `1.0.0`). Full
 
 Verified prerequisites for building and packaging from source:
 
-| Requirement | Value / Command | Notes |
-| --- | --- | --- |
-| Node.js | `>= 24` (tested `24.22.3`) | Declared in root `package.json` `engines` |
-| pnpm | `10.24.0` | Pinned via `packageManager`; enable via `corepack enable pnpm --install-directory <node dir>` |
-| Electron | Downloaded on demand | No `postinstall` script; run `pnpm --filter @haruyuki/desktop setup:electron` if needed |
-| Engine artifact | Matches `snapshot.json` pin | For clone-pinned engines, place the reviewed build and `PROVENANCE.json` in `_research/engine-<version>/` |
-| Docker Desktop | `>= 27.5.1` (WSL2 backend) | Required only for building the Linux `AppImage` (`docker.m.daocloud.io/library/node:24-bookworm-slim` + GUI libs) |
-| Network | npmjs / GitHub / Electron mirrors | Required to install dependencies and fetch Electron binaries |
+| Requirement     | Value / Command                   | Notes                                                                                                             |
+| --------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Node.js         | `>= 24` (tested `24.22.3`)        | Declared in root `package.json` `engines`                                                                         |
+| pnpm            | `10.24.0`                         | Pinned via `packageManager`; enable via `corepack enable pnpm --install-directory <node dir>`                     |
+| Electron        | Downloaded on demand              | No `postinstall` script; run `pnpm --filter @haruyuki/desktop setup:electron` if needed                           |
+| Engine artifact | Matches `snapshot.json` pin       | For clone-pinned engines, place the reviewed build and `PROVENANCE.json` in `_research/engine-<version>/`         |
+| Docker Desktop  | `>= 27.5.1` (WSL2 backend)        | Required only for building the Linux `AppImage` (`docker.m.daocloud.io/library/node:24-bookworm-slim` + GUI libs) |
+| Network         | npmjs / GitHub / Electron mirrors | Required to install dependencies and fetch Electron binaries                                                      |
 
 ## 5. Repository Layout
 

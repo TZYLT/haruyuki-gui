@@ -2,7 +2,7 @@
   "name": "haruyuki-gui",
   "private": true,
   "type": "module",
-  "version": "1.0.0",
+  "version": "1.0.1-preview",
   "description": "Desktop GUI foundation: an Electron shell and a VS Code extension shell sharing one core.",
   "license": "Apache-2.0",
   "keywords": [

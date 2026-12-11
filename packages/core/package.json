@@ -2,7 +2,7 @@
   "name": "@haruyuki/core",
   "private": true,
   "type": "module",
-  "version": "1.0.0",
+  "version": "1.0.1-preview",
   "main": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",
