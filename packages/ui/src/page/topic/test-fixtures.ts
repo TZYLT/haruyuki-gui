@@ -33,6 +33,7 @@ export function block(overrides: Partial<TopicBlockView> = {}): TopicBlockView {
     title: "Planning",
     markerNumber: 1,
     anchorMessageId: "msg-1",
+    boundaryMessageId: "cut-1",
     messageCount: 4,
     tokens: 120,
     absorbedTitles: [],
@@ -54,6 +55,8 @@ export function marker(overrides: Partial<TopicMarkerView> = {}): TopicMarkerVie
     author: "agent",
     createdAt: "2026-01-02T03:04:05.000Z",
     anchorMessageId: "msg-1",
+    anchorInContext: true,
+    boundaryMessageId: "cut-1",
     ...overrides,
   };
 }

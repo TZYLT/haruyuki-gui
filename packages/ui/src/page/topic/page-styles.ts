@@ -178,6 +178,18 @@ export const TOPIC_PAGE_CSS = `
   gap: var(--ui-space-2);
 }
 
+/* The row the reader last jumped from, so returning here still names it. */
+.hz-topic-row[data-topic-jump-landed="true"] {
+  border-color: var(--ui-color-accent-1);
+}
+
+.hz-topic-jump {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-width: var(--ui-space-0);
+}
+
 .hz-topic-degradation {
   display: flex;
   flex-direction: column;

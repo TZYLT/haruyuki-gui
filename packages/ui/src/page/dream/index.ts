@@ -33,6 +33,8 @@ export type {
   DreamPageActions,
   DreamPageProps,
   DreamReading,
+  DreamRunOpenRequest,
+  DreamRunOpenView,
   DreamRunReceipt,
   DreamRunningView,
   DreamSettingsPatch,

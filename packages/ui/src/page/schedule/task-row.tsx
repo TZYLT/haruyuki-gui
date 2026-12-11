@@ -27,8 +27,10 @@ import { useId, type ReactElement } from "react";
 import { Button, Tag } from "../../components/index.js";
 import type { TagTone } from "../../components/index.js";
 import type { SchedulePageKey, SchedulePageTranslate } from "./copy.js";
+import { scheduleLastRunStateOf } from "./last-run.js";
 import type {
   SchedulePageActions,
+  SchedulePageLastRunState,
   SchedulePageOperation,
   SchedulePagePermission,
   SchedulePageStatus,
@@ -69,6 +71,14 @@ const PERMISSION_KEYS = {
   unrestricted: "page.schedule.permission.unrestricted",
 } as const satisfies Record<SchedulePagePermission, SchedulePageKey>;
 
+/** The sentence for each of the four last-run states a row may state. */
+const LAST_RUN_KEYS = {
+  success: "page.schedule.lastRun.success",
+  failed: "page.schedule.lastRun.failed",
+  skipped: "page.schedule.lastRun.skipped",
+  none: "page.schedule.lastRun.none",
+} as const satisfies Record<SchedulePageLastRunState, SchedulePageKey>;
+
 /** Props of {@link ScheduleTaskRow}. */
 export interface ScheduleTaskRowProps {
   /** The task this row draws. */
@@ -89,6 +99,8 @@ export interface ScheduleTaskRowProps {
   readonly onResume: (task: SchedulePageTask) => void;
   /** Ask the page to confirm deleting this task. */
   readonly onDelete: (task: SchedulePageTask) => void;
+  /** Ask the page to open the edit form for this task. */
+  readonly onEdit: (task: SchedulePageTask) => void;
   /** Ask the host to show this task's run records. */
   readonly onRunLog: (task: SchedulePageTask) => void;
 }
@@ -124,6 +136,7 @@ export function ScheduleTaskRow({
   onPause,
   onResume,
   onDelete,
+  onEdit,
   onRunLog,
 }: ScheduleTaskRowProps): ReactElement {
   const noteId = useId();
@@ -135,6 +148,7 @@ export function ScheduleTaskRow({
   const pauseWired = actions.pause !== undefined;
   const resumeWired = actions.resume !== undefined;
   const deleteWired = actions.delete !== undefined;
+  const editWired = actions.update !== undefined;
   // The page settles an unknown trigger with its own run-history read when the
   // host wired one; otherwise the host's run-records entry is the way there.
   const runLogWired = actions.runs !== undefined || actions.openRunLog !== undefined;
@@ -163,6 +177,7 @@ export function ScheduleTaskRow({
       ? busySentence
       : notWired("page.schedule.action.resume");
   const deleteReason = deleteWired ? busySentence : notWired("page.schedule.action.delete");
+  const editReason = editWired ? busySentence : notWired("page.schedule.action.edit");
   const runLogReason = runLogWired ? null : notWired("page.schedule.action.runLog");
 
   // An unknown result is one status line. The trigger is disabled and its title
@@ -179,6 +194,7 @@ export function ScheduleTaskRow({
     statusOwnsTriggerReason ? null : triggerReason,
     pauseReason,
     resumeReason,
+    editReason,
     deleteReason,
   ];
   const notes = [...new Set(blocked ? [...reasons, runLogReason] : reasons)].filter(
@@ -226,6 +242,17 @@ export function ScheduleTaskRow({
             : "page.schedule.nextRunSource.get",
         );
 
+  // The last result is stated in four words and never inferred from the status:
+  // a task can be active after a failed run, and the row would then claim the
+  // wrong thing. The engine's own reason or error is drawn beside a failure, so
+  // "failed" is never a verdict with no way to see why. The timestamp is the
+  // engine's ISO 8601 value, drawn as reported for the same reason the next run
+  // is: the row holds no clock of its own.
+  const lastRunState = scheduleLastRunStateOf(task.lastRun);
+  const lastRunAt = task.lastRun?.at ?? null;
+  const lastRunDetail = task.lastRun?.error ?? task.lastRun?.reason ?? null;
+  const failedCount = task.lastRun?.failedCount ?? 0;
+
   return (
     <li
       className="hz-schedule__task"
@@ -261,6 +288,28 @@ export function ScheduleTaskRow({
           <span className="hz-schedule__nextRunSource">{nextRunSource}</span>
         )}
       </div>
+
+      <p
+        className={`hz-schedule__lastRun hz-schedule__lastRun--${lastRunState}`}
+        title={lastRunDetail ?? undefined}
+      >
+        <span>{t(LAST_RUN_KEYS[lastRunState])}</span>
+        {lastRunAt === null ? null : (
+          <span className="hz-schedule__lastRunAt">
+            {t("page.schedule.lastRun.at", { when: lastRunAt })}
+          </span>
+        )}
+        {lastRunState !== "failed" || lastRunDetail === null ? null : (
+          <span className="hz-schedule__lastRunDetail">{lastRunDetail}</span>
+        )}
+        {failedCount === 0 ? null : (
+          <span className="hz-schedule__lastRunFailures">
+            {t("page.schedule.lastRun.failedCount", { count: failedCount })}
+          </span>
+        )}
+      </p>
+
+      <p className="hz-schedule__unattended">{t("page.schedule.unattended.note")}</p>
 
       <div className="hz-schedule__actions">
         <Button
@@ -313,6 +362,21 @@ export function ScheduleTaskRow({
             {t("page.schedule.action.resume")}
           </Button>
         ) : null}
+
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={busy === "update"}
+          disabled={editReason !== null}
+          title={editReason ?? undefined}
+          aria-describedby={editReason === null ? undefined : noteId}
+          aria-label={named(t, "page.schedule.action.edit", task.name)}
+          onClick={() => {
+            onEdit(task);
+          }}
+        >
+          {t("page.schedule.action.edit")}
+        </Button>
 
         <Button
           variant="danger"

@@ -214,6 +214,19 @@ export interface RecallActions {
 /* Hidden conversations                                                      */
 /* ------------------------------------------------------------------------- */
 
+/**
+ * Where the engine says a hidden record came from.
+ *
+ * The words are the engine's own. `unknown` is also what a record written
+ * before the field existed says about itself, so it is a value rather than a
+ * missing field; a host that did not carry the field at all omits it instead.
+ */
+export type HiddenConversationOrigin =
+  "reflection" | "dream" | "background" | "external" | "unknown";
+
+/** Which origins a list filter can show. `other` is every word but the two runs. */
+export type HiddenOriginFilter = "all" | "reflection" | "dream" | "other";
+
 /** One hidden conversation in the settings list. */
 export interface HiddenConversationSummary {
   /** The engine's conversation id. */
@@ -233,6 +246,21 @@ export interface HiddenConversationSummary {
   readonly updatedAt: string | null;
   /** Messages in the record, or `null` when not reported. */
   readonly messageCount: number | null;
+  /**
+   * The producer the engine recorded.
+   *
+   * Absent means this host did not carry the field, not that the record has no
+   * origin: an engine record written before the field existed says `unknown`.
+   */
+  readonly origin?: HiddenConversationOrigin;
+  /** The run that produced this record, or `null`/absent when none was stated. */
+  readonly runId?: string | null;
+  /** The engine's own status word for that run, or `null`/absent when none. */
+  readonly runStatus?: string | null;
+  /** When that run started, in milliseconds since the epoch. */
+  readonly startedAt?: number | null;
+  /** When that run ended, in milliseconds since the epoch. */
+  readonly endedAt?: number | null;
 }
 
 /** One hidden conversation's read-only transcript. */
@@ -243,13 +271,44 @@ export interface HiddenConversationRecord extends HiddenConversationSummary {
 
 /** The answer to listing an agent's hidden conversations. */
 export type HiddenListResult =
-  | { readonly ok: true; readonly conversations: readonly HiddenConversationSummary[] }
+  | {
+      readonly ok: true;
+      readonly conversations: readonly HiddenConversationSummary[];
+      /**
+       * The cursor for the next page, or `null` for the last one.
+       *
+       * Absent means the host does not report a cursor at all, which this panel
+       * reads as "no further page": a list a host cannot page must not draw a
+       * control that asks it to.
+       */
+      readonly nextCursor?: string | null;
+    }
   | { readonly ok: false; readonly error: RecallFailure };
 
 /** The answer to reading one hidden conversation. */
 export type HiddenReadResult =
   | { readonly ok: true; readonly conversation: HiddenConversationRecord }
   | { readonly ok: false; readonly error: RecallFailure };
+
+/**
+ * A record an entry asked this panel to open.
+ *
+ * At least one identifier is expected. A host that resolved the run already
+ * fills `conversationId`; a host that only knows the run fills `runId` and the
+ * run's own instants, and the panel matches it against the list it read.
+ */
+export interface HiddenRecordsTarget {
+  /** The record to open, when the entry already knows it. */
+  readonly conversationId?: string | null;
+  /** The run whose transcript the entry wants, when the id is not known. */
+  readonly runId?: string | null;
+  /** The producer the entry expects; the time fallback only matches it. */
+  readonly origin?: HiddenConversationOrigin;
+  /** When that run started, in milliseconds since the epoch. */
+  readonly startedAt?: number | null;
+  /** When that run ended, in milliseconds since the epoch. */
+  readonly endedAt?: number | null;
+}
 
 /**
  * The two read-only actions a host injects for hidden records.
@@ -259,17 +318,35 @@ export type HiddenReadResult =
  * only thing that keeps the settings surface read-only is that it has no way to
  * ask. A disabled control would still be a promise; an absent action is not.
  *
- * Both verbs take the connection generation last, for the reason stated beside
+ * Both verbs take the connection generation second, for the reason stated beside
  * {@link RecallActions}: a record read over a connection that has since gone
  * still answers, and the agent id cannot tell the two apart.
+ *
+ * `after` is the listing cursor and comes last on purpose: every host written
+ * before the listing was paged keeps its arguments and simply receives a third
+ * one it does not read, where inserting the cursor before the generation would
+ * hand the generation slot to a value no host meant as one.
  */
 export interface HiddenRecordsActions {
   /** List hidden conversations for exactly `agentId`, at `generation`. */
-  readonly list: (agentId: string, generation: number) => Promise<HiddenListResult>;
+  readonly list: (
+    agentId: string,
+    generation: number,
+    after?: string | null,
+  ) => Promise<HiddenListResult>;
   /** Read one conversation belonging to exactly `agentId`. */
   readonly read: (
     agentId: string,
     conversationId: string,
     generation: number,
   ) => Promise<HiddenReadResult>;
+  /**
+   * The record an entry asked for, when this mount is a landing.
+   *
+   * It travels with the injection because it is a property of this mount, not of
+   * a page route the shared settings layout owns; the host that routed here sets
+   * it and a host that did not omits it, in which case the panel behaves exactly
+   * as it did before.
+   */
+  readonly target?: HiddenRecordsTarget;
 }

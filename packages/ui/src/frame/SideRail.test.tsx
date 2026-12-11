@@ -89,14 +89,16 @@ describe("SideRail", () => {
     ).toBe("false");
   });
 
-  it("says so when the side has no pages instead of rendering an empty list", () => {
-    render(
+  it("renders nothing when the side has no pages", () => {
+    const { container } = render(
       <LocaleProvider locale="en">
         <SideRail side="left" pages={[]} collapsed={false} onToggle={vi.fn()} onOpen={vi.fn()} />
       </LocaleProvider>,
     );
 
-    expect(screen.getByText("No pages on this side yet.")).toBeTruthy();
+    expect(container.querySelector(".hz-rail")).toBeNull();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(screen.queryByText("No pages on this side yet.")).toBeNull();
   });
 });
 

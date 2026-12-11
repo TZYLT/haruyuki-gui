@@ -28,9 +28,10 @@
  * tab with a retry rather than the window.
  */
 
-import { createContext, useContext, type ReactElement, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactElement, type ReactNode } from "react";
 
 import type { ContextPageInjection } from "./contract.js";
+import { contextTranslator, type ContextTranslator } from "./copy.js";
 
 /**
  * `null` is the "no host above me" sentinel, deliberately distinct from an
@@ -77,4 +78,22 @@ export function useContextPageInjection(): ContextPageInjection {
   }
 
   return injection;
+}
+
+/**
+ * The translator the page's two injected-copy sections draw with.
+ *
+ * The sections that draw from the shared catalogue use `useT`; the quota and
+ * pending sections draw sentences the catalogue does not carry yet, so the host
+ * may hand replacements through the same injection. This hook resolves one
+ * translator per override map, so a host that passes the same map to two page
+ * instances gets one translator each and neither can edit the other's wording.
+ *
+ * @returns the translator, falling back to the English default per key
+ */
+export function useContextCopy(): ContextTranslator {
+  const injection = useContextPageInjection();
+  const overrides = injection.copy;
+
+  return useMemo(() => contextTranslator(overrides), [overrides]);
 }

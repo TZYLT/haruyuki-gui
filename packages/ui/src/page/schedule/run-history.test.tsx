@@ -39,6 +39,8 @@ function taskOf(overrides: Partial<SchedulePageTask> = {}): SchedulePageTask {
     status: "active",
     pausedReason: null,
     nextRun: { state: "derived", at: "2026-01-02T01:00:00.000Z", readVia: "list" },
+    lastRun: null,
+    edit: null,
     ...overrides,
   };
 }
@@ -56,6 +58,9 @@ function entryOf(overrides: Partial<SchedulePageRunEntry> = {}): SchedulePageRun
     runId: null,
     durationMs: null,
     host: null,
+    conversationId: null,
+    agentId: null,
+    queueItemId: null,
     ...overrides,
   };
 }
@@ -80,10 +85,17 @@ function pageOf(
 function renderPanel(
   runs: NonNullable<SchedulePageActions["runs"]>,
   task: SchedulePageTask = taskOf(),
+  openRun?: NonNullable<SchedulePageActions["openRun"]>,
 ): ReturnType<typeof render> {
   return render(
     <LocaleProvider locale="en">
-      <ScheduleRunHistoryPanel task={task} t={t} runs={runs} onClose={() => undefined} />
+      <ScheduleRunHistoryPanel
+        task={task}
+        t={t}
+        runs={runs}
+        {...(openRun === undefined ? {} : { openRun })}
+        onClose={() => undefined}
+      />
     </LocaleProvider>,
   );
 }
@@ -216,5 +228,73 @@ describe("the run-history panel", () => {
     await waitFor(() => {
       expect(runs).toHaveBeenCalledTimes(2);
     });
+  });
+});
+
+describe("opening a recorded run", () => {
+  /** One read whose page carries the entry under test. */
+  function runsOf(entry: SchedulePageRunEntry) {
+    return vi.fn(async () => ({ ok: true as const, value: pageOf([entry]) }));
+  }
+
+  it("draws no control when the entry names no conversation", async () => {
+    renderPanel(runsOf(entryOf()), taskOf(), vi.fn());
+
+    expect(await screen.findByTestId("schedule-run-entry")).toBeTruthy();
+    expect(screen.queryByTestId("schedule-run-open")).toBeNull();
+  });
+
+  it("draws no control when the host injected no open verb", async () => {
+    renderPanel(runsOf(entryOf({ conversationId: "conv-1", agentId: "agent-a" })));
+
+    expect(await screen.findByTestId("schedule-run-entry")).toBeTruthy();
+    expect(screen.queryByTestId("schedule-run-open")).toBeNull();
+  });
+
+  it("opens the conversation and the run the entry recorded", async () => {
+    const openRun = vi.fn(async () => ({
+      ok: true as const,
+      value: { state: "opened" as const, readOnly: true },
+    }));
+
+    renderPanel(
+      runsOf(entryOf({ conversationId: "conv-1", agentId: "agent-a", runId: "run-1" })),
+      taskOf(),
+      openRun,
+    );
+
+    await userEvent.click(await screen.findByTestId("schedule-run-open"));
+
+    expect(openRun).toHaveBeenCalledWith({
+      conversationId: "conv-1",
+      agentId: "agent-a",
+      runId: "run-1",
+    });
+    expect((await screen.findByTestId("schedule-run-open-notice")).textContent).toContain(
+      "read-only",
+    );
+  });
+
+  it("says the record could not be opened, with the host's own reason", async () => {
+    const openRun = vi.fn(async () => ({
+      ok: false as const,
+      error: {
+        code: "not-found" as const,
+        message: "the conversation is gone",
+        engineText: "no conversation with id conv-1",
+      },
+    }));
+
+    renderPanel(
+      runsOf(entryOf({ conversationId: "conv-1", agentId: "agent-a" })),
+      taskOf(),
+      openRun,
+    );
+
+    await userEvent.click(await screen.findByTestId("schedule-run-open"));
+
+    const notice = await screen.findByTestId("schedule-run-open-notice");
+    expect(notice.textContent).toContain("could not be opened");
+    expect(notice.textContent).toContain("no conversation with id conv-1");
   });
 });

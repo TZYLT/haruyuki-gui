@@ -24,6 +24,7 @@
  * that reads like deliberate copy.
  */
 
+import type { Translator } from "../../i18n/index.js";
 import type { SchedulePageFailureCode } from "./types.js";
 
 /** Values a message may interpolate. */
@@ -45,6 +46,7 @@ export type SchedulePageKey =
   | "page.schedule.action.resume"
   | "page.schedule.action.delete"
   | "page.schedule.action.runLog"
+  | "page.schedule.action.openRun"
   | "page.schedule.action.cancel"
   | "page.schedule.action.confirmDelete"
   | "page.schedule.action.named"
@@ -95,6 +97,7 @@ export type SchedulePageKey =
   | "page.schedule.pause.done"
   | "page.schedule.resume.done"
   | "page.schedule.action.create"
+  | "page.schedule.action.edit"
   | "page.schedule.action.close"
   | "page.schedule.nextRunSource.list"
   | "page.schedule.nextRunSource.get"
@@ -109,6 +112,33 @@ export type SchedulePageKey =
   | "page.schedule.create.flag"
   | "page.schedule.create.done"
   | "page.schedule.create.unconfirmed"
+  | "page.schedule.edit.title"
+  | "page.schedule.edit.body"
+  | "page.schedule.edit.hint"
+  | "page.schedule.edit.submit"
+  | "page.schedule.edit.done"
+  | "page.schedule.edit.nothing"
+  | "page.schedule.edit.name"
+  | "page.schedule.edit.description"
+  | "page.schedule.edit.cron"
+  | "page.schedule.edit.timezone"
+  | "page.schedule.edit.recurring"
+  | "page.schedule.edit.conversation"
+  | "page.schedule.edit.permission"
+  | "page.schedule.edit.permissionKeep"
+  | "page.schedule.edit.catchUp"
+  | "page.schedule.edit.timeout"
+  | "page.schedule.edit.wait"
+  | "page.schedule.edit.prompt"
+  | "page.schedule.edit.payload"
+  | "page.schedule.edit.minutesHint"
+  | "page.schedule.lastRun.success"
+  | "page.schedule.lastRun.failed"
+  | "page.schedule.lastRun.skipped"
+  | "page.schedule.lastRun.none"
+  | "page.schedule.lastRun.at"
+  | "page.schedule.lastRun.failedCount"
+  | "page.schedule.unattended.note"
   | "page.schedule.runs.title"
   | "page.schedule.runs.loading"
   | "page.schedule.runs.empty"
@@ -128,10 +158,23 @@ export type SchedulePageKey =
   | "page.schedule.runStatus.skipped"
   | "page.schedule.runs.duration"
   | "page.schedule.runs.paused"
-  | "page.schedule.runs.notWired";
+  | "page.schedule.runs.notWired"
+  | "page.schedule.runs.openSucceeded"
+  | "page.schedule.runs.openReadOnly"
+  | "page.schedule.runs.openFailed";
 
 /** The translate function a host injects. */
 export type SchedulePageTranslate = (key: SchedulePageKey, values?: SchedulePageValues) => string;
+
+/**
+ * What a shell may inject as the page's translator.
+ *
+ * A shell that owns a message catalogue passes the shared `Translator`; one that
+ * has not gained this page's keys, or a test, passes a translator built here. The
+ * page resolves every sentence through {@link schedulePageSentenceOf}, which keeps
+ * the English default when the injected catalogue does not register a key yet.
+ */
+export type SchedulePageTranslateInput = SchedulePageTranslate | Translator;
 
 /**
  * The sentence that names each failure branch.
@@ -172,6 +215,7 @@ export const SCHEDULE_PAGE_COPY = {
   "page.schedule.action.resume": "Resume",
   "page.schedule.action.delete": "Delete",
   "page.schedule.action.runLog": "Run records",
+  "page.schedule.action.openRun": "Open that run",
   "page.schedule.action.cancel": "Cancel",
   "page.schedule.action.confirmDelete": "Delete the task",
   "page.schedule.action.named": "{action}: {name}",
@@ -223,6 +267,7 @@ export const SCHEDULE_PAGE_COPY = {
   "page.schedule.pause.done": "Paused {name}.",
   "page.schedule.resume.done": "Resumed {name}.",
   "page.schedule.action.create": "New task",
+  "page.schedule.action.edit": "Edit",
   "page.schedule.action.close": "Close",
   "page.schedule.nextRunSource.list": "from the task list",
   "page.schedule.nextRunSource.get": "from the task read",
@@ -240,6 +285,36 @@ export const SCHEDULE_PAGE_COPY = {
   "page.schedule.create.done": "Created {name}.",
   "page.schedule.create.unconfirmed":
     "Created, but the engine did not hand back which task; the list was re-read and no task was guessed by name.",
+  "page.schedule.edit.title": "Edit {name}",
+  "page.schedule.edit.body":
+    "Change the fields below; only the fields you change are sent, so everything else stays as the engine has it.",
+  "page.schedule.edit.hint":
+    "An empty field is left alone. The time zone is checked before the change is sent, and a refused change is never written.",
+  "page.schedule.edit.submit": "Save the changes",
+  "page.schedule.edit.done": "Saved {name}.",
+  "page.schedule.edit.nothing": "Nothing has been changed yet.",
+  "page.schedule.edit.name": "Name",
+  "page.schedule.edit.description": "Description",
+  "page.schedule.edit.cron": "Schedule expression",
+  "page.schedule.edit.timezone": "Time zone (IANA)",
+  "page.schedule.edit.recurring": "This task repeats",
+  "page.schedule.edit.conversation": "Conversation",
+  "page.schedule.edit.permission": "Permission",
+  "page.schedule.edit.permissionKeep": "Keep the current permission",
+  "page.schedule.edit.catchUp": "Catch up a missed run",
+  "page.schedule.edit.timeout": "Timeout (minutes)",
+  "page.schedule.edit.wait": "Wait before starting (minutes)",
+  "page.schedule.edit.prompt": "Prompt",
+  "page.schedule.edit.payload": "Command",
+  "page.schedule.edit.minutesHint": "Whole minutes; leave empty to keep the current value.",
+  "page.schedule.lastRun.success": "Last run succeeded",
+  "page.schedule.lastRun.failed": "Last run failed",
+  "page.schedule.lastRun.skipped": "Last run was skipped",
+  "page.schedule.lastRun.none": "No last run recorded",
+  "page.schedule.lastRun.at": "at {when}",
+  "page.schedule.lastRun.failedCount": "{count} failed run(s) counted on this task",
+  "page.schedule.unattended.note":
+    "Scheduled runs are unattended: a tool that needs approval is refused.",
   "page.schedule.runs.title": "Run records: {name}",
   "page.schedule.runs.loading": "Reading the run records…",
   "page.schedule.runs.empty": "No run has been recorded for this task yet.",
@@ -261,6 +336,10 @@ export const SCHEDULE_PAGE_COPY = {
   "page.schedule.runs.paused":
     "The engine paused this task after repeated failures; the records below are its runs.",
   "page.schedule.runs.notWired": "Run records are not available in this build.",
+  "page.schedule.runs.openSucceeded": "Opened that run's record.",
+  "page.schedule.runs.openReadOnly":
+    "It is a hidden record, so it is read-only: nothing there can be sent or approved.",
+  "page.schedule.runs.openFailed": "That run's record could not be opened.",
 } as const satisfies Record<SchedulePageKey, string>;
 
 /**
@@ -309,4 +388,52 @@ export function createSchedulePageTranslate(
   }
 
   return (key, values) => formatSchedulePageCopy(messages[key], values);
+}
+
+/**
+ * Resolve one sentence, falling back to the page's English default.
+ *
+ * The shared catalogues are owned elsewhere and do not register this page's keys
+ * yet; their translator throws for a key it does not know rather than answering
+ * with the key. A page that let that throw escape would blank a label over a
+ * missing catalogue entry, so the page keeps its own English sentence until the
+ * key is copied into the catalogue. A translator built here answers every key
+ * itself, so the fallback is only reached for a catalogue that is missing one.
+ *
+ * @param translate the translator the host injected
+ * @param key the key this page draws
+ * @param values the named values the sentence interpolates, when it takes any
+ * @returns the sentence to draw
+ */
+export function schedulePageSentenceOf(
+  translate: SchedulePageTranslateInput,
+  key: SchedulePageKey,
+  values?: SchedulePageValues,
+): string {
+  try {
+    // The injected catalogue's key union is wider than this page's; asking it for
+    // one of this page's keys is exactly how an unregistered key is detected.
+    const sentence = (translate as unknown as (key: string, values?: SchedulePageValues) => string)(
+      key,
+      values,
+    );
+
+    if (typeof sentence === "string") return sentence;
+  } catch {
+    // The catalogue does not know this key yet: the page's own sentence stands in.
+  }
+
+  return formatSchedulePageCopy(SCHEDULE_PAGE_COPY[key], values);
+}
+
+/**
+ * Build the page's translator from whatever the host injected.
+ *
+ * @param input the host's translator, or none to use the English defaults
+ * @returns a total translator over this page's keys
+ */
+export function schedulePageTranslateOf(input?: SchedulePageTranslateInput): SchedulePageTranslate {
+  if (input === undefined) return createSchedulePageTranslate();
+
+  return (key, values) => schedulePageSentenceOf(input, key, values);
 }

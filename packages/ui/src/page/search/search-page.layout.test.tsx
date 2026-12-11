@@ -48,6 +48,8 @@ const FLEX_BOXES = [
   ".hz-search",
   ".hz-search__form",
   ".hz-search__field",
+  ".hz-search__dates",
+  ".hz-search__date",
   ".hz-search__results",
   ".hz-search__agent",
   ".hz-search__conversation",
@@ -89,6 +91,14 @@ describe("single scroll axis", () => {
   it("declares no second scroll container in its stylesheet", () => {
     expect(SEARCH_CSS).not.toMatch(/overflow(?:-[xy])?\s*:/);
     expect(SEARCH_CSS).not.toMatch(/max-height\s*:/);
+  });
+
+  it("keeps the conditions block inside the single scroll axis too", () => {
+    // The block only appears beside an empty or failed answer, so it is proven
+    // from the sheet rather than from a results tree.
+    expect(SEARCH_CSS).toMatch(/\.hz-search__conditions\s*\{[^}]*min-width:\s*var\(--ui-space-0\)/);
+    expect(SEARCH_CSS).not.toMatch(/\.hz-search__conditions\s*\{[^}]*overflow/);
+    expect(SEARCH_CSS).not.toMatch(/\.hz-search__conditions\s*\{[^}]*max-height/);
   });
 });
 

@@ -45,8 +45,13 @@ export interface SideRailProps {
 /**
  * Render one side rail.
  *
+ * A rail with no registered page renders nothing at all: its controls would
+ * collapse a strip with no entries, and the frame would draw an empty landmark
+ * beside the dock. With at least one page the element is exactly the one it
+ * always was.
+ *
  * @param props rail props
- * @returns the rail element
+ * @returns the rail element, or `null` when this side has no pages
  */
 export function SideRail({
   side,
@@ -56,9 +61,13 @@ export function SideRail({
   onToggle,
   onOpen,
   onSwap,
-}: SideRailProps): ReactElement {
+}: SideRailProps): ReactElement | null {
   const t = useT();
   const label = side === "left" ? t("page.frame.sideRail.left") : t("page.frame.sideRail.right");
+
+  if (pages.length === 0) {
+    return null;
+  }
 
   return (
     <nav
@@ -85,28 +94,22 @@ export function SideRail({
       >
         <Icon name="chevronDown" size={16} />
       </button>
-      {pages.length === 0 ? (
-        collapsed ? null : (
-          <p className="hz-rail__empty">{t("page.frame.sideRail.empty")}</p>
-        )
-      ) : (
-        <ul className="hz-rail__list">
-          {pages.map((page) => (
-            <li key={page.id}>
-              <button
-                type="button"
-                className="hz-rail__entry"
-                aria-current={activePageId === page.id ? "page" : undefined}
-                title={t(page.titleKey)}
-                onClick={() => onOpen(page.id)}
-              >
-                <Icon name={page.icon} size={16} />
-                {collapsed ? null : <span className="hz-rail__label">{t(page.titleKey)}</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <ul className="hz-rail__list">
+        {pages.map((page) => (
+          <li key={page.id}>
+            <button
+              type="button"
+              className="hz-rail__entry"
+              aria-current={activePageId === page.id ? "page" : undefined}
+              title={t(page.titleKey)}
+              onClick={() => onOpen(page.id)}
+            >
+              <Icon name={page.icon} size={16} />
+              {collapsed ? null : <span className="hz-rail__label">{t(page.titleKey)}</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
     </nav>
   );
 }

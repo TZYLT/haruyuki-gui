@@ -32,16 +32,19 @@
 
 import { useId, type ReactElement } from "react";
 
-import { Button, EmptyState, ErrorState, Skeleton, Tag } from "../../components/index.js";
+import { Alert, Button, EmptyState, ErrorState, Skeleton, Tag } from "../../components/index.js";
 import { MessageBlockList } from "../message/index.js";
 import { resolveRecallCopy, type RecallCopy, type RecallCopyOverrides } from "./copy.js";
 import {
+  HIDDEN_PAGE_STALLED,
   HIDDEN_SCOPE_MISMATCH,
   type HiddenListState,
+  type HiddenTargetState,
   type HiddenTranscriptState,
 } from "./hidden-records-state.js";
+import { HIDDEN_ORIGIN_KEYS, filteredConversations, originOf, runStatusKey } from "./provenance.js";
 import type { HiddenRecordsController } from "./use-hidden-records.js";
-import type { HiddenConversationSummary, RecallFailure } from "./types.js";
+import type { HiddenConversationSummary, HiddenOriginFilter, RecallFailure } from "./types.js";
 import { ensureSettingsRecallStyles } from "./styles.js";
 
 /** Props of {@link HiddenRecordsPanel}. */
@@ -73,19 +76,47 @@ function failureDetail(failure: RecallFailure, copy: RecallCopy): string {
 }
 
 /**
- * Draw one list row's metadata.
+ * Draw one list row's provenance and metadata.
+ *
+ * The origin and the run status are the engine's facts: a known status word gets
+ * its sentence, an unknown one is drawn as the word the engine sent, and an
+ * absent one is not drawn at all. The row never states a provenance it was not
+ * given.
  *
  * @param conversation the row
  * @param copy the resolved copy map
- * @returns the metadata line, or `null` when the engine reported neither field
+ * @returns the metadata line, or `null` when the row has nothing to state
  */
 function rowMeta(conversation: HiddenConversationSummary, copy: RecallCopy): ReactElement | null {
-  if (conversation.updatedAt === null && conversation.messageCount === null) {
-    return null;
-  }
+  const status = conversation.runStatus ?? null;
+  const statusKey = status === null ? null : runStatusKey(status);
+  const hasStatus = status !== null;
+  const hasUpdated = conversation.updatedAt !== null || conversation.messageCount !== null;
+
+  if (!hasStatus && !hasUpdated) return null;
 
   return (
     <span className="hz-hidden-records__item-meta">
+      <span data-testid="hidden-record-origin">
+        {copy[HIDDEN_ORIGIN_KEYS[originOf(conversation)]]}
+      </span>
+      {status === null ? null : (
+        <Tag
+          text={statusKey === null ? status : copy[statusKey]}
+          tone={
+            statusKey === "page.hidden.status.failed" || statusKey === "page.hidden.status.timeout"
+              ? "danger"
+              : statusKey === "page.hidden.status.succeeded"
+                ? "success"
+                : "neutral"
+          }
+        />
+      )}
+      {conversation.runId === undefined || conversation.runId === null ? null : (
+        <span data-testid="hidden-record-run">
+          {copy["page.hidden.runLabel"]} {conversation.runId}
+        </span>
+      )}
       {conversation.updatedAt === null ? null : (
         <span>
           {copy["page.hidden.updatedLabel"]} {conversation.updatedAt}
@@ -137,6 +168,102 @@ function listRow(
   );
 }
 
+/** The origin filters the list offers, in display order. */
+const FILTERS: readonly HiddenOriginFilter[] = ["all", "reflection", "dream", "other"];
+
+/** The sentence for each filter. */
+const FILTER_KEYS = {
+  all: "page.hidden.filter.all",
+  reflection: "page.hidden.filter.reflection",
+  dream: "page.hidden.filter.dream",
+  other: "page.hidden.filter.other",
+} as const;
+
+/**
+ * Draw the origin filter.
+ *
+ * A row of pressed-state buttons rather than a select: the four groups are short
+ * enough to compare at a glance, and a reader looking for the reflection results
+ * should not have to open a menu to learn they exist.
+ *
+ * @param selected the active filter
+ * @param onFilter the filter callback
+ * @param copy the resolved copy map
+ * @returns the control
+ */
+function filterControl(
+  selected: HiddenOriginFilter,
+  onFilter: (filter: HiddenOriginFilter) => void,
+  copy: RecallCopy,
+): ReactElement {
+  return (
+    <div
+      className="hz-hidden-records__filters"
+      role="group"
+      aria-label={copy["page.hidden.filter.label"]}
+      data-testid="hidden-filter"
+    >
+      {FILTERS.map((filter) => (
+        <Button
+          key={filter}
+          variant={filter === selected ? "primary" : "secondary"}
+          size="sm"
+          aria-pressed={filter === selected}
+          onClick={() => {
+            onFilter(filter);
+          }}
+          data-testid={`hidden-filter-${filter}`}
+        >
+          {copy[FILTER_KEYS[filter]]}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Draw the paging control and the reason it stopped, when it did.
+ *
+ * @param list the list state
+ * @param controller the hook's controller
+ * @param copy the resolved copy map
+ * @returns the control, or `null` when the list holds no rows
+ */
+function pagingControl(
+  list: HiddenListState,
+  controller: HiddenRecordsController,
+  copy: RecallCopy,
+): ReactElement | null {
+  if (list.kind !== "ready") return null;
+
+  return (
+    <div className="hz-hidden-records__paging">
+      {controller.nextCursor === null ? null : (
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={controller.loadingMore}
+          disabled={controller.loadingMore || controller.listBusy}
+          onClick={controller.loadMore}
+          data-testid="hidden-load-more"
+        >
+          {controller.loadingMore ? copy["page.hidden.loadingMore"] : copy["page.hidden.loadMore"]}
+        </Button>
+      )}
+      {controller.loadMoreFailure === null ? null : (
+        <p className="hz-hidden-records__working" data-testid="hidden-load-more-error">
+          {controller.loadMoreFailure.code === HIDDEN_PAGE_STALLED
+            ? copy["page.hidden.loadMoreStalled"]
+            : copy["page.hidden.loadMoreFailed"]}{" "}
+          {controller.loadMoreFailure.code === HIDDEN_PAGE_STALLED
+            ? ""
+            : controller.loadMoreFailure.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /**
  * Draw the list column.
  *
@@ -152,9 +279,14 @@ function listColumn(
   controller: HiddenRecordsController,
   copy: RecallCopy,
 ): ReactElement {
+  const conversations = list.kind === "ready" ? list.conversations : [];
+  const visible = filteredConversations(conversations, controller.originFilter);
+
   return (
     <section className="hz-hidden-records__list" aria-label={copy["page.hidden.listLabel"]}>
       <h4 className="hz-hidden-records__section-title">{copy["page.hidden.listLabel"]}</h4>
+      <p className="hz-hidden-records__description">{copy["page.hidden.filter.label"]}</p>
+      {filterControl(controller.originFilter, controller.setOriginFilter, copy)}
       {list.kind === "no-agent" ? (
         <EmptyState title={copy["page.hidden.noAgent"]} data-testid="hidden-no-agent" />
       ) : list.kind === "loading" ? (
@@ -177,13 +309,16 @@ function listColumn(
           description={copy["page.hidden.emptyDescription"]}
           data-testid="hidden-list-empty"
         />
+      ) : visible.length === 0 ? (
+        <EmptyState title={copy["page.hidden.filterEmpty"]} data-testid="hidden-filter-empty" />
       ) : (
         <ul className="hz-hidden-records__items" data-testid="hidden-list">
-          {list.conversations.map((conversation) =>
+          {visible.map((conversation) =>
             listRow(conversation, conversation.id === selectedId, controller.select, copy),
           )}
         </ul>
       )}
+      {pagingControl(list, controller, copy)}
     </section>
   );
 }
@@ -258,6 +393,34 @@ function recordColumn(
 }
 
 /**
+ * Draw the reason an entry's requested record could not be opened.
+ *
+ * A landing that found its record needs no notice: the record is already open in
+ * the reader column. A landing that found nothing says which identifier failed to
+ * match, because "deleted", "unhidden" and "never recorded" are different stories
+ * and the panel can only tell the one it measured.
+ *
+ * @param target the landing state
+ * @param copy the resolved copy map
+ * @returns the notice, or `null`
+ */
+function targetNotice(target: HiddenTargetState, copy: RecallCopy): ReactElement | null {
+  if (target.kind !== "missing") return null;
+
+  return (
+    <Alert tone="warning" data-testid="hidden-target-missing">
+      {
+        copy[
+          target.miss === "no-record"
+            ? "page.hidden.target.missingRecord"
+            : "page.hidden.target.missingRun"
+        ]
+      }
+    </Alert>
+  );
+}
+
+/**
  * Draw the hidden-record reader.
  *
  * @param props the agent, the controller and the copy overrides
@@ -314,6 +477,8 @@ export function HiddenRecordsPanel({
           </div>
         </dl>
       )}
+
+      {targetNotice(controller.target, copy)}
 
       {working ? (
         <p className="hz-hidden-records__working" role="status">

@@ -255,6 +255,27 @@ describe("TerminalToolbar: the font ladder", () => {
   });
 });
 
+describe("TerminalToolbar: the directory the session was asked to start in", () => {
+  it("shows the path, and names what it is in the catalogue's own words", () => {
+    renderToolbar({ cwd: "C:\\work\\project" });
+
+    const path = screen.getByText("C:\\work\\project");
+
+    // The path is data and is drawn verbatim; the sentence around it is copy and
+    // comes from the catalogue, so the two languages phrase it for themselves.
+    expect(path.getAttribute("title")).toBe("Working directory: C:\\work\\project");
+  });
+
+  it("renders nothing extra when the host cannot name a directory", () => {
+    // An absent directory is not an error: a panel with no bridge or no resolved
+    // session still runs, and a row that printed "unknown" would be a fact of the
+    // host leaking into the session's own status line.
+    renderToolbar();
+
+    expect(document.querySelector(".ui-terminal-toolbar__cwd")).toBeNull();
+  });
+});
+
 describe("TerminalToolbar: the overflow trigger", () => {
   it("hands over the element it was pressed from, so a popup can anchor to it", async () => {
     const user = userEvent.setup();

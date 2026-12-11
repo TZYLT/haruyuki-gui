@@ -64,13 +64,17 @@ export {
 
 export {
   DEFAULT_MEMORY_COPY,
+  DEFAULT_MEMORY_VERSION_COPY,
   MEMORY_COPY_KEYS,
   createMemoryTranslator,
   resolveMemoryCopy,
+  resolveMemoryVersionCopy,
   type MemoryCopy,
   type MemoryCopyKey,
   type MemoryCopyOverrides,
   type MemoryTranslator,
+  type MemoryVersionCopy,
+  type MemoryVersionCopyOverrides,
 } from "./copy.js";
 
 export {
@@ -92,6 +96,43 @@ export {
   type MemoryHistoryResult,
   type MemoryListResult,
 } from "./memory-state.js";
+
+export { MemoryVersionPanel, type MemoryVersionPanelProps } from "./version-panel.js";
+
+export {
+  useMemoryVersions,
+  type MemoryVersionController,
+  type MemoryVersionsHookInput,
+} from "./use-memory-versions.js";
+
+export {
+  MEMORY_DIFF_LAYOUTS,
+  MEMORY_DIFF_RANGES,
+  memoryDiffStateOf,
+  memoryVersionKeyOf,
+  memoryVersionStateOf,
+  type MemoryDiffLayout,
+  type MemoryDiffRange,
+  type MemoryDiffRead,
+  type MemoryDiffResult,
+  type MemoryDiffState,
+  type MemoryVersionContent,
+  type MemoryVersionRead,
+  type MemoryVersionReader,
+  type MemoryVersionResult,
+  type MemoryVersionState,
+} from "./versions.js";
+
+export {
+  memoryDiffFilesFor,
+  memoryDiffSplitOf,
+  memoryDiffTextOf,
+  parseMemoryDiff,
+  type MemoryDiffFile,
+  type MemoryDiffHunk,
+  type MemoryDiffLine,
+  type MemoryDiffSplit,
+} from "./diff.js";
 
 export { MEMORY_PAGE_CSS, MEMORY_PAGE_STYLE_ELEMENT_ID, ensureMemoryPageStyles } from "./styles.js";
 

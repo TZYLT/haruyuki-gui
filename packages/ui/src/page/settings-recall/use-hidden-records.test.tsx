@@ -290,3 +290,146 @@ describe("useHiddenRecords", () => {
     expect(await screen.findByText("From this connection")).toBeTruthy();
   });
 });
+
+describe("paging and landing", () => {
+  it("asks for the next page with the cursor it was given and appends it", async () => {
+    const list = vi.fn(async (_agentId: string, _generation: number, after?: string | null) =>
+      after === "cursor-1"
+        ? ({
+            ok: true,
+            conversations: [hiddenSummary({ id: "two", title: "Second page" })],
+            nextCursor: null,
+          } as HiddenListResult)
+        : ({
+            ok: true,
+            conversations: [hiddenSummary({ id: "one", title: "First page" })],
+            nextCursor: "cursor-1",
+          } as HiddenListResult),
+    );
+
+    render(harness({ agentId: "agent-a", currentActions: actions({ list }) }));
+
+    expect(await screen.findByText("First page")).toBeTruthy();
+    await userEvent.click(screen.getByTestId("hidden-load-more"));
+
+    expect(await screen.findByText("Second page")).toBeTruthy();
+    expect(screen.getByText("First page")).toBeTruthy();
+    expect(list).toHaveBeenLastCalledWith("agent-a", 0, "cursor-1");
+  });
+
+  it("ends the paging when the same page comes back instead of drawing it twice", async () => {
+    const page = {
+      ok: true,
+      conversations: [hiddenSummary({ id: "one", title: "First page" })],
+      nextCursor: "cursor-1",
+    } as HiddenListResult;
+    const list = vi.fn(async () => page);
+
+    render(harness({ agentId: "agent-a", currentActions: actions({ list }) }));
+
+    await screen.findByText("First page");
+    await userEvent.click(screen.getByTestId("hidden-load-more"));
+
+    expect(await screen.findByTestId("hidden-load-more-error")).toBeTruthy();
+    expect(screen.getAllByTestId("hidden-record-item")).toHaveLength(1);
+    expect(screen.queryByTestId("hidden-load-more")).toBeNull();
+  });
+
+  it("opens the record a landing names", async () => {
+    const read = vi.fn(
+      async () => ({ ok: true, conversation: hiddenRecord({ id: "one" }) }) as HiddenReadResult,
+    );
+    const list = vi.fn(
+      async () =>
+        ({
+          ok: true,
+          conversations: [hiddenSummary({ id: "one" }), hiddenSummary({ id: "two" })],
+          nextCursor: null,
+        }) as HiddenListResult,
+    );
+
+    render(
+      harness({
+        agentId: "agent-a",
+        currentActions: actions({ list, read, target: { conversationId: "one" } }),
+      }),
+    );
+
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledWith("agent-a", "one", 0);
+    });
+    expect(await screen.findByTestId("message-block-list")).toBeTruthy();
+  });
+
+  it("falls back to origin and time when the landing names only a run", async () => {
+    const startedAt = 1_790_000_000_000;
+    const read = vi.fn(
+      async () =>
+        ({ ok: true, conversation: hiddenRecord({ id: "run-record" }) }) as HiddenReadResult,
+    );
+    const list = vi.fn(
+      async () =>
+        ({
+          ok: true,
+          conversations: [
+            hiddenSummary({ id: "other", origin: "dream", startedAt: startedAt + 3_600_000 }),
+            hiddenSummary({ id: "run-record", origin: "dream", startedAt }),
+          ],
+          nextCursor: null,
+        }) as HiddenListResult,
+    );
+
+    render(
+      harness({
+        agentId: "agent-a",
+        currentActions: actions({
+          list,
+          read,
+          target: { runId: "run-1", origin: "dream", startedAt },
+        }),
+      }),
+    );
+
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledWith("agent-a", "run-record", 0);
+    });
+  });
+
+  it("says why a landing found no record instead of leaving the list silent", async () => {
+    const list = vi.fn(
+      async () =>
+        ({ ok: true, conversations: [hiddenSummary()], nextCursor: null }) as HiddenListResult,
+    );
+
+    render(
+      harness({
+        agentId: "agent-a",
+        currentActions: actions({ list, target: { conversationId: "deleted" } }),
+      }),
+    );
+
+    expect((await screen.findByTestId("hidden-target-missing")).textContent).toContain(
+      "it may have been deleted",
+    );
+  });
+
+  it("draws the plain list when the host filled no target", async () => {
+    const read = vi.fn(
+      async () => ({ ok: true, conversation: hiddenRecord() }) as HiddenReadResult,
+    );
+    const list = vi.fn(
+      async () =>
+        ({
+          ok: true,
+          conversations: [hiddenSummary({ id: "one" })],
+          nextCursor: null,
+        }) as HiddenListResult,
+    );
+
+    render(harness({ agentId: "agent-a", currentActions: actions({ list, read }) }));
+
+    expect(await screen.findByTestId("hidden-record-item")).toBeTruthy();
+    expect(screen.queryByTestId("hidden-target-missing")).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  });
+});

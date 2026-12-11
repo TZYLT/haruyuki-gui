@@ -39,6 +39,7 @@ import type { ReactElement } from "react";
 
 import { Alert, Button, EmptyState, Tag } from "../../components/index.js";
 import type { TopicTranslator } from "./copy.js";
+import { sameTopicJump, topicJumpRequestOfBlock, topicJumpRequestOfMarker } from "./jump.js";
 import { authorLabelKey, degradationReasonKey } from "./labels.js";
 import type {
   TopicAllReadingView,
@@ -46,6 +47,8 @@ import type {
   TopicBlocksReadingView,
   TopicContextReadingView,
   TopicDegradationView,
+  TopicJumpControls,
+  TopicJumpRequestView,
   TopicListReadingView,
   TopicMarkerView,
   TopicShowRequestView,
@@ -63,6 +66,11 @@ export interface TopicListViewProps {
    * preview button is drawn -- a button that calls nothing is worse than none.
    */
   readonly onPreview?: (request: TopicShowRequestView) => void;
+  /**
+   * Jump action. Absent means this host cannot open a conversation at a message,
+   * so no row offers one; the default reading then draws preview only.
+   */
+  readonly jump?: TopicJumpControls;
 }
 
 /**
@@ -113,6 +121,56 @@ function previewButton(label: string, onClick: () => void, t: TopicTranslator): 
 }
 
 /**
+ * One jump button.
+ *
+ * Like the preview button, the visible word is the same on every row, so the
+ * accessible name carries the row it opens.
+ *
+ * @param label the row label the button opens
+ * @param request the ids the host tries, anchor first
+ * @param jump the host's jump plumbing
+ * @param t the translator
+ * @returns the button
+ */
+function jumpButton(
+  label: string,
+  request: TopicJumpRequestView,
+  jump: TopicJumpControls,
+  t: TopicTranslator,
+): ReactElement {
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      aria-label={t("page.topic.row.jumpName", { label })}
+      onClick={() => jump.jump(request)}
+    >
+      {t("page.topic.row.jumpAction")}
+    </Button>
+  );
+}
+
+/**
+ * The attribute that marks the row the reader last jumped from.
+ *
+ * Only a landed jump marks a row: a pending or failed request did not move the
+ * reader anywhere, so highlighting it would claim a location that was never
+ * opened.
+ *
+ * @param jump the host's jump plumbing
+ * @param request this row's request
+ * @returns the attribute, or an empty record when this row is not the one
+ */
+function landedAttribute(
+  jump: TopicJumpControls,
+  request: TopicJumpRequestView,
+): Record<string, string> {
+  if (jump.state.kind !== "landed") return {};
+
+  return sameTopicJump(jump.state.target, request) ? { "data-topic-jump-landed": "true" } : {};
+}
+
+/**
  * The anchor line, or nothing when the marker had no anchor.
  *
  * @param anchorMessageId the anchor message id
@@ -144,6 +202,7 @@ function blockRow(
   block: TopicBlockView,
   conversationId: string,
   t: TopicTranslator,
+  jump?: TopicJumpControls,
   onPreview?: (request: TopicShowRequestView) => void,
 ): ReactElement {
   const label = blockLabel(block, t);
@@ -153,9 +212,15 @@ function blockRow(
     onPreview === undefined || marker === null
       ? null
       : { request: { conversationId, selector: marker }, run: onPreview, label: marker };
+  const request = jump === undefined ? null : topicJumpRequestOfBlock(conversationId, block);
+  const hasActions = request !== null || preview !== null;
 
   return (
-    <li className="hz-topic-row" data-testid="topic-block-row">
+    <li
+      className="hz-topic-row"
+      data-testid="topic-block-row"
+      {...(request === null || jump === undefined ? {} : landedAttribute(jump, request))}
+    >
       <div className="hz-topic-row__head">
         <span className="hz-topic-row__title">
           {block.title === null ? t("page.topic.block.untitled") : block.title}
@@ -180,11 +245,14 @@ function blockRow(
           {t("page.topic.block.absorbed", { titles: block.absorbedTitles.join(", ") })}
         </p>
       )}
-      {preview === null ? null : (
+      {hasActions ? (
         <div className="hz-topic-row__actions">
-          {previewButton(preview.label, () => preview.run(preview.request), t)}
+          {request === null || jump === undefined ? null : jumpButton(label, request, jump, t)}
+          {preview === null
+            ? null
+            : previewButton(preview.label, () => preview.run(preview.request), t)}
         </div>
-      )}
+      ) : null}
     </li>
   );
 }
@@ -204,14 +272,19 @@ function markerRow(
   conversationId: string,
   showConversation: boolean,
   t: TopicTranslator,
+  jump?: TopicJumpControls,
   onPreview?: (request: TopicShowRequestView) => void,
 ): ReactElement {
   const number = markerLabel(marker.number, t);
+  const request = jump === undefined ? null : topicJumpRequestOfMarker(conversationId, marker);
+  const canPreview = onPreview !== undefined;
+  const hasActions = request !== null || canPreview;
 
   return (
     <li
       className="hz-topic-row"
       data-testid={showConversation ? "topic-all-row" : "topic-marker-row"}
+      {...(request === null || jump === undefined ? {} : landedAttribute(jump, request))}
     >
       <div className="hz-topic-row__head">
         <span className="hz-topic-row__chips">
@@ -231,11 +304,14 @@ function markerRow(
           </span>
         ) : null}
       </div>
-      {onPreview === undefined ? null : (
+      {hasActions ? (
         <div className="hz-topic-row__actions">
-          {previewButton(number, () => onPreview({ conversationId, selector: number }), t)}
+          {request === null || jump === undefined ? null : jumpButton(number, request, jump, t)}
+          {onPreview === undefined
+            ? null
+            : previewButton(number, () => onPreview({ conversationId, selector: number }), t)}
         </div>
-      )}
+      ) : null}
     </li>
   );
 }
@@ -309,10 +385,12 @@ function Degradation({
 function BlocksSection({
   reading,
   t,
+  jump,
   onPreview,
 }: {
   readonly reading: TopicBlocksReadingView;
   readonly t: TopicTranslator;
+  readonly jump?: TopicJumpControls;
   readonly onPreview?: (request: TopicShowRequestView) => void;
 }): ReactElement {
   return (
@@ -334,6 +412,7 @@ function BlocksSection({
               block={block}
               conversationId={reading.conversationId}
               t={t}
+              {...(jump === undefined ? {} : { jump })}
               {...(onPreview === undefined ? {} : { onPreview })}
             />
           ))}
@@ -354,14 +433,16 @@ function BlockRowItem({
   block,
   conversationId,
   t,
+  jump,
   onPreview,
 }: {
   readonly block: TopicBlockView;
   readonly conversationId: string;
   readonly t: TopicTranslator;
+  readonly jump?: TopicJumpControls;
   readonly onPreview?: (request: TopicShowRequestView) => void;
 }): ReactElement {
-  return blockRow(block, conversationId, t, onPreview);
+  return blockRow(block, conversationId, t, jump, onPreview);
 }
 
 /**
@@ -375,10 +456,12 @@ function BlockRowItem({
 function ContextSection({
   reading,
   t,
+  jump,
   onPreview,
 }: {
   readonly reading: TopicContextReadingView;
   readonly t: TopicTranslator;
+  readonly jump?: TopicJumpControls;
   readonly onPreview?: (request: TopicShowRequestView) => void;
 }): ReactElement {
   return (
@@ -401,6 +484,7 @@ function ContextSection({
               conversationId={reading.conversationId}
               showConversation={false}
               t={t}
+              {...(jump === undefined ? {} : { jump })}
               {...(onPreview === undefined ? {} : { onPreview })}
             />
           ))}
@@ -421,10 +505,12 @@ function ContextSection({
 function AllSection({
   reading,
   t,
+  jump,
   onPreview,
 }: {
   readonly reading: TopicAllReadingView;
   readonly t: TopicTranslator;
+  readonly jump?: TopicJumpControls;
   readonly onPreview?: (request: TopicShowRequestView) => void;
 }): ReactElement {
   return (
@@ -448,6 +534,7 @@ function AllSection({
               conversationId={marker.conversationId}
               showConversation
               t={t}
+              {...(jump === undefined ? {} : { jump })}
               {...(onPreview === undefined ? {} : { onPreview })}
             />
           ))}
@@ -468,15 +555,17 @@ function MarkerRowItem({
   conversationId,
   showConversation,
   t,
+  jump,
   onPreview,
 }: {
   readonly marker: TopicMarkerView;
   readonly conversationId: string;
   readonly showConversation: boolean;
   readonly t: TopicTranslator;
+  readonly jump?: TopicJumpControls;
   readonly onPreview?: (request: TopicShowRequestView) => void;
 }): ReactElement {
-  return markerRow(marker, conversationId, showConversation, t, onPreview);
+  return markerRow(marker, conversationId, showConversation, t, jump, onPreview);
 }
 
 /**
@@ -485,13 +574,14 @@ function MarkerRowItem({
  * @param props the reading, the translator and the preview action
  * @returns the section for that shape
  */
-export function TopicListView({ reading, t, onPreview }: TopicListViewProps): ReactElement {
+export function TopicListView({ reading, t, jump, onPreview }: TopicListViewProps): ReactElement {
   switch (reading.mode) {
     case "blocks":
       return (
         <BlocksSection
           reading={reading}
           t={t}
+          {...(jump === undefined ? {} : { jump })}
           {...(onPreview === undefined ? {} : { onPreview })}
         />
       );
@@ -500,12 +590,18 @@ export function TopicListView({ reading, t, onPreview }: TopicListViewProps): Re
         <ContextSection
           reading={reading}
           t={t}
+          {...(jump === undefined ? {} : { jump })}
           {...(onPreview === undefined ? {} : { onPreview })}
         />
       );
     case "all":
       return (
-        <AllSection reading={reading} t={t} {...(onPreview === undefined ? {} : { onPreview })} />
+        <AllSection
+          reading={reading}
+          t={t}
+          {...(jump === undefined ? {} : { jump })}
+          {...(onPreview === undefined ? {} : { onPreview })}
+        />
       );
   }
 }

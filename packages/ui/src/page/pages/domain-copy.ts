@@ -27,12 +27,16 @@
  * the page's English table, and every other topic sentence comes from the
  * catalogue. `TOPIC_CATALOGUE_EXCEPTIONS` names them, so the fallback is one
  * visible list rather than a lookup that silently misses.
+ *
+ * A sentence added to the page's table ahead of its catalogue entry resolves the
+ * same way: the page ships an English default for every key it draws, and a
+ * catalogue that has not grown yet must not blank out a working page.
  */
 
 import { useCallback } from "react";
 
-import { useT, type MessageKey } from "../../i18n/index.js";
-import type { DreamCopyKey, DreamTranslate } from "../dream/index.js";
+import { CATALOGUES, useT, type MessageKey } from "../../i18n/index.js";
+import { dreamTranslator, type DreamCopyKey, type DreamTranslate } from "../dream/index.js";
 import {
   DEFAULT_TOPIC_TRANSLATOR,
   type TopicCopyKey,
@@ -43,7 +47,11 @@ import {
  * The dream page's own keys, addressed in the shared catalogue.
  *
  * Every entry is the page's key with the catalogue's `page.dream.` prefix, which
- * is the mapping the catalogue part describes.
+ * is the mapping the catalogue part describes. The run-opening sentences are
+ * excluded from the record below and listed in
+ * {@link DREAM_CATALOGUE_PENDING}: the page ships them before their catalogue
+ * entries land, and they resolve from the module's own English table until the
+ * catalogue grows.
  */
 const DREAM_MESSAGE_KEYS = {
   title: "page.dream.title",
@@ -121,7 +129,43 @@ const DREAM_MESSAGE_KEYS = {
   "failure.engine": "page.dream.failure.engine",
   "failure.invalid": "page.dream.failure.invalid",
   "failure.malformed": "page.dream.failure.malformed",
-} as const satisfies Record<DreamCopyKey, MessageKey>;
+} as const satisfies Record<Exclude<DreamCopyKey, DreamCataloguePendingKey>, MessageKey>;
+
+/**
+ * The dream sentences that are ahead of their catalogue entries.
+ *
+ * They are drawn from the page's English defaults until the catalogue carries
+ * them, which is the same documented fallback the topic page's five exception
+ * keys take.
+ */
+type DreamCataloguePendingKey =
+  | "status.openRun"
+  | "status.opening"
+  | "status.openedRun"
+  | "status.openMissing"
+  | "status.openFailed";
+
+/** The default translator for the pending sentences. */
+const DEFAULT_DREAM_TRANSLATOR = dreamTranslator();
+
+/** The pending keys, as a set, so the guard is one lookup. */
+const DREAM_CATALOGUE_PENDING: ReadonlySet<DreamCopyKey> = new Set<DreamCopyKey>([
+  "status.openRun",
+  "status.opening",
+  "status.openedRun",
+  "status.openMissing",
+  "status.openFailed",
+]);
+
+/**
+ * Whether a dream sentence is one of the pending catalogue entries.
+ *
+ * @param key the page's copy key
+ * @returns whether it resolves from the page's default table
+ */
+function isDreamCataloguePending(key: DreamCopyKey): key is DreamCataloguePendingKey {
+  return DREAM_CATALOGUE_PENDING.has(key);
+}
 
 /** The five topic keys the catalogue's key grammar cannot address. */
 const TOPIC_CATALOGUE_EXCEPTIONS: ReadonlySet<TopicCopyKey> = new Set<TopicCopyKey>([
@@ -142,12 +186,34 @@ export function useDreamTranslator(): DreamTranslate {
 
   return useCallback<DreamTranslate>(
     (key, values) => {
+      // A sentence declared ahead of the catalogue resolves from the page's own
+      // English table; a catalogue that has not grown yet must not blank out a
+      // working page.
+      if (isDreamCataloguePending(key)) {
+        return DEFAULT_DREAM_TRANSLATOR(key, values);
+      }
+
       const messageKey = DREAM_MESSAGE_KEYS[key];
 
       return values === undefined ? t(messageKey) : t(messageKey, values);
     },
     [t],
   );
+}
+
+/**
+ * Whether the shared catalogue declares one key.
+ *
+ * Read from the catalogue the translator falls back to, which is the one every
+ * locale resolves through, so a key present here is formattable in each locale.
+ *
+ * @param key the page's copy key
+ * @returns whether the catalogue owns the sentence
+ */
+function catalogueHas(key: string): boolean {
+  const english = CATALOGUES.en as Readonly<Record<string, string | undefined>>;
+
+  return english[key] !== undefined;
 }
 
 /**
@@ -166,6 +232,14 @@ export function useTopicTranslator(): TopicTranslator {
   return useCallback<TopicTranslator>(
     (key, values) => {
       if (TOPIC_CATALOGUE_EXCEPTIONS.has(key)) {
+        return DEFAULT_TOPIC_TRANSLATOR(key, values);
+      }
+
+      // A sentence this page declares ahead of the catalogue resolves from the
+      // module's own English table. A page that shipped its defaults and then
+      // crashed because the shared catalogue has not grown yet would make adding
+      // one sentence a breaking change for every shell.
+      if (!catalogueHas(key)) {
         return DEFAULT_TOPIC_TRANSLATOR(key, values);
       }
 

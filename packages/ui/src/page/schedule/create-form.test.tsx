@@ -66,6 +66,14 @@ function field(): HTMLTextAreaElement {
 }
 
 describe("the create form", () => {
+  it("says that a scheduled run cannot approve its own tools", () => {
+    renderForm(async () => ({ state: "invalid", issues: [] }));
+
+    expect(
+      screen.getByText("Scheduled runs are unattended: a tool that needs approval is refused."),
+    ).toBeDefined();
+  });
+
   it("draws the example the host supplied and no invented flag set", () => {
     renderForm(async () => ({ state: "invalid", issues: [] }));
 

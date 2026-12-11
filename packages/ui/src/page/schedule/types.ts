@@ -83,6 +83,86 @@ export interface SchedulePageTask {
   readonly pausedReason: SchedulePagePauseReason | null;
   /** When the engine says it runs next, or why it cannot say. */
   readonly nextRun: SchedulePageNextRun;
+  /**
+   * The last finished run the engine recorded, or `null` when the record carried
+   * no run at all.
+   *
+   * A host that forwards the engine's decoded record fills this from the four
+   * projection fields the read carries (`last_run_at`, the authoritative
+   * terminal outcome, its reason, its error and `failed_count`); the row draws
+   * one of the four states {@link SchedulePageLastRunState} names.
+   */
+  readonly lastRun: SchedulePageLastRun | null;
+  /**
+   * The editable current values, or `null` when the host did not narrow them.
+   *
+   * The row never draws these; the edit form prefills from them so an edit sends
+   * only what the reader changed. A host that passes `null` still gets a working
+   * edit form: its fields then start blank and a blank field is left alone.
+   */
+  readonly edit: SchedulePageEditView | null;
+}
+
+/**
+ * The last finished run, as an engine read projected it.
+ *
+ * Two outcome spellings travel beside each other and both are kept: `outcome` is
+ * the authoritative terminal outcome the engine records beside the legacy enum,
+ * and `legacyOutcome` is the older `last_run_outcome` text, which cannot express
+ * `success`, `timeout` or `cancelled` and therefore records nothing for the
+ * first. Neither is parsed; {@link scheduleLastRunStateOf} is the one place that
+ * classifies them.
+ */
+export interface SchedulePageLastRun {
+  /** When the run finished, as the engine recorded it. */
+  readonly at: string | null;
+  /** The authoritative terminal outcome, when the record carries one. */
+  readonly outcome: SchedulePageRunOutcome | null;
+  /** The legacy `last_run_outcome` text, verbatim; `null` when it wrote none. */
+  readonly legacyOutcome: string | null;
+  /** The engine's own reason for the outcome, verbatim. */
+  readonly reason: string | null;
+  /** The engine's own failure sentence, verbatim; shown when the run failed. */
+  readonly error: string | null;
+  /** How many consecutive failed runs the engine counted on the task. */
+  readonly failedCount: number;
+}
+
+/**
+ * The four ways a row states a task's last result.
+ *
+ * `none` covers "no run recorded" and every outcome the four words cannot name
+ * (a cancelled run produced no result); the engine's own reason is drawn beside
+ * it, so the state is never a claim that nothing was recorded.
+ */
+export type SchedulePageLastRunState = "success" | "failed" | "skipped" | "none";
+
+/**
+ * The current values an edit may start from.
+ *
+ * These are fields the engine read reports and the row does not draw; carrying
+ * them lets the edit form show what the task holds now instead of asking the
+ * reader to retype it. A member the record did not report is `null`, which the
+ * form treats as "this host cannot tell"; `recurring` is the one member the
+ * engine always reports, so it is never `null`.
+ */
+export interface SchedulePageEditView {
+  /** The stored description, which may be empty text. */
+  readonly description: string;
+  /** The conversation the runs belong to, when the record reports one. */
+  readonly conversationId: string | null;
+  /** Whether the task repeats. */
+  readonly recurring: boolean;
+  /** The prompt a `prompt` task runs, when the record reports one. */
+  readonly prompt: string | null;
+  /** The command a `command` task runs, when the record reports one. */
+  readonly payload: string | null;
+  /** Whether a missed run is caught up, when the record reports it. */
+  readonly catchUp: boolean | null;
+  /** The run's timeout in whole minutes, when reported. */
+  readonly timeoutMinutes: number | null;
+  /** How long a run waits before starting, in whole minutes, when reported. */
+  readonly waitMinutes: number | null;
 }
 
 /* Failures ----------------------------------------------------------------- */
@@ -160,7 +240,7 @@ export type SchedulePageTriggerOutcome =
   | { readonly state: "unknown"; readonly cause: string | null };
 
 /** The write the page currently has in flight for one task. */
-export type SchedulePageOperation = "trigger" | "pause" | "resume" | "delete";
+export type SchedulePageOperation = "trigger" | "pause" | "resume" | "delete" | "update";
 
 /* Run history -------------------------------------------------------------- */
 
@@ -190,6 +270,22 @@ export interface SchedulePageRunEntry {
   readonly durationMs: number | null;
   /** Which host ran it, when the entry says. */
   readonly host: "long-lived" | "short-lived" | null;
+  /**
+   * The conversation this run wrote into, as the engine recorded it.
+   *
+   * `null` means the record names none, which an older entry may not: the page
+   * then draws no "open that run" control rather than guessing a destination.
+   */
+  readonly conversationId: string | null;
+  /**
+   * The agent that owns {@link conversationId}.
+   *
+   * Carried beside the conversation because a hidden transcript is read per
+   * agent: the id alone cannot tell two agents' records apart.
+   */
+  readonly agentId: string | null;
+  /** The queue item the run was dispatched for, when the record carries one. */
+  readonly queueItemId: string | null;
 }
 
 /**
@@ -214,6 +310,35 @@ export interface SchedulePageRunQuery {
   /** Zero-based entry offset. */
   readonly offset?: number;
 }
+
+/**
+ * One request to open a recorded run's transcript.
+ *
+ * The conversation and its agent travel together because the engine hides some
+ * records behind an agent-scoped read, and the run id travels beside them so a
+ * host can name the run it is opening when it has to report a miss.
+ */
+export interface SchedulePageRunOpenRequest {
+  /** The conversation the run wrote into. */
+  readonly conversationId: string;
+  /** The agent that owns it, when the record stated one. */
+  readonly agentId: string | null;
+  /** The engine's run id, when the record carries one. */
+  readonly runId: string | null;
+}
+
+/**
+ * What opening one run's transcript produced.
+ *
+ * A hidden record opens read-only; a normal conversation opens as a
+ * conversation. Neither case invents a destination: a run whose record is gone
+ * is a failure, and the host's sentence says which one it found.
+ */
+export type SchedulePageRunOpenOutcome = {
+  readonly state: "opened";
+  /** Whether the transcript is read-only (a hidden record) or a conversation. */
+  readonly readOnly: boolean;
+};
 
 /* Create ------------------------------------------------------------------- */
 
@@ -371,4 +496,16 @@ export interface SchedulePageActions {
   ) => Promise<SchedulePageResult<SchedulePageWriteReceipt>>;
   /** Show the run records for one task; settles an `unknown` trigger. */
   readonly openRunLog?: (taskId: string) => void;
+  /**
+   * Open the transcript of one recorded run.
+   *
+   * The host decides what the destination is: a normal conversation opens as a
+   * conversation, a hidden record opens in the read-only reader, and a record the
+   * engine no longer has answers a failure whose own sentence says so. Absent
+   * means this shell has no transcript to open, and the panel then draws no
+   * control rather than one that would do nothing.
+   */
+  readonly openRun?: (
+    request: SchedulePageRunOpenRequest,
+  ) => Promise<SchedulePageResult<SchedulePageRunOpenOutcome>>;
 }

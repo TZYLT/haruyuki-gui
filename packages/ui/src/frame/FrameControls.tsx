@@ -1,3 +1,13 @@
+/**
+ * The frame's own controls: the page-picker entry in docked mode and the
+ * compact-mode bar.
+ *
+ * A shell whose registry has no side-zone page gets no side-rail entry at all:
+ * the button would open a menu of nothing, and the side rail itself is hidden by
+ * the frame in that case. With at least one side page the bar is exactly the one
+ * it always was.
+ */
+
 import type { ReactElement } from "react";
 import { Button } from "../components/Button.js";
 import { useT } from "../i18n/index.js";
@@ -26,6 +36,8 @@ export function FrameControls({
   openFromCompact,
 }: FrameControlsProps): ReactElement {
   const t = useT();
+  const hasSidePages = sidePages("left").length + sidePages("right").length > 0;
+
   return (
     <>
       {compact ? null : (
@@ -37,19 +49,21 @@ export function FrameControls({
       )}
       {compact ? (
         <div className="hz-compact-bar">
-          <Button
-            variant="secondary"
-            size="sm"
-            aria-expanded={menuOpen}
-            aria-controls="hz-compact-pages"
-            onClick={toggleMenu}
-          >
-            {t("page.frame.sideRail.title")}
-          </Button>
+          {hasSidePages ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-expanded={menuOpen}
+              aria-controls="hz-compact-pages"
+              onClick={toggleMenu}
+            >
+              {t("page.frame.sideRail.title")}
+            </Button>
+          ) : null}
           <Button variant="ghost" size="sm" onClick={returnToLayout}>
             {t("page.frame.compact.back")}
           </Button>
-          {menuOpen ? (
+          {menuOpen && hasSidePages ? (
             <div className="hz-compact-bar__menu" id="hz-compact-pages">
               <CompactSideRail
                 left={sidePages("left")}

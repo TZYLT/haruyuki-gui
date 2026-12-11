@@ -126,6 +126,43 @@ export interface DreamStatusView {
   readonly lastRun: DreamLastRunView | null;
 }
 
+/* ------------------------------------------------------------------------- */
+/* Opening a recorded run                                                    */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * One recorded run, as the page asks a host to open it.
+ *
+ * The page names the run, not a conversation: the status reading has no
+ * conversation id, so the host resolves one from the hidden records before it
+ * navigates and reports back when none matches.
+ */
+export interface DreamRunOpenRequest {
+  /** The engine's run id. */
+  readonly runId: string;
+  /** The engine's own word for how the run ended. */
+  readonly status: string;
+  /** What caused the run (`idle`, `manual`, `scheduled`). */
+  readonly triggerSource: string;
+  /** Milliseconds since the epoch. */
+  readonly startedAt: number;
+  /** Milliseconds since the epoch, or `null` when the run never ended. */
+  readonly endedAt: number | null;
+}
+
+/** What a host did with one open request. */
+export type DreamRunOpenView =
+  | {
+      readonly state: "opened";
+      /** Whether the transcript it opened is read-only (a hidden record). */
+      readonly readOnly: boolean;
+    }
+  | {
+      readonly state: "missing";
+      /** Why no transcript was opened; the page draws its own sentence. */
+      readonly reason: "no-record" | "no-run" | "read-failed";
+    };
+
 /**
  * The three settings knobs this page draws.
  *
@@ -299,6 +336,17 @@ export interface DreamPageActions {
    * successful "the queue was already empty", never a failure.
    */
   readonly clearNotes?: () => Promise<DreamOutcome<{ readonly cleared: number }>>;
+  /**
+   * Open the read-only transcript of one recorded run.
+   *
+   * The status names a run, not a conversation, so the host resolves the record
+   * from the agent's hidden conversations -- by the run id its provenance states,
+   * or by the run's origin and start when no record states an id -- and then
+   * navigates. A run no hidden record knows about comes back as `missing` with
+   * the reason, and the page says so instead of leaving the button without an
+   * answer. Absent means this shell has no transcript to open.
+   */
+  readonly openRun?: (request: DreamRunOpenRequest) => Promise<DreamOutcome<DreamRunOpenView>>;
 }
 
 /**

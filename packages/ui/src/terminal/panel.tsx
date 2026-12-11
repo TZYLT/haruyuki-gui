@@ -37,6 +37,13 @@
  *   Output belongs to the emulator's buffer. Holding it in React state would turn
  *   every frame into a re-render, which is the one thing a terminal cannot
  *   afford.
+ *
+ * What the panel owns besides the emulator: the process's two ends
+ *   The keyboard belongs to the tab that is in front, so the panel focuses its
+ *   terminal whenever the host says it is the active one. The process itself must
+ *   not outlive the tab: unmounting is the only signal a dock gives a closing
+ *   panel, so the panel schedules a `terminal.kill` there and withdraws it if the
+ *   same panel mounts again in the same commit (see `deferredKills`).
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
@@ -73,6 +80,21 @@ const DEFAULT_ROWS = 24;
 
 /** Default text size, matching the terminal host's own default. */
 const DEFAULT_FONT_SIZE = 13;
+
+/**
+ * A kill owed for a panel that unmounted, keyed by the terminal it owns.
+ *
+ * Why the kill is scheduled instead of sent in the cleanup
+ *   Unmounting means two different things here. Closing the tab has to end the
+ *   process, or a shell keeps running with nothing on screen able to reach it.
+ *   But React's development double-mount and a dock re-parenting a panel both
+ *   unmount and re-mount the same component in the same commit, and killing the
+ *   session there would end the one the user just asked for. The cleanup cannot
+ *   tell them apart, so it schedules the kill one turn later and a mount of the
+ *   same terminal id withdraws it first. A real close has no such mount, so its
+ *   kill still runs.
+ */
+const deferredKills = new Map<string, () => void>();
 
 /**
  * Turn one `onData` payload into the bytes that should travel, or `null`.
@@ -165,6 +187,16 @@ export interface TerminalPanelProps {
    * arrive behind it.
    */
   readonly autoStart?: boolean;
+  /**
+   * Whether this panel's tab is the one in front.
+   *
+   * Defaults to true because a panel mounted without a dock around it is the
+   * only thing on screen. A host that keeps several tabs mounted passes the
+   * frame's `active` flag instead, and the panel moves the keyboard into its
+   * terminal each time it comes back: the terminal of a background tab keeps
+   * painting, but it is the visible one the user expects to type into.
+   */
+  readonly active?: boolean;
   /**
    * The terminal router this panel's output arrives on.
    *
@@ -270,6 +302,7 @@ export function TerminalPanel({
   send,
   engineReady,
   autoStart,
+  active = true,
   router,
   onSearch,
   onExport,
@@ -537,6 +570,13 @@ export function TerminalPanel({
 
     if (container === null) return;
 
+    // A panel that mounts again before its deferred kill ran never stopped owning
+    // this terminal id, so the kill owed by the previous unmount is withdrawn.
+    // This is the other half of `deferredKills`, and the reason a live session
+    // survives a development double-mount.
+    deferredKills.get(terminalId)?.();
+    deferredKills.delete(terminalId);
+
     // A host owns exactly one instance and refuses to be reused after disposal,
     // so a remount builds a new one. Creating it here rather than in state keeps
     // the imperative object out of React's snapshot: a re-render must not build
@@ -678,6 +718,34 @@ export function TerminalPanel({
     };
   }, [css, offerPaste, transmit, router, terminalId, t]);
 
+  // The keyboard follows the tab. A dock shows one tab and leaves the others
+  // mounted, so the terminal of the tab the user just switched to is visible but
+  // no control owns the keyboard; without this the first keystroke goes nowhere.
+  // Re-run on every transition, not only on mount, because the focus moved away
+  // with the tab that was in front before.
+  useEffect(() => {
+    if (!active) return;
+
+    hostRef.current?.focus();
+  }, [active]);
+
+  // Closing the tab is the one event this component is not told about: the dock
+  // removes the panel, so unmount is the only signal. The PTY must not outlive it
+  // -- and a later reopen has to start a new terminal rather than adopt a process
+  // nobody can see -- so the kill is owed here (see `deferredKills` for why it is
+  // scheduled rather than sent synchronously).
+  useEffect(
+    () => () => {
+      const timer = setTimeout(() => {
+        deferredKills.delete(terminalId);
+        void killTerminal(send, { terminalId });
+      }, 0);
+
+      deferredKills.set(terminalId, () => clearTimeout(timer));
+    },
+    [send, terminalId],
+  );
+
   /**
    * Copy the terminal's current selection.
    *
@@ -750,6 +818,7 @@ export function TerminalPanel({
         exitCode={state.exitCode}
         failureDetail={state.failureDetail}
         engineReady={engineReady}
+        cwd={state.cwd}
         fontSize={state.fontSize}
         onReopen={reopen}
         onStop={stop}

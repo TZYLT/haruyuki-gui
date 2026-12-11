@@ -104,6 +104,16 @@ export interface TerminalToolbarProps {
   readonly failureDetail: string | null;
   /** Whether the engine is connected. Decides which idle sentence is used. */
   readonly engineReady: boolean;
+  /**
+   * The directory the session was asked to start in, when the host knows one.
+   *
+   * Shown beside the phase sentence rather than in a second header: the target
+   * directory is a fact about this session, and the toolbar is the only row that
+   * is always on screen for it. A host that cannot name the directory -- no
+   * bridge, or a preload that failed -- omits the prop, and the row simply has
+   * one fewer item instead of a hole saying "unknown".
+   */
+  readonly cwd?: string | null;
   /** The current font size, for the two font steps. */
   readonly fontSize: number;
   /** Asked to start a session, or to start one again. */
@@ -232,6 +242,7 @@ export function TerminalToolbar({
   exitCode,
   failureDetail,
   engineReady,
+  cwd,
   fontSize,
   onReopen,
   onStop,
@@ -271,6 +282,18 @@ export function TerminalToolbar({
       </div>
 
       {phaseText({ phase, engineReady, exitCode, failureDetail })}
+
+      {cwd === undefined || cwd === null || cwd === "" ? null : (
+        <span
+          className="ui-terminal-toolbar__cwd"
+          // The path is data, not copy: it is drawn as it arrived. The sentence
+          // around it is the catalogue's, because "working directory" is wording
+          // and the value is not.
+          title={t("common.engine.tooltip.cwd", { cwd })}
+        >
+          {cwd}
+        </span>
+      )}
 
       <div className="ui-terminal-toolbar__view">
         <Button

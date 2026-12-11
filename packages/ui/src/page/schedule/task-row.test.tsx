@@ -33,6 +33,8 @@ function makeTask(overrides: Partial<SchedulePageTask> = {}): SchedulePageTask {
     status: "active",
     pausedReason: null,
     nextRun: { state: "derived", at: "2026-01-02T01:00:00.000Z", readVia: "list" },
+    lastRun: null,
+    edit: null,
     ...overrides,
   };
 }
@@ -61,7 +63,7 @@ function renderRow(
   options: {
     readonly task?: SchedulePageTask;
     readonly actions?: SchedulePageActions;
-    readonly busy?: "trigger" | "pause" | "resume" | "delete" | null;
+    readonly busy?: "trigger" | "pause" | "resume" | "delete" | "update" | null;
     readonly outcome?: SchedulePageTriggerOutcome | null;
   } = {},
 ) {
@@ -70,6 +72,7 @@ function renderRow(
     onPause: vi.fn(),
     onResume: vi.fn(),
     onDelete: vi.fn(),
+    onEdit: vi.fn(),
     onRunLog: vi.fn(),
   };
 
@@ -140,7 +143,9 @@ describe("the schedule task row", () => {
     expect(pause.getAttribute("title")).toBe("Pause is not available in this build.");
     const describedBy = pause.getAttribute("aria-describedby");
     expect(describedBy).not.toBeNull();
-    expect(document.getElementById(describedBy ?? "")?.textContent).toBe(
+    // The notes region names every control this host did not wire, so the paused
+    // sentence is in it beside the edit one.
+    expect(document.getElementById(describedBy ?? "")?.textContent).toContain(
       "Pause is not available in this build.",
     );
     // The trigger is wired, so it is the one control that is pressable.
@@ -218,6 +223,7 @@ describe("the schedule task row", () => {
           onPause={() => undefined}
           onResume={() => undefined}
           onDelete={() => undefined}
+          onEdit={() => undefined}
           onRunLog={() => undefined}
         />
       </ul>,
@@ -239,6 +245,7 @@ describe("the schedule task row", () => {
           onPause={() => undefined}
           onResume={() => undefined}
           onDelete={() => undefined}
+          onEdit={() => undefined}
           onRunLog={() => undefined}
         />
       </ul>,
@@ -260,6 +267,7 @@ describe("the schedule task row", () => {
           onPause={() => undefined}
           onResume={() => undefined}
           onDelete={() => undefined}
+          onEdit={() => undefined}
           onRunLog={() => undefined}
         />
       </ul>,
@@ -301,5 +309,97 @@ describe("the schedule task row", () => {
 
     expect(spies.onRunLog).toHaveBeenCalledWith(expect.objectContaining({ id: "task-1" }));
     expect(runs).not.toHaveBeenCalled();
+  });
+});
+
+describe("the schedule task row's last result", () => {
+  /** One projected last run. */
+  const FAILED = {
+    at: "2026-01-03T09:00:00.000Z",
+    outcome: "failed" as const,
+    legacyOutcome: "failed",
+    reason: null,
+    error: "the runtime was not available",
+    failedCount: 2,
+  };
+
+  it("states a success without inventing a reason", () => {
+    renderRow({
+      task: makeTask({
+        lastRun: {
+          ...FAILED,
+          outcome: "success",
+          legacyOutcome: null,
+          error: null,
+          failedCount: 0,
+        },
+      }),
+    });
+
+    expect(screen.getByText("Last run succeeded")).toBeDefined();
+    expect(screen.queryByText("the runtime was not available")).toBeNull();
+  });
+
+  it("states a failure and shows the engine's own reason under it", () => {
+    renderRow({ task: makeTask({ lastRun: FAILED }) });
+
+    expect(screen.getByText("Last run failed")).toBeDefined();
+    expect(screen.getByText("the runtime was not available")).toBeDefined();
+    expect(screen.getByText("at 2026-01-03T09:00:00.000Z")).toBeDefined();
+    expect(screen.getByText("2 failed run(s) counted on this task")).toBeDefined();
+  });
+
+  it("states a skipped run as skipped, not as a failure", () => {
+    renderRow({
+      task: makeTask({ lastRun: { ...FAILED, outcome: "skipped", legacyOutcome: "skipped" } }),
+    });
+
+    expect(screen.getByText("Last run was skipped")).toBeDefined();
+    expect(screen.queryByText("Last run failed")).toBeNull();
+  });
+
+  it("states the absence of a record, and never a guessed state", () => {
+    renderRow({ task: makeTask({ lastRun: null }) });
+
+    expect(screen.getByText("No last run recorded")).toBeDefined();
+  });
+
+  it("names the unattended-run rule on every row", () => {
+    renderRow();
+
+    expect(
+      screen.getByText("Scheduled runs are unattended: a tool that needs approval is refused."),
+    ).toBeDefined();
+  });
+});
+
+describe("the schedule task row's edit control", () => {
+  it("opens the edit form for the row it belongs to", async () => {
+    const user = userEvent.setup();
+    const spies = renderRow({
+      actions: {
+        ...makeActions(),
+        update: async () => ({
+          ok: true,
+          value: { task: null, warning: null, readback: { action: "get", taskId: "task-1" } },
+        }),
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit: morning brief" }));
+
+    expect(spies.onEdit).toHaveBeenCalledTimes(1);
+    expect(spies.onEdit).toHaveBeenCalledWith(makeTask());
+  });
+
+  it("disables and explains the control when the host wired no edit", () => {
+    const actions = makeActions();
+    const withoutUpdate = { ...actions };
+
+    renderRow({ actions: withoutUpdate });
+
+    const edit = screen.getByRole("button", { name: "Edit: morning brief" });
+    expect(edit).toHaveProperty("disabled", true);
+    expect(edit.getAttribute("title")).toBe("Edit is not available in this build.");
   });
 });

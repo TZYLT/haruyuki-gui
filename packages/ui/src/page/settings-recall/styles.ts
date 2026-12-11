@@ -318,9 +318,26 @@ export const SETTINGS_RECALL_CSS = `
 }
 
 .hz-hidden-records__item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
   color: var(--ui-color-neutral-2);
   font-size: var(--ui-font-size-1);
   font-variant-numeric: tabular-nums;
+}
+
+.hz-hidden-records__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+}
+
+.hz-hidden-records__paging {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  align-items: flex-start;
 }
 
 .hz-hidden-records__record {

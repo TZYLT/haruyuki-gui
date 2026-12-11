@@ -66,6 +66,16 @@ export const TOPIC_COPY_DEFAULTS = Object.freeze({
   "page.topic.row.anchor": "Anchor {id}",
   "page.topic.row.previewAction": "Preview",
   "page.topic.row.previewName": "Preview {label}",
+  "page.topic.row.jumpAction": "Open",
+  "page.topic.row.jumpName": "Open {label} in the conversation",
+  "page.topic.jump.pending": "Opening the conversation at this topic…",
+  "page.topic.jump.landed": "The conversation is open at this topic.",
+  "page.topic.jump.boundary":
+    "The marker's anchor is not on this page, so the topic boundary was used.",
+  "page.topic.jump.unavailableTitle": "This topic can no longer be opened",
+  "page.topic.jump.unavailableFallback":
+    "The conversation no longer holds the message this topic points at.",
+  "page.topic.jump.failedTitle": "The topic could not be opened",
   "page.topic.conversation.label": "Conversation {id}",
   "page.topic.author.agent": "Written by the agent",
   "page.topic.author.user": "Written by the user",

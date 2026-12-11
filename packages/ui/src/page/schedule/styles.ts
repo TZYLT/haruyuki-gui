@@ -166,6 +166,48 @@ export const SCHEDULE_CSS = `
   overflow-wrap: anywhere;
 }
 
+/* The last finished run, in one of four states. The state is the first word; the
+   engine's own reason and the failed-run count follow it, quieter, because they
+   are evidence for the word rather than a second verdict. */
+.hz-schedule__lastRun {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ui-space-2);
+  margin: var(--ui-space-0);
+  font-size: var(--ui-font-size-2);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--ui-font-lineHeight-2);
+  color: var(--ui-color-neutral-2);
+  overflow-wrap: anywhere;
+}
+
+.hz-schedule__lastRun--success {
+  color: var(--ui-color-success-1);
+}
+
+.hz-schedule__lastRun--failed {
+  color: var(--ui-color-danger-1);
+}
+
+.hz-schedule__lastRunAt,
+.hz-schedule__lastRunDetail,
+.hz-schedule__lastRunFailures {
+  font-size: var(--ui-font-size-1);
+  line-height: var(--ui-font-lineHeight-2);
+  overflow-wrap: anywhere;
+}
+
+/* The unattended-run note is prose every row carries, not a warning about this
+   row: a scheduled run has no reader in front of it to approve a tool. */
+.hz-schedule__unattended {
+  margin: var(--ui-space-0);
+  font-size: var(--ui-font-size-1);
+  line-height: var(--ui-font-lineHeight-2);
+  color: var(--ui-color-neutral-2);
+  overflow-wrap: anywhere;
+}
+
 .hz-schedule__actions {
   display: flex;
   flex-wrap: wrap;
@@ -300,6 +342,13 @@ export const SCHEDULE_CSS = `
   animation: hz-schedule-enter var(--ui-motion-duration-2) var(--ui-motion-easing-1) both;
 }
 
+.hz-schedule__edit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  animation: hz-schedule-enter var(--ui-motion-duration-2) var(--ui-motion-easing-1) both;
+}
+
 .hz-schedule__createLabel {
   font-size: var(--ui-font-size-2);
   font-weight: var(--ui-font-weight-2);
@@ -353,7 +402,8 @@ export const SCHEDULE_CSS = `
   .hz-schedule__task,
   .hz-schedule__outcome,
   .hz-schedule__runs,
-  .hz-schedule__create {
+  .hz-schedule__create,
+  .hz-schedule__edit {
     animation: none;
   }
 

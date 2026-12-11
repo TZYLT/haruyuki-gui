@@ -114,6 +114,22 @@ export interface TerminalHost {
   readonly isOpen: boolean;
 
   /**
+   * Move keyboard focus into the terminal.
+   *
+   * A dock keeps every open tab in the document and shows one of them, so "this
+   * terminal is the one in front" is a fact only the host knows: the element is
+   * visible, but the keyboard still belongs to whichever control had it. This is
+   * the hook that turns "the tab is in front" into "the shell receives the next
+   * keystroke", and it has to be called again on every switch back, because the
+   * focus moves away with the tab.
+   *
+   * A no-op before {@link open} and after {@link dispose}: there is no mounted
+   * element to focus, and a caller reading the active flag has no reliable way
+   * to order itself after the mount.
+   */
+  focus(): void;
+
+  /**
    * Recompute the terminal's cell grid from its container's current box.
    *
    * Separate from `open` because the two answer different questions: `open` is
@@ -258,6 +274,12 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 
       container = target;
       terminal.open(target);
+    },
+
+    focus(): void {
+      if (disposed || container === null) return;
+
+      terminal.focus();
     },
 
     measure(): TerminalDimensions | null {

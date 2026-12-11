@@ -52,6 +52,11 @@ export type DreamCopyKey =
   | "status.nextEligibleAt"
   | "status.noNextEligible"
   | "status.refresh"
+  | "status.openRun"
+  | "status.opening"
+  | "status.openedRun"
+  | "status.openMissing"
+  | "status.openFailed"
   | "settings.heading"
   | "settings.enabled"
   | "settings.budget"
@@ -137,6 +142,13 @@ export const DREAM_DEFAULT_COPY: Readonly<Record<DreamCopyKey, string>> = Object
   "status.nextEligibleAt": "{at}",
   "status.noNextEligible": "No idle window is due",
   "status.refresh": "Refresh status",
+  "status.openRun": "Open that run",
+  "status.opening": "Opening…",
+  "status.openedRun":
+    "Opened the run's record. It is read-only: nothing there can be sent or approved.",
+  "status.openMissing":
+    "No hidden record matches that run; it may have been deleted or may no longer be hidden.",
+  "status.openFailed": "The run's record could not be opened.",
 
   "settings.heading": "Settings",
   "settings.enabled": "Allow dream runs for this agent",

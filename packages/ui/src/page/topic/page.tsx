@@ -46,6 +46,7 @@ import { ensureTopicPageStyles } from "./page-styles.js";
 import { TopicShowPanel } from "./show-panel.js";
 import {
   TOPIC_LIST_MODES,
+  type TopicJumpControls,
   type TopicListMode,
   type TopicListState,
   type TopicMarkControls,
@@ -98,6 +99,7 @@ interface ListBodyProps {
   readonly state: TopicListState;
   readonly onRetry?: () => void;
   readonly show?: TopicShowControls;
+  readonly jump?: TopicJumpControls;
   readonly t: TopicTranslator;
 }
 
@@ -107,7 +109,7 @@ interface ListBodyProps {
  * @param props the state, the optional retry and preview actions and the translator
  * @returns the state block, or the ready list
  */
-function ListBody({ state, onRetry, show, t }: ListBodyProps): ReactElement {
+function ListBody({ state, onRetry, show, jump, t }: ListBodyProps): ReactElement {
   switch (state.kind) {
     case "idle":
       return (
@@ -145,9 +147,72 @@ function ListBody({ state, onRetry, show, t }: ListBodyProps): ReactElement {
           reading={state.reading}
           t={t}
           {...(onPreview === undefined ? {} : { onPreview })}
+          {...(jump === undefined ? {} : { jump })}
         />
       );
     }
+  }
+}
+
+/**
+ * What the last jump came to.
+ *
+ * A jump moves the reader to another page, so this note is what they see when
+ * they come back: which topic they went to, and -- when the anchor was not
+ * available -- that the engine's boundary was used instead. A target the
+ * conversation no longer holds is drawn with the host's own sentence, because
+ * "deleted", "compacted away" and "not in that conversation" are different facts
+ * and a blank page states none of them.
+ *
+ * @param props the host's jump plumbing and the translator
+ * @returns the notice, or `null` when nothing was asked for
+ */
+function JumpNotice({
+  jump,
+  t,
+}: {
+  readonly jump: TopicJumpControls;
+  readonly t: TopicTranslator;
+}): ReactElement | null {
+  switch (jump.state.kind) {
+    case "idle":
+      return null;
+    case "pending":
+      return (
+        <p className="hz-topic-jump" role="status" data-testid="topic-jump-notice">
+          {t("page.topic.jump.pending")}
+        </p>
+      );
+    case "landed":
+      return jump.state.landing === "boundary" ? (
+        <Alert tone="info" data-testid="topic-jump-notice">
+          {t("page.topic.jump.boundary")}
+        </Alert>
+      ) : (
+        <p className="hz-topic-jump" role="status" data-testid="topic-jump-notice">
+          {t("page.topic.jump.landed")}
+        </p>
+      );
+    case "unavailable":
+      return (
+        <Alert
+          tone="warning"
+          title={t("page.topic.jump.unavailableTitle")}
+          data-testid="topic-jump-notice"
+        >
+          {jump.state.reason === "" ? t("page.topic.jump.unavailableFallback") : jump.state.reason}
+        </Alert>
+      );
+    case "failed":
+      return (
+        <Alert
+          tone="danger"
+          title={t("page.topic.jump.failedTitle")}
+          data-testid="topic-jump-notice"
+        >
+          {jump.state.message}
+        </Alert>
+      );
   }
 }
 
@@ -228,8 +293,10 @@ export function TopicPageBody(props: TopicPageBodyProps): ReactElement {
           state={props.list}
           {...(onRetry === undefined ? {} : { onRetry })}
           {...(props.show === undefined ? {} : { show: props.show })}
+          {...(props.jump === undefined ? {} : { jump: props.jump })}
           t={t}
         />
+        {props.jump === undefined ? null : <JumpNotice jump={props.jump} t={t} />}
         {props.show === undefined ? null : (
           <TopicShowPanel
             state={props.show.state}

@@ -462,6 +462,113 @@ export const MEMORY_PAGE_CSS = `
   .hz-memory__layout {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  /* Two columns of a diff need a reading width each; on a narrow window the
+     side-by-side drawing stacks instead of becoming two slivers. */
+  .hz-memory__diff-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- version panel ------------------------------------------------------- */
+
+.hz-memory__commit[data-selected="true"] {
+  border-color: var(--ui-color-accent-1);
+  background: var(--ui-color-surface-2);
+}
+
+/* The row's box stays on the list item, so a plain row and a selectable row are
+   the same rectangle; only the control inside it changes. */
+.hz-memory__commit-button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ui-space-2);
+  width: 100%;
+  padding: var(--ui-space-0);
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.hz-memory__commit-button:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: var(--ui-space-1);
+}
+
+.hz-memory__version {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  padding-top: var(--ui-space-4);
+  border-top: 1px solid var(--ui-color-border-subtle);
+}
+
+.hz-memory__version-head,
+.hz-memory__diff-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ui-space-3);
+}
+
+.hz-memory__version-ref {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-space-2);
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+}
+
+.hz-memory__version-content {
+  margin: var(--ui-space-0);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-2);
+  background: var(--ui-code-bg);
+  color: var(--ui-code-fg);
+  font-family: var(--ui-font-family-code);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.hz-memory__version-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1);
+}
+
+.hz-memory__diff {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+
+.hz-memory__diff-file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+.hz-memory__diff-path {
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-2);
+  font-family: var(--ui-font-family-code);
+  font-size: var(--ui-font-size-1);
+  overflow-wrap: anywhere;
+}
+
+.hz-memory__diff-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--ui-space-2);
+  align-items: start;
 }
 
 @media (prefers-reduced-motion: reduce) {

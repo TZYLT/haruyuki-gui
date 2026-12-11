@@ -10,7 +10,7 @@
  */
 
 // @vitest-environment jsdom
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -373,6 +373,206 @@ describe("copy injection", () => {
     expect(screen.getByRole("heading", { level: 1, name: "SEARCH" })).toBeDefined();
     expect(screen.getByRole("button", { name: "SEARCH" })).toBeDefined();
     expect(screen.getByText("NOTHING SEARCHED YET")).toBeDefined();
+  });
+});
+
+describe("date range", () => {
+  /** The lower bound field, by its injected label. */
+  function startField(): HTMLInputElement {
+    return screen.getByLabelText("From date");
+  }
+
+  /** The upper bound field, by its injected label. */
+  function endField(): HTMLInputElement {
+    return screen.getByLabelText("To date");
+  }
+
+  it("sends both bounds with the submitted request", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+
+    draw({ kind: "idle" }, { onSearch });
+    await user.type(screen.getByRole("searchbox", { name: "Search messages" }), "needle");
+    fireEvent.change(startField(), { target: { value: "2026-01-01" } });
+    fireEvent.change(endField(), { target: { value: "2026-01-31" } });
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(onSearch).toHaveBeenCalledWith({
+      query: "needle",
+      allAgents: false,
+      startDate: "2026-01-01",
+      endDate: "2026-01-31",
+    });
+  });
+
+  it("sends a one-ended range with only that bound", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+
+    draw({ kind: "idle" }, { onSearch });
+    await user.type(screen.getByRole("searchbox", { name: "Search messages" }), "needle");
+    fireEvent.change(startField(), { target: { value: "2026-01-01" } });
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(onSearch).toHaveBeenCalledWith({
+      query: "needle",
+      allAgents: false,
+      startDate: "2026-01-01",
+    });
+  });
+
+  it("refuses a start later than its end and sends nothing", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+
+    draw({ kind: "idle" }, { onSearch });
+    await user.type(screen.getByRole("searchbox", { name: "Search messages" }), "needle");
+    fireEvent.change(startField(), { target: { value: "2026-02-01" } });
+    fireEvent.change(endField(), { target: { value: "2026-01-01" } });
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(onSearch).not.toHaveBeenCalled();
+    expect(screen.getByText("The start date is after the end date.")).toBeDefined();
+    // Both fields stay as typed: the reader corrects one value, not the range.
+    expect(startField().value).toBe("2026-02-01");
+    expect(endField().value).toBe("2026-01-01");
+  });
+
+  it("clears both bounds so the next request carries no date", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+
+    draw({ kind: "idle" }, { onSearch });
+    await user.type(screen.getByRole("searchbox", { name: "Search messages" }), "needle");
+    fireEvent.change(startField(), { target: { value: "2026-01-01" } });
+    fireEvent.change(endField(), { target: { value: "2026-01-31" } });
+    await user.click(screen.getByRole("button", { name: "Clear dates" }));
+
+    expect(startField().value).toBe("");
+    expect(endField().value).toBe("");
+
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(onSearch).toHaveBeenCalledWith({ query: "needle", allAgents: false });
+  });
+
+  it("drops a stale order refusal when a bound changes", async () => {
+    const user = userEvent.setup();
+
+    draw({ kind: "idle" });
+    await user.type(screen.getByRole("searchbox", { name: "Search messages" }), "needle");
+    fireEvent.change(startField(), { target: { value: "2026-02-01" } });
+    fireEvent.change(endField(), { target: { value: "2026-01-01" } });
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(screen.getByTestId("search-date-error")).toBeDefined();
+
+    fireEvent.change(endField(), { target: { value: "2026-03-01" } });
+
+    expect(screen.queryByTestId("search-date-error")).toBeNull();
+  });
+});
+
+describe("conditions beside an answer", () => {
+  /** Fill the form and submit one query with both date bounds. */
+  async function submitWithDates(): Promise<ReturnType<typeof draw>> {
+    const user = userEvent.setup();
+    const view = draw({ kind: "idle" });
+
+    await user.type(screen.getByRole("searchbox", { name: "Search messages" }), "needle");
+    fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2026-01-01" } });
+    fireEvent.change(screen.getByLabelText("To date"), { target: { value: "2026-01-31" } });
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    return view;
+  }
+
+  it("repeats the query, scope and dates when nothing matched", async () => {
+    const view = await submitWithDates();
+
+    view.rerender(
+      <SearchPageBody
+        t={fakeTranslate}
+        state={{ kind: "results", reading: reading([]) }}
+        onSearch={vi.fn()}
+      />,
+    );
+
+    const conditions = screen.getByTestId("search-conditions");
+
+    expect(within(conditions).getByText("Searched for needle")).toBeDefined();
+    expect(within(conditions).getByText("Scope: This agent only")).toBeDefined();
+    expect(within(conditions).getByText("Dates: 2026-01-01 to 2026-01-31")).toBeDefined();
+  });
+
+  it("states a one-ended range in its own sentence", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+    const view = draw({ kind: "idle" }, { onSearch });
+
+    await user.type(screen.getByRole("searchbox", { name: "Search messages" }), "needle");
+    fireEvent.change(screen.getByLabelText("To date"), { target: { value: "2026-01-31" } });
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    view.rerender(
+      <SearchPageBody
+        t={fakeTranslate}
+        state={{ kind: "results", reading: reading([]) }}
+        onSearch={onSearch}
+      />,
+    );
+
+    expect(screen.getByText("Dates: until 2026-01-31")).toBeDefined();
+  });
+
+  it("names the chosen agents in the repeated scope", async () => {
+    const view = await submitWithDates();
+
+    view.rerender(
+      <SearchPageBody
+        t={fakeTranslate}
+        state={{ kind: "results", reading: reading([]) }}
+        onSearch={vi.fn()}
+        agentChoices={{
+          status: "listed",
+          agents: [],
+          selected: ["agent-a", "agent-b"],
+          message: null,
+        }}
+      />,
+    );
+
+    expect(screen.getByText("Scope: Agents agent-a, agent-b")).toBeDefined();
+  });
+
+  it("keeps every condition beside a failure and keeps the fields", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+    const onRetry = vi.fn();
+    const view = draw({ kind: "idle" }, { onSearch });
+
+    await user.type(screen.getByRole("searchbox", { name: "Search messages" }), "needle");
+    fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2026-01-01" } });
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    view.rerender(
+      <SearchPageBody
+        t={fakeTranslate}
+        state={{ kind: "failed", failure: { kind: "error", message: "timed out" } }}
+        onSearch={onSearch}
+        onRetry={onRetry}
+      />,
+    );
+
+    expect(screen.getByText("Searched for needle")).toBeDefined();
+    expect(screen.getByText("Dates: from 2026-01-01")).toBeDefined();
+    expect(screen.getByRole("searchbox", { name: "Search messages" })).toHaveProperty(
+      "value",
+      "needle",
+    );
+    expect((screen.getByLabelText("From date") as HTMLInputElement).value).toBe("2026-01-01");
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });
 

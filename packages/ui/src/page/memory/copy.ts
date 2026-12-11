@@ -436,3 +436,101 @@ export function createMemoryTranslator(overrides?: MemoryCopyOverrides): MemoryT
 
   return (key: MemoryCopyKey): string => copy[key];
 }
+
+/**
+ * The sentences the version panel draws, as named strings rather than keys.
+ *
+ * ## Why these are not catalogue keys yet
+ *
+ * Every other sentence on this page is a key the shared catalogue owns, and the
+ * page asks for it through the translator a shell injects. A translator is typed
+ * by the catalogue, so a key the catalogue does not carry could not be requested
+ * through it without making the shell's own translator unsound -- and this
+ * module may not add keys to the catalogue.
+ *
+ * The sentences therefore travel the same way the rest of the page's copy does,
+ * defaults included and a caller's overrides merged over them, but they arrive
+ * as resolved strings. A host that localises them passes the sentences it
+ * resolved; a host that has not wired them gets the English defaults here. Once
+ * the catalogue owns these keys, this interface is what a host stops passing.
+ *
+ * The version's content reuses the file reader's own sentences (`fileEmpty`,
+ * `fileMissing`, `fileFailed`): a version is the same file read at another ref,
+ * and inventing a second sentence for "no content at this ref" would make two
+ * states read as two different facts.
+ */
+export interface MemoryVersionCopy {
+  /** The accessible name of a selectable history row. */
+  readonly historySelect: string;
+  /** The version section's heading. */
+  readonly versionTitle: string;
+  /** The sentence shown while a version is being read. */
+  readonly versionLoading: string;
+  /** The commit diff section's heading. */
+  readonly diffTitle: string;
+  /** The sentence shown while a commit's diff is being read. */
+  readonly diffLoading: string;
+  /** The heading of a diff read that failed. */
+  readonly diffFailed: string;
+  /** The sentence for a commit whose diff does not touch the selected file. */
+  readonly diffEmptyFile: string;
+  /** The sentence for a commit that has no diff at all. */
+  readonly diffEmptyCommit: string;
+  /** The sentence for a diff whose sections name no file this panel can place. */
+  readonly diffUnnamedFile: string;
+  /** The label of the unified/side-by-side choice. */
+  readonly diffLayoutLabel: string;
+  /** The unified drawing's control. */
+  readonly diffUnified: string;
+  /** The side-by-side drawing's control. */
+  readonly diffSplit: string;
+  /** The label of the selected-file/whole-commit choice. */
+  readonly diffRangeLabel: string;
+  /** The selected-file control. */
+  readonly diffRangeFile: string;
+  /** The whole-commit control. */
+  readonly diffRangeCommit: string;
+  /** The caption of the side-by-side drawing's left column. */
+  readonly diffBefore: string;
+  /** The caption of the side-by-side drawing's right column. */
+  readonly diffAfter: string;
+}
+
+/** A caller's overrides for the version panel, keyed by sentence name. */
+export type MemoryVersionCopyOverrides = Partial<MemoryVersionCopy>;
+
+/** The English defaults, frozen so a caller cannot edit them for the next one. */
+export const DEFAULT_MEMORY_VERSION_COPY: MemoryVersionCopy = Object.freeze({
+  historySelect: "Read this version",
+  versionTitle: "Version",
+  versionLoading: "Reading this version…",
+  diffTitle: "Commit diff",
+  diffLoading: "Reading this commit's diff…",
+  diffFailed: "This commit's diff could not be read.",
+  diffEmptyFile: "This commit has no diff for this file.",
+  diffEmptyCommit: "This commit's diff is empty.",
+  diffUnnamedFile:
+    "This commit's diff does not name this file, so there is nothing to draw for it.",
+  diffLayoutLabel: "Diff layout",
+  diffUnified: "Unified",
+  diffSplit: "Side by side",
+  diffRangeLabel: "Diff range",
+  diffRangeFile: "This file",
+  diffRangeCommit: "Whole commit",
+  diffBefore: "Before",
+  diffAfter: "After",
+});
+
+/**
+ * Merge a caller's version sentences over the defaults.
+ *
+ * @param overrides sentences to replace, or `undefined` for the defaults
+ * @returns a frozen complete sentence map
+ */
+export function resolveMemoryVersionCopy(
+  overrides?: MemoryVersionCopyOverrides,
+): MemoryVersionCopy {
+  if (overrides === undefined) return DEFAULT_MEMORY_VERSION_COPY;
+
+  return Object.freeze({ ...DEFAULT_MEMORY_VERSION_COPY, ...overrides });
+}

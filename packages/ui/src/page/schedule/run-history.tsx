@@ -47,6 +47,7 @@ import type {
   SchedulePageFailure,
   SchedulePageResult,
   SchedulePageRunEntry,
+  SchedulePageRunOpenOutcome,
   SchedulePageRunOutcome,
   SchedulePageRunPage,
   SchedulePageTask,
@@ -108,9 +109,21 @@ export interface ScheduleRunHistoryPanelProps {
   readonly t: SchedulePageTranslate;
   /** The injected run-history read. */
   readonly runs: NonNullable<SchedulePageActions["runs"]>;
+  /** The injected transcript open, when this shell can reach one. */
+  readonly openRun?: NonNullable<SchedulePageActions["openRun"]>;
   /** Close the panel. */
   readonly onClose: () => void;
 }
+
+/** What the panel currently knows about one entry's open request. */
+type RunOpenState =
+  | { readonly kind: "idle" }
+  | { readonly kind: "opening"; readonly key: string }
+  | { readonly kind: "opened"; readonly key: string; readonly readOnly: boolean }
+  | { readonly kind: "failed"; readonly key: string; readonly message: string };
+
+/** The failure an open that threw is reported as: it was never delivered. */
+const OPEN_THREW = "The open request was not delivered.";
 
 /**
  * Draw one timestamp as the engine recorded it.
@@ -172,10 +185,12 @@ export function ScheduleRunHistoryPanel({
   task,
   t,
   runs,
+  openRun,
   onClose,
 }: ScheduleRunHistoryPanelProps): ReactElement {
   const [offset, setOffset] = useState(0);
   const [read, setRead] = useState<RunState>({ state: "loading" });
+  const [openState, setOpenState] = useState<RunOpenState>({ kind: "idle" });
 
   /** The read generation; a slow earlier page must not overwrite a later one. */
   const generation = useRef(0);
@@ -215,6 +230,46 @@ export function ScheduleRunHistoryPanel({
   useEffect(() => {
     void load(offset);
   }, [load, offset]);
+
+  /**
+   * Open one entry's transcript through the host's verb.
+   *
+   * Only an entry that names a conversation can be opened, and only a host that
+   * injected the verb can open one; the control is absent in every other case,
+   * and the host's own sentence is drawn when the open fails.
+   *
+   * @param entry the run-log entry
+   * @param key the entry's key in the list
+   */
+  const openEntry = useCallback(
+    async (entry: SchedulePageRunEntry, key: string): Promise<void> => {
+      if (openRun === undefined || entry.conversationId === null) return;
+
+      setOpenState({ kind: "opening", key });
+
+      let result: SchedulePageResult<SchedulePageRunOpenOutcome>;
+
+      try {
+        result = await openRun({
+          conversationId: entry.conversationId,
+          agentId: entry.agentId,
+          runId: entry.runId,
+        });
+      } catch {
+        result = {
+          ok: false,
+          error: { code: "unavailable", message: OPEN_THREW, engineText: null },
+        };
+      }
+
+      setOpenState(
+        result.ok
+          ? { kind: "opened", key, readOnly: result.value.readOnly }
+          : { kind: "failed", key, message: result.error.engineText ?? result.error.message },
+      );
+    },
+    [openRun],
+  );
 
   const page = read.state === "ready" ? read.page : null;
   const from = page === null || page.entries.length === 0 ? 0 : page.offset + 1;
@@ -301,13 +356,11 @@ export function ScheduleRunHistoryPanel({
               {page.entries.map((entry, index) => {
                 const tag = outcomeTagOf(entry, t);
                 const reason = reasonOf(entry);
+                const key = `${String(entry.ts)}-${String(index)}`;
+                const opening = openState.kind === "opening" && openState.key === key;
 
                 return (
-                  <li
-                    className="hz-schedule__run"
-                    key={`${String(entry.ts)}-${String(index)}`}
-                    data-testid="schedule-run-entry"
-                  >
+                  <li className="hz-schedule__run" key={key} data-testid="schedule-run-entry">
                     <div className="hz-schedule__runHead">
                       <time className="hz-schedule__runTime" dateTime={isoOf(entry.ts)}>
                         {isoOf(entry.ts)}
@@ -329,6 +382,38 @@ export function ScheduleRunHistoryPanel({
                         {t("page.schedule.runs.duration", { ms: entry.durationMs })}
                       </p>
                     )}
+
+                    {openRun === undefined || entry.conversationId === null ? null : (
+                      <div className="hz-schedule__runActions">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={opening}
+                          disabled={opening}
+                          onClick={() => {
+                            void openEntry(entry, key);
+                          }}
+                          data-testid="schedule-run-open"
+                        >
+                          {t("page.schedule.action.openRun")}
+                        </Button>
+                      </div>
+                    )}
+
+                    {openState.kind !== "idle" &&
+                    openState.kind !== "opening" &&
+                    openState.key === key ? (
+                      <p className="hz-schedule__notice" data-testid="schedule-run-open-notice">
+                        {openState.kind === "opened"
+                          ? [
+                              t("page.schedule.runs.openSucceeded"),
+                              openState.readOnly ? t("page.schedule.runs.openReadOnly") : "",
+                            ]
+                              .filter((line) => line !== "")
+                              .join(" ")
+                          : `${t("page.schedule.runs.openFailed")} ${openState.message}`}
+                      </p>
+                    ) : null}
                   </li>
                 );
               })}

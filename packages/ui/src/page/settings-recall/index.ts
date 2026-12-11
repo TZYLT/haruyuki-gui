@@ -35,14 +35,32 @@ export {
 export { HiddenRecordsPanel, type HiddenRecordsPanelProps } from "./hidden-records-panel.js";
 export { useHiddenRecords, type HiddenRecordsController } from "./use-hidden-records.js";
 export {
+  HIDDEN_PAGE_STALLED,
   HIDDEN_SCOPE_MISMATCH,
+  appendedHiddenListState,
   hiddenListStateOf,
   hiddenTranscriptStateOf,
   initialHiddenRecordsState,
+  nextCursorOf,
   type HiddenListState,
+  type HiddenPageAppend,
   type HiddenRecordsState,
+  type HiddenTargetState,
   type HiddenTranscriptState,
 } from "./hidden-records-state.js";
+export {
+  HIDDEN_ORIGIN_KEYS,
+  HIDDEN_RUN_STATUS_KEYS,
+  HIDDEN_TARGET_TIME_WINDOW_MS,
+  filteredConversations,
+  matchesOriginFilter,
+  originOf,
+  resolveHiddenTarget,
+  runStatusKey,
+  type HiddenTargetMatch,
+  type HiddenTargetMiss,
+  type HiddenTargetResolution,
+} from "./provenance.js";
 
 export {
   DEFAULT_RECALL_COPY,
@@ -60,11 +78,14 @@ export {
 } from "./styles.js";
 
 export type {
+  HiddenConversationOrigin,
   HiddenConversationRecord,
   HiddenConversationSummary,
   HiddenListResult,
+  HiddenOriginFilter,
   HiddenReadResult,
   HiddenRecordsActions,
+  HiddenRecordsTarget,
   RecallAck,
   RecallActions,
   RecallBuildPhase,

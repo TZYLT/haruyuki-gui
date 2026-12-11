@@ -110,6 +110,8 @@ interface Harness {
   readonly emit: (signal: TerminalSignal) => void;
   /** Take the panel live: a spawn was requested and the engine answered. */
   readonly run: () => void;
+  /** Re-render with a different `active` flag, as a dock tab switch would. */
+  readonly setActive: (active: boolean) => void;
   /** The input payloads the sender saw, in order. */
   inputs(): string[];
 }
@@ -145,7 +147,7 @@ function renderPanel(overrides: Partial<Parameters<typeof TerminalPanel>[0]> = {
     ...overrides,
   };
 
-  render(
+  const view = render(
     <LocaleProvider locale="en">
       <TerminalPanel {...props} />
     </LocaleProvider>,
@@ -161,6 +163,13 @@ function renderPanel(overrides: Partial<Parameters<typeof TerminalPanel>[0]> = {
     commands,
     sender,
     emit,
+    setActive(active: boolean): void {
+      view.rerender(
+        <LocaleProvider locale="en">
+          <TerminalPanel {...props} active={active} />
+        </LocaleProvider>,
+      );
+    },
     run(): void {
       emit({ kind: "spawn-requested" });
       emit({ kind: "spawned", pid: 4242 });
@@ -840,6 +849,96 @@ describe("TerminalPanel: the right-click menu", () => {
 
     await user.pointer({ keys: "[MouseRight]", target: screenElement() });
     expect(screen.getByRole("menuitem", { name: "Clear" })).toHaveProperty("disabled", false);
+  });
+});
+
+describe("TerminalPanel: the keyboard belongs to the front tab", () => {
+  it("focuses the terminal when the panel mounts as the front tab", () => {
+    const focus = vi.spyOn(Terminal.prototype, "focus");
+
+    renderPanel();
+
+    expect(focus).toHaveBeenCalled();
+
+    focus.mockRestore();
+  });
+
+  it("moves focus back into the terminal when its tab returns to the front", () => {
+    // The defect this prevents is a visible terminal that ignores the keyboard
+    // until the user clicks into it. A dock brings the tab back by flipping the
+    // flag, not by remounting the component, so the move has to happen here.
+    const focus = vi.spyOn(Terminal.prototype, "focus");
+    const harness = renderPanel({ active: false });
+
+    focus.mockClear();
+    harness.setActive(true);
+
+    expect(focus).toHaveBeenCalledTimes(1);
+
+    focus.mockRestore();
+  });
+
+  it("does not take the keyboard while its tab is in the background", () => {
+    const focus = vi.spyOn(Terminal.prototype, "focus");
+    const harness = renderPanel({ active: false });
+
+    focus.mockClear();
+    harness.setActive(false);
+
+    expect(focus).not.toHaveBeenCalled();
+
+    focus.mockRestore();
+  });
+});
+
+describe("TerminalPanel: closing the tab recycles the process", () => {
+  /**
+   * Let the deferred kill run.
+   *
+   * The panel schedules the kill one turn after unmounting so a development
+   * double-mount can withdraw it, so a test has to wait a turn before it can
+   * read the result.
+   */
+  async function settle(): Promise<void> {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+
+  /**
+   * The kill commands a harness saw.
+   *
+   * @param commands every command the panel sent
+   * @returns the kills, in order
+   */
+  function kills(commands: readonly TerminalCommand[]): readonly TerminalCommand[] {
+    return commands.filter((command) => command.name === "terminal.kill");
+  }
+
+  it("kills the shell when the panel is removed by its tab closing", async () => {
+    const harness = renderPanel();
+
+    harness.run();
+    cleanup();
+    await settle();
+
+    expect(kills(harness.commands)).toHaveLength(1);
+    expect(kills(harness.commands)[0]?.args).toEqual({ terminalId: "t-1" });
+  });
+
+  it("withdraws the kill when the same panel mounts again in the same commit", async () => {
+    // This is the development double-mount, and a dock re-parenting a panel: the
+    // component unmounts and mounts again with the same terminal id, and ending
+    // the session there would end the one the user had just asked for.
+    const first = renderPanel();
+
+    cleanup();
+    const second = renderPanel();
+    await settle();
+
+    expect(document.querySelector(".ui-terminal")).not.toBeNull();
+    expect(kills(first.commands)).toHaveLength(0);
+    expect(kills(second.commands)).toHaveLength(0);
   });
 });
 

@@ -48,6 +48,7 @@ import type { Translator } from "../../i18n/index.js";
 import { createTranslator } from "../../i18n/index.js";
 import type { SettingsMainCopy } from "../settings-main/index.js";
 import type { RecallCopy } from "../settings-recall/index.js";
+import { DEFAULT_RECALL_COPY } from "../settings-recall/index.js";
 import type { EmbeddingCopy } from "./embedding-copy.js";
 
 /** Identifies the copy resolver in diagnostics. */
@@ -184,6 +185,10 @@ export function settingsMainCopy(t: Translator): SettingsMainCopy {
  */
 export function settingsRecallCopy(t: Translator): RecallCopy {
   return Object.freeze({
+    // The delivered module's English defaults fill every key this catalogue has
+    // not grown to yet; a sentence added ahead of its locale entry must not blank
+    // out a working panel. Keys the catalogue does carry override them below.
+    ...DEFAULT_RECALL_COPY,
     "page.recall.title": t("page.recall.title"),
     "page.recall.description": t("page.recall.description"),
     "page.recall.agentLabel": t("page.recall.agentLabel"),

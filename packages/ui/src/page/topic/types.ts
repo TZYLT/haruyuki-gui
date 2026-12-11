@@ -42,6 +42,76 @@ export const TOPIC_LIST_MODES = ["blocks", "context", "all"] as const;
 /** One shape of the topic list. */
 export type TopicListMode = (typeof TOPIC_LIST_MODES)[number];
 
+/* ------------------------------------------------------------------------- */
+/* The jump action                                                           */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * One jump request: the conversation to open and the ids to try, in order.
+ *
+ * Declared here, with the rest of the page's shapes, so the row builders in
+ * `jump.ts` depend on this file and never the other way round.
+ */
+export interface TopicJumpRequestView {
+  /** The conversation the topic belongs to; the agent-wide reading spans several. */
+  readonly conversationId: string;
+  /**
+   * The user-marked anchor, offered only while the reading still holds it.
+   *
+   * `null` means the reading says the anchor left this page, not that the marker
+   * never had one; the boundary is then the only candidate.
+   */
+  readonly anchorMessageId: string | null;
+  /**
+   * The engine's boundary that starts the topic.
+   *
+   * `null` only for a marker no block names (an absorbed topic), which then has
+   * no fallback at all. Never computed by this module.
+   */
+  readonly boundaryMessageId: string | null;
+}
+
+/** Which id a landed jump used. */
+export type TopicJumpLanding = "anchor" | "boundary";
+
+/**
+ * What one jump is doing, from the surface's point of view.
+ *
+ * `unavailable` is the target being gone or unreachable, and it keeps the
+ * sentence the host gave rather than a sentence invented here: the host is the
+ * only side that knows whether the message was deleted, compacted away, or never
+ * in the conversation it was said to be in.
+ */
+export type TopicJumpState =
+  | { readonly kind: "idle" }
+  | { readonly kind: "pending"; readonly target: TopicJumpRequestView }
+  | {
+      readonly kind: "landed";
+      readonly target: TopicJumpRequestView;
+      /** The message the conversation was moved to. */
+      readonly messageId: string;
+      readonly landing: TopicJumpLanding;
+    }
+  | {
+      readonly kind: "unavailable";
+      readonly target: TopicJumpRequestView;
+      /** The host's own sentence for why nothing opened; drawn verbatim. */
+      readonly reason: string;
+    }
+  | {
+      readonly kind: "failed";
+      readonly target: TopicJumpRequestView;
+      /** The channel's sentence for a read or an open that could not run. */
+      readonly message: string;
+    };
+
+/** The host's jump plumbing. */
+export interface TopicJumpControls {
+  readonly state: TopicJumpState;
+  /** Ask the host to open the topic's conversation at one of the request's ids. */
+  readonly jump: (target: TopicJumpRequestView) => void;
+}
+
 /**
  * The longest marker title a write accepts.
  *
@@ -82,6 +152,22 @@ export interface TopicMarkerView {
   readonly createdAt: string;
   /** The newest message of the topic; null when the marker had no anchor. */
   readonly anchorMessageId: string | null;
+  /**
+   * Whether the reading still holds that anchor.
+   *
+   * The engine's own `anchor_index` fact: `false` means a compaction carried the
+   * anchor out of the context, so it is not the page a reader is looking at. The
+   * jump action reads this to decide between the anchor and the block boundary.
+   */
+  readonly anchorInContext: boolean;
+  /**
+   * The engine's boundary that starts this marker's topic, or `null`.
+   *
+   * Taken from the answer's block whose `marker_id` names this marker; `null`
+   * when the marker was absorbed and no block names it. A client never computes
+   * this value.
+   */
+  readonly boundaryMessageId: string | null;
 }
 
 /** One marker of an agent-wide reading, with the conversation it belongs to. */
@@ -108,6 +194,14 @@ export interface TopicBlockView {
   readonly markerNumber: number | null;
   /** The anchor message the block was tagged against, when one exists. */
   readonly anchorMessageId: string | null;
+  /**
+   * The engine's first message of the block, its effective boundary.
+   *
+   * This is the fallback a jump lands on when the anchor is not available, and it
+   * is copied from the engine's answer rather than derived from the indexes: the
+   * cut is the engine's decision.
+   */
+  readonly boundaryMessageId: string;
   /** Messages the engine counted in this block. */
   readonly messageCount: number;
   /** Tokens the engine counted in this block. */
@@ -288,6 +382,14 @@ export interface TopicPageBodyProps {
   readonly show?: TopicShowControls;
   /** The write plumbing. Absent when this host has no marker write action. */
   readonly mark?: TopicMarkControls;
+  /**
+   * The jump plumbing. Absent when this host has no way to open a conversation at
+   * a message, and then no row offers a jump.
+   *
+   * The host owns the state: a landed jump, a target that is gone and a failure
+   * each carry the host's own sentence, and this page draws the one it was handed.
+   */
+  readonly jump?: TopicJumpControls;
   /**
    * True when this conversation may not be written to.
    *

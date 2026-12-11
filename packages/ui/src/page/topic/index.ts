@@ -30,6 +30,12 @@ export { ensureTopicStyles, TOPIC_CSS, TOPIC_STYLE_ELEMENT_ID } from "./styles.j
 
 export { TopicPageBody } from "./page.js";
 export { TopicListView, type TopicListViewProps } from "./list-view.js";
+export {
+  sameTopicJump,
+  topicJumpCandidates,
+  topicJumpRequestOfBlock,
+  topicJumpRequestOfMarker,
+} from "./jump.js";
 export { TopicMarkForm, type TopicMarkFormProps } from "./mark-form.js";
 export { TopicShowPanel, type TopicShowPanelProps } from "./show-panel.js";
 export {
@@ -67,6 +73,10 @@ export {
   type TopicDegradationReason,
   type TopicDegradationView,
   type TopicFailureView,
+  type TopicJumpControls,
+  type TopicJumpLanding,
+  type TopicJumpRequestView,
+  type TopicJumpState,
   type TopicListMode,
   type TopicListReadingView,
   type TopicListState,

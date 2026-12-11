@@ -19,16 +19,26 @@
  * same sentence rather than drawn under the selected title.
  */
 
+import type { HiddenTargetMatch, HiddenTargetMiss } from "./provenance.js";
 import type {
   HiddenConversationRecord,
   HiddenConversationSummary,
   HiddenListResult,
+  HiddenOriginFilter,
   HiddenReadResult,
   RecallFailure,
 } from "./types.js";
 
 /** The classification used when an answer falls outside the requested scope. */
 export const HIDDEN_SCOPE_MISMATCH = "HIDDEN_SCOPE_MISMATCH";
+
+/**
+ * The classification used when a "load more" answer carried no new row.
+ *
+ * It is not a transport failure: the host answered, so the list stays on screen
+ * and only the control says why it could not go further.
+ */
+export const HIDDEN_PAGE_STALLED = "HIDDEN_PAGE_STALLED";
 
 /** The list as the panel draws it. */
 export type HiddenListState =
@@ -45,6 +55,17 @@ export type HiddenTranscriptState =
   | { readonly kind: "ready"; readonly conversation: HiddenConversationRecord }
   | { readonly kind: "error"; readonly error: RecallFailure };
 
+/** The record an entry asked this mount to open, as far as the panel knows it. */
+export type HiddenTargetState =
+  | { readonly kind: "none" }
+  | { readonly kind: "resolving" }
+  | {
+      readonly kind: "selected";
+      readonly conversationId: string;
+      readonly matchedBy: HiddenTargetMatch;
+    }
+  | { readonly kind: "missing"; readonly miss: HiddenTargetMiss };
+
 /** The state the hidden-record panel draws. */
 export interface HiddenRecordsState {
   /** The agent id this state belongs to. */
@@ -59,6 +80,16 @@ export interface HiddenRecordsState {
   readonly listBusy: boolean;
   /** Whether a record request is in flight. */
   readonly readBusy: boolean;
+  /** The cursor the last page reported, or `null` when the list ended. */
+  readonly nextCursor: string | null;
+  /** Whether an additional page is being read. */
+  readonly loadingMore: boolean;
+  /** Why the last "load more" could not add a row, or `null`. */
+  readonly loadMoreFailure: RecallFailure | null;
+  /** Which origins the list shows. */
+  readonly originFilter: HiddenOriginFilter;
+  /** The record an entry asked for, or `none` when this mount is not a landing. */
+  readonly target: HiddenTargetState;
 }
 
 /**
@@ -79,6 +110,11 @@ export function initialHiddenRecordsState(agentId: string): HiddenRecordsState {
     selectedId: null,
     listBusy: agentId !== "",
     readBusy: false,
+    nextCursor: null,
+    loadingMore: false,
+    loadMoreFailure: null,
+    originFilter: "all",
+    target: { kind: "none" },
   };
 }
 
@@ -137,4 +173,67 @@ export function hiddenTranscriptStateOf(
   }
 
   return { kind: "ready", conversation };
+}
+
+/** The cursor a list answer reports, or `null` when it reported none. */
+export function nextCursorOf(result: HiddenListResult): string | null {
+  return result.ok ? (result.nextCursor ?? null) : null;
+}
+
+/** One appended page's outcome: the list to draw, how many rows it added, and why not. */
+export interface HiddenPageAppend {
+  /** The list after the page, unchanged when nothing could be added. */
+  readonly list: HiddenListState;
+  /** Rows the page contributed; `0` means the control cannot go further. */
+  readonly added: number;
+  /** The failure to show beside the control, or `null` when the page added rows. */
+  readonly failure: RecallFailure | null;
+}
+
+/**
+ * Fold one more page into the list already drawn.
+ *
+ * The rows are appended in the engine's order and an id already on screen is
+ * skipped, because a backend that ignores the cursor answers with the page just
+ * read. A page that adds nothing is reported as a stalled cursor: the list stays
+ * and the control says why, instead of drawing the same records twice or reading
+ * the same page forever.
+ *
+ * @param agentId the agent that was asked about
+ * @param current the list already drawn
+ * @param page the answer for the next page
+ * @returns the list to draw, the rows added, and any failure to show
+ */
+export function appendedHiddenListState(
+  agentId: string,
+  current: HiddenListState,
+  page: HiddenListResult,
+): HiddenPageAppend {
+  if (!page.ok) return { list: current, added: 0, failure: page.error };
+
+  if (page.conversations.some((conversation) => conversation.agentId !== agentId)) {
+    return { list: { kind: "error", error: scopeMismatch() }, added: 0, failure: null };
+  }
+
+  const drawn =
+    current.kind === "ready" ? current.conversations : current.kind === "empty" ? [] : null;
+
+  if (drawn === null) return { list: current, added: 0, failure: null };
+
+  const seen = new Set(drawn.map((conversation) => conversation.id));
+  const added = page.conversations.filter((conversation) => !seen.has(conversation.id));
+
+  if (added.length === 0) {
+    return {
+      list: current,
+      added: 0,
+      failure: { code: HIDDEN_PAGE_STALLED, message: "" },
+    };
+  }
+
+  return {
+    list: { kind: "ready", conversations: [...drawn, ...added] },
+    added: added.length,
+    failure: null,
+  };
 }

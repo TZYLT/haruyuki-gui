@@ -44,7 +44,7 @@
 
 // @vitest-environment jsdom
 import { Terminal } from "@xterm/xterm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createTerminalHost, installTerminalStyles, terminalStylesElement } from "./host.js";
 
@@ -435,5 +435,34 @@ describe("createTerminalHost", () => {
     expect(host.terminal.rows).toBe(30);
 
     host.dispose();
+  });
+
+  it("moves the keyboard into the terminal once it is mounted", () => {
+    const container = mountPoint();
+    const host = createTerminalHost({ css: MINIMAL_STYLESHEET, doc: document });
+    // A panel is the front tab when it mounts, so a terminal that is visible but
+    // not focused ignores the first keystroke the user types.
+    const focus = vi.spyOn(host.terminal, "focus");
+
+    host.open(container);
+    host.focus();
+
+    expect(focus).toHaveBeenCalledTimes(1);
+
+    host.dispose();
+  });
+
+  it("does nothing for a host that was never mounted or is already gone", () => {
+    const host = createTerminalHost({ css: MINIMAL_STYLESHEET, doc: document });
+    const focus = vi.spyOn(host.terminal, "focus");
+
+    // No mounted element to focus yet: the caller's active flag can flip before
+    // the mount effect ran, and that must not throw.
+    host.focus();
+    expect(focus).not.toHaveBeenCalled();
+
+    host.dispose();
+    host.focus();
+    expect(focus).not.toHaveBeenCalled();
   });
 });

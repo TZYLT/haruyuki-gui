@@ -27,6 +27,11 @@
 
 import type { ContextView } from "@haruyuki/protocol";
 
+import type { ContextCopyOverrides } from "./copy.js";
+import type { ContextMemfsState } from "./memfs.js";
+import type { ContextPendingState } from "./pending.js";
+import type { ContextQuotaState } from "./quota.js";
+
 /** The three estimated components, in the order the page reads them. */
 export const CONTEXT_PART_NAMES = ["system", "tools", "messages"] as const;
 
@@ -235,10 +240,27 @@ export type ContextConversation = "named" | "none";
  * `retry` is optional because a host with no re-read has nothing to offer: the
  * error block then carries the engine's own text and no button that would do
  * nothing.
+ *
+ * Three members are optional because they are sections a host may not have a
+ * route to: `quota` is the ChatGPT plan usage read, `pending` is the
+ * conversation's registered-but-unapplied report, and `copy` is the replacement
+ * wording for the two sections the shared catalogue does not cover yet. An absent
+ * one is the section's `hidden` arm - the section is not drawn at all - which is
+ * the required treatment for a capability this host cannot reach, and it keeps a
+ * shell that has not wired the route compiling instead of forcing it to state a
+ * reading it does not have.
  */
 export interface ContextPageInjection {
   readonly reading: ContextReading;
   readonly usage: UsageState;
+  /** The ChatGPT plan quota section; absent means the host has no route to it. */
+  readonly quota?: ContextQuotaState;
+  /** The registered-but-unapplied changes of this conversation; absent means hidden. */
+  readonly pending?: ContextPendingState;
+  /** The agent's memory statistics; absent means the section is not drawn. */
+  readonly memfs?: ContextMemfsState;
+  /** Replacement sentences for the quota and pending sections, by key. */
+  readonly copy?: ContextCopyOverrides;
   /** `null` hides the compaction entry, for a host whose capability is not ready. */
   readonly compaction: ContextCompactionEntry | null;
   /** Whether the tab names a conversation; absent means it does. */

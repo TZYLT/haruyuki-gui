@@ -46,6 +46,8 @@ function makeTask(overrides: Partial<SchedulePageTask> = {}): SchedulePageTask {
     status: "active",
     pausedReason: null,
     nextRun: { state: "derived", at: "2026-01-02T01:00:00.000Z", readVia: "list" },
+    lastRun: null,
+    edit: null,
     ...overrides,
   };
 }
@@ -505,6 +507,9 @@ describe("the schedule page body", () => {
             runId: "run-1",
             durationMs: null,
             host: null,
+            conversationId: null,
+            agentId: null,
+            queueItemId: null,
           },
         ],
         total: 1,
@@ -537,5 +542,67 @@ describe("the schedule page body", () => {
 
     expect(await screen.findByText("Next run unknown")).toBeDefined();
     expect(screen.queryByText("from the task list")).toBeNull();
+  });
+});
+
+describe("the schedule page body's edit", () => {
+  it("saves one edit, reads the task back with the get it names, and re-reads the list", async () => {
+    const user = userEvent.setup();
+    let reads = 0;
+    const list = vi.fn(async (): Promise<SchedulePageResult<readonly SchedulePageTask[]>> => {
+      reads += 1;
+
+      return { ok: true, value: [makeTask()] };
+    });
+    const get = vi.fn(async (): Promise<SchedulePageResult<SchedulePageTask>> => ({
+      ok: true,
+      value: makeTask({ timezone: "Asia/Tokyo" }),
+    }));
+    const update = vi.fn(async (): Promise<SchedulePageResult<SchedulePageWriteReceipt>> => ({
+      ok: true,
+      value: writeReceipt(),
+    }));
+
+    renderPage({ list, get, update });
+
+    await screen.findByText("morning brief");
+    await user.click(screen.getByRole("button", { name: "Edit: morning brief" }));
+
+    const timezone = screen.getByLabelText("Time zone (IANA)");
+    await user.clear(timezone);
+    await user.type(timezone, "Asia/Tokyo");
+    await user.click(screen.getByRole("button", { name: "Save the changes" }));
+
+    // The card is drawn from the engine's answer, and the list is re-read so the
+    // row after the edit is the engine's state rather than a copy of the patch.
+    expect(await screen.findByText("Saved morning brief.")).toBeDefined();
+    expect(update).toHaveBeenCalledWith({ taskId: "task-1", timezone: "Asia/Tokyo" });
+    expect(get).toHaveBeenCalledWith("task-1");
+    expect(reads).toBe(2);
+  });
+
+  it("draws the engine's refusal and keeps the editor open", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async (): Promise<SchedulePageResult<SchedulePageWriteReceipt>> => ({
+      ok: false,
+      error: {
+        code: "invalid-input",
+        message: "an updated timezone must be an IANA zone name",
+        engineText: null,
+      },
+    }));
+
+    renderPage({ list: listOf([makeTask()]), update });
+
+    await screen.findByText("morning brief");
+    await user.click(screen.getByRole("button", { name: "Edit: morning brief" }));
+
+    const timezone = screen.getByLabelText("Time zone (IANA)");
+    await user.clear(timezone);
+    await user.type(timezone, "Mars/Olympus");
+    await user.click(screen.getByRole("button", { name: "Save the changes" }));
+
+    expect(await screen.findByText("The command could not be sent")).toBeDefined();
+    expect(screen.getByLabelText("Time zone (IANA)")).toBeDefined();
   });
 });

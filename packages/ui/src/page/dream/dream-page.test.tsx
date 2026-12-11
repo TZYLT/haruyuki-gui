@@ -128,6 +128,72 @@ async function mount(
   return view;
 }
 
+describe("opening the newest recorded run", () => {
+  /** One status reading with a finished run, in the engine's own vocabulary. */
+  const FINISHED: DreamStatusView = {
+    enabled: true,
+    running: null,
+    nextEligibleAt: null,
+    lastRun: {
+      runId: "run-7",
+      status: "succeeded",
+      triggerSource: "scheduled",
+      startedAt: 1_790_000_000_000,
+      endedAt: 1_790_000_600_000,
+    },
+  };
+
+  it("draws no entry point when the host injected no open verb", async () => {
+    await mount(harness({ readStatus: vi.fn(async () => ok(FINISHED)) }));
+
+    expect(screen.queryByTestId("dream-open-run")).toBeNull();
+  });
+
+  it("draws no entry point when no run is recorded", async () => {
+    await mount(harness({ openRun: vi.fn() }));
+
+    expect(screen.queryByTestId("dream-open-run")).toBeNull();
+  });
+
+  it("asks the host to open the run the status reported", async () => {
+    const openRun = vi.fn(async () => ok({ state: "opened" as const, readOnly: true }));
+
+    await mount(harness({ readStatus: vi.fn(async () => ok(FINISHED)), openRun }));
+    await userEvent.click(screen.getByTestId("dream-open-run"));
+
+    expect(openRun).toHaveBeenCalledWith({
+      runId: "run-7",
+      status: "succeeded",
+      triggerSource: "scheduled",
+      startedAt: 1_790_000_000_000,
+      endedAt: 1_790_000_600_000,
+    });
+    expect((await screen.findByTestId("dream-run-open-notice")).textContent).toContain("read-only");
+  });
+
+  it("says why no record could be opened", async () => {
+    const openRun = vi.fn(async () => ok({ state: "missing" as const, reason: "no-run" as const }));
+
+    await mount(harness({ readStatus: vi.fn(async () => ok(FINISHED)), openRun }));
+    await userEvent.click(screen.getByTestId("dream-open-run"));
+
+    expect((await screen.findByTestId("dream-run-open-notice")).textContent).toContain(
+      "may have been deleted",
+    );
+  });
+
+  it("reports a failed open through the page's own failure sentence", async () => {
+    const openRun = vi.fn(async () => failed("transport"));
+
+    await mount(harness({ readStatus: vi.fn(async () => ok(FINISHED)), openRun }));
+    await userEvent.click(screen.getByTestId("dream-open-run"));
+
+    expect((await screen.findByTestId("dream-run-open-notice")).textContent).toContain(
+      "could not be opened",
+    );
+  });
+});
+
 describe("readings and empty states", () => {
   it("writes Unknown for each status value it has not read", () => {
     render(
@@ -136,6 +202,9 @@ describe("readings and empty states", () => {
         copy={dreamTranslator()}
         formatInstant={formatInstant}
         onRefresh={() => undefined}
+        canOpenRun={false}
+        runOpen={{ kind: "idle" }}
+        onOpenRun={() => undefined}
       />,
     );
 

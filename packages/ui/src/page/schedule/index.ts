@@ -20,8 +20,29 @@ export type { SchedulePageBodyProps } from "./page-body.js";
 export { ScheduleTaskRow } from "./task-row.js";
 export type { ScheduleTaskRowProps } from "./task-row.js";
 
-export { SCHEDULE_PAGE_COPY, createSchedulePageTranslate, formatSchedulePageCopy } from "./copy.js";
-export type { SchedulePageKey, SchedulePageTranslate, SchedulePageValues } from "./copy.js";
+export {
+  ScheduleEditForm,
+  scheduleEditDraftOf,
+  scheduleEditInputOf,
+  scheduleMinutesOf,
+} from "./edit-form.js";
+export type { ScheduleEditDraft, ScheduleEditFormProps } from "./edit-form.js";
+
+export { scheduleLastRunStateOf } from "./last-run.js";
+
+export {
+  SCHEDULE_PAGE_COPY,
+  createSchedulePageTranslate,
+  formatSchedulePageCopy,
+  schedulePageSentenceOf,
+  schedulePageTranslateOf,
+} from "./copy.js";
+export type {
+  SchedulePageKey,
+  SchedulePageTranslate,
+  SchedulePageTranslateInput,
+  SchedulePageValues,
+} from "./copy.js";
 
 export { SCHEDULE_CSS, SCHEDULE_STYLE_ELEMENT_ID, ensureScheduleStyles } from "./styles.js";
 
@@ -30,8 +51,11 @@ export type {
   SchedulePageCreateAnswer,
   SchedulePageCreateIssue,
   SchedulePageDeleteReceipt,
+  SchedulePageEditView,
   SchedulePageFailure,
   SchedulePageFailureCode,
+  SchedulePageLastRun,
+  SchedulePageLastRunState,
   SchedulePageNextRun,
   SchedulePageOperation,
   SchedulePagePauseReason,
@@ -40,6 +64,8 @@ export type {
   SchedulePageReadback,
   SchedulePageResult,
   SchedulePageRunEntry,
+  SchedulePageRunOpenOutcome,
+  SchedulePageRunOpenRequest,
   SchedulePageRunOutcome,
   SchedulePageRunPage,
   SchedulePageRunQuery,

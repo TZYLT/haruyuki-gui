@@ -95,6 +95,36 @@ export const SEARCH_CSS = `
   min-width: var(--ui-space-0);
 }
 
+/* The two date bounds sit in one row of their own, with the clear control. The
+   row wraps instead of widening, like the query row above it. */
+.hz-search__dates {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--ui-space-3);
+  min-width: var(--ui-space-0);
+}
+
+.hz-search__date {
+  flex: 1 1 var(--ui-space-10);
+}
+
+/* The conditions a reader set, stated back beside an empty or failed answer.
+   Same card as the loss notes: the reader reads them as one aside. */
+.hz-search__conditions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  box-sizing: border-box;
+  min-width: var(--ui-space-0);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
+  background-color: var(--ui-color-surface-2);
+  animation: hz-search-enter var(--ui-motion-duration-2) var(--ui-motion-easing-1) both;
+}
+
 .hz-search__label {
   color: var(--ui-color-neutral-2);
   font-family: var(--ui-font-family-body);

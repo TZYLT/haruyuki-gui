@@ -61,7 +61,8 @@ import type { ReactElement } from "react";
 
 import { Alert, Button, EmptyState, ErrorState, Skeleton, Tag } from "../../components/index.js";
 import { PageSurface } from "../PageSurface.js";
-import type { MemoryCopyKey, MemoryTranslator } from "./copy.js";
+import type { MemoryCopyKey, MemoryTranslator, MemoryVersionCopy } from "./copy.js";
+import { resolveMemoryVersionCopy } from "./copy.js";
 import {
   memoryBlockOf,
   memoryFailureDetail,
@@ -98,6 +99,8 @@ import {
   memoryLifecycleStateOfOutcome,
   useMemoryLifecycle,
 } from "./use-memory-lifecycle.js";
+import { useMemoryVersions, type MemoryVersionController } from "./use-memory-versions.js";
+import { MemoryVersionPanel } from "./version-panel.js";
 
 /** Props of {@link MemoryPage}. */
 export interface MemoryPageProps {
@@ -603,12 +606,17 @@ function fileBody(
  * @param state the history state; `idle` is never passed because the section is
  *   not drawn at all when the host injected no history verb
  * @param actions the injected read verbs, or `undefined`
+ * @param versions the version selection, whose readers decide whether a row is
+ *   an entry point to a version or only a line of the list
+ * @param copy the version panel's sentences, which name a selectable row
  * @param t the injected translator
  * @returns the history section
  */
 function historySection(
   state: MemoryHistoryState,
   actions: MemoryReadActions | undefined,
+  versions: MemoryVersionController,
+  copy: MemoryVersionCopy,
   t: MemoryTranslator,
 ): ReactElement {
   const truncated = state.kind === "ready" || state.kind === "empty" ? state.truncated : false;
@@ -649,18 +657,46 @@ function historySection(
         </p>
       ) : state.kind === "ready" ? (
         <ul className="hz-memory__commits" data-testid="memory-history-list">
-          {state.commits.map((commit) => (
-            <li className="hz-memory__commit" key={commit.sha}>
-              <code className="hz-memory__commit-sha">{memoryShortSha(commit.sha)}</code>
-              <span className="hz-memory__commit-message">{commit.message}</span>
-              <span className="hz-memory__commit-meta">
-                {commit.timestamp}
-                {commit.authorName === null
-                  ? ""
-                  : ` ${t("page.memory.commitBy")} ${commit.authorName}`}
-              </span>
-            </li>
-          ))}
+          {state.commits.map((commit) => {
+            const chosen = versions.selected === commit.sha;
+            const facts = (
+              <>
+                <code className="hz-memory__commit-sha">{memoryShortSha(commit.sha)}</code>
+                <span className="hz-memory__commit-message">{commit.message}</span>
+                <span className="hz-memory__commit-meta">
+                  {commit.timestamp}
+                  {commit.authorName === null
+                    ? ""
+                    : ` ${t("page.memory.commitBy")} ${commit.authorName}`}
+                </span>
+              </>
+            );
+
+            return (
+              <li
+                className="hz-memory__commit"
+                key={commit.sha}
+                data-selected={chosen ? "true" : undefined}
+              >
+                {versions.canSelect ? (
+                  <button
+                    type="button"
+                    className="hz-memory__commit-button"
+                    aria-pressed={chosen}
+                    aria-label={`${copy.historySelect} ${memoryShortSha(commit.sha)}`}
+                    onClick={() => {
+                      versions.select(commit.sha);
+                    }}
+                    data-testid="memory-history-commit"
+                  >
+                    {facts}
+                  </button>
+                ) : (
+                  facts
+                )}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
     </section>
@@ -674,6 +710,8 @@ function historySection(
  * @param history the selected file's history state
  * @param controller the editing controller
  * @param actions the injected read verbs, or `undefined`
+ * @param versions the version selection and its readers
+ * @param copy the version panel's sentences
  * @param t the injected translator
  * @returns the column
  */
@@ -682,6 +720,8 @@ function readerSection(
   history: MemoryHistoryState,
   controller: MemoryActionsController,
   actions: MemoryReadActions | undefined,
+  versions: MemoryVersionController,
+  copy: MemoryVersionCopy,
   t: MemoryTranslator,
 ): ReactElement {
   const heading =
@@ -726,7 +766,10 @@ function readerSection(
       ) : (
         <>
           {fileBody(file.file, controller, t)}
-          {history.kind === "idle" ? null : historySection(history, actions, t)}
+          {history.kind === "idle" ? null : historySection(history, actions, versions, copy, t)}
+          {history.kind === "idle" ? null : (
+            <MemoryVersionPanel controller={versions} t={t} copy={copy} />
+          )}
         </>
       )}
     </section>
@@ -823,6 +866,12 @@ export function MemoryPage({ injection }: MemoryPageProps): ReactElement {
   const block: MemoryBlock = memoryBlockOf(injection.scope, injection.link, injection.readings);
   const graphState = memoryGraphStateOf(injection.readings.list);
   const selectedPath = memoryFileSelectionOf(injection.readings.file);
+  const versionCopy = resolveMemoryVersionCopy(injection.versionCopy);
+  const versions = useMemoryVersions({
+    scope: injection.scope,
+    path: selectedPath,
+    reader: injection.versions,
+  });
   const reloadList = injection.actions?.reloadList;
   const working = controller.busy !== null;
 
@@ -888,6 +937,8 @@ export function MemoryPage({ injection }: MemoryPageProps): ReactElement {
               injection.readings.history,
               controller,
               injection.actions,
+              versions,
+              versionCopy,
               t,
             )}
           </div>

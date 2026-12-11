@@ -43,15 +43,15 @@
  * blank the page with an unhandled rejection.
  */
 
-import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 
 import { Alert, Button, Dialog, EmptyState, ErrorState, Skeleton } from "../../components/index.js";
 import type { AlertTone } from "../../components/index.js";
 import { PageSurface } from "../PageSurface.js";
-import { createSchedulePageTranslate } from "./copy.js";
-import { SCHEDULE_FAILURE_KEYS } from "./copy.js";
-import type { SchedulePageTranslate } from "./copy.js";
+import { SCHEDULE_FAILURE_KEYS, schedulePageTranslateOf } from "./copy.js";
+import type { SchedulePageTranslate, SchedulePageTranslateInput } from "./copy.js";
 import { ScheduleCreateForm } from "./create-form.js";
+import { ScheduleEditForm } from "./edit-form.js";
 import { ScheduleRunHistoryPanel } from "./run-history.js";
 import { ensureScheduleStyles } from "./styles.js";
 import { ScheduleTaskRow } from "./task-row.js";
@@ -66,9 +66,6 @@ import type {
   SchedulePageTriggerOutcome,
   SchedulePageWriteReceipt,
 } from "./types.js";
-
-/** The default translator, so a host that has not wired a catalogue still renders. */
-const DEFAULT_TRANSLATE = createSchedulePageTranslate();
 
 /** What an injected action that threw is reported as: it was never delivered. */
 const THREW: SchedulePageFailure = {
@@ -106,8 +103,14 @@ interface ReadbackOutcome {
 export interface SchedulePageBodyProps {
   /** The injected port: the only way this page reads or changes anything. */
   readonly actions: SchedulePageActions;
-  /** The injected translator; defaults to the page's English catalogue. */
-  readonly t?: SchedulePageTranslate;
+  /**
+   * The injected translator: the shared catalogue's, or one built here.
+   *
+   * A catalogue that does not register this page's keys yet is tolerated: the
+   * page falls back to its own English sentence for a key the catalogue rejects,
+   * so an unmerged key costs a translation, never a blank label.
+   */
+  readonly t?: SchedulePageTranslateInput;
   /** Restrict every read to one agent or conversation. */
   readonly scope?: SchedulePageReadInput;
   /**
@@ -241,12 +244,14 @@ function pruneOutcomes(
  */
 export function SchedulePageBody({
   actions,
-  t = DEFAULT_TRANSLATE,
+  t: injectedT,
   scope,
   autoLoad = true,
   createExample,
 }: SchedulePageBodyProps): ReactElement {
   ensureScheduleStyles();
+
+  const t = useMemo<SchedulePageTranslate>(() => schedulePageTranslateOf(injectedT), [injectedT]);
 
   const [read, setRead] = useState<ReadState>(() =>
     autoLoad ? { state: "loading" } : { state: "initial" },
@@ -258,6 +263,7 @@ export function SchedulePageBody({
   const [notice, setNotice] = useState<Notice | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [historyId, setHistoryId] = useState<string | null>(null);
 
   /**
@@ -602,6 +608,47 @@ export function SchedulePageBody({
     void load();
   };
 
+  /**
+   * Open the edit form for one task.
+   *
+   * The form is drawn from the row the page currently shows; the page does not
+   * read the task again first, because the row is what the reader decided to
+   * change.
+   *
+   * @param task the row that was pressed
+   */
+  const requestEdit = (task: SchedulePageTask): void => {
+    setEditingId(task.id);
+  };
+
+  /**
+   * Apply one saved edit.
+   *
+   * A write receipt cannot answer what the task runs next, so the page reads the
+   * task back with the get the receipt names and then re-reads the whole list:
+   * the row the reader sees afterwards is the engine's answer, and the list is
+   * refreshed even when the read-back failed, because the write was accepted.
+   *
+   * @param task the task that was edited
+   * @param receipt the write the host confirmed
+   */
+  const savedEdit = (task: SchedulePageTask, receipt: SchedulePageWriteReceipt): void => {
+    setEditingId(null);
+    setNotice({
+      tone: "success",
+      text: t("page.schedule.edit.done", { name: task.name }),
+      detail: receipt.warning,
+    });
+
+    void (async (): Promise<void> => {
+      const readback = await readBack(task.id, receipt);
+
+      if (readback.task !== null) adoptTask(readback.task);
+
+      await load();
+    })();
+  };
+
   const historyTask =
     read.state === "ready" && historyId !== null
       ? (read.tasks.find((task) => task.id === historyId) ?? null)
@@ -612,6 +659,11 @@ export function SchedulePageBody({
       ? (read.tasks.find((task) => task.id === confirmId) ?? null)
       : null;
   const confirmingBusy = confirming === null ? null : (busy[confirming.id] ?? null);
+
+  const editingTask =
+    read.state === "ready" && editingId !== null
+      ? (read.tasks.find((task) => task.id === editingId) ?? null)
+      : null;
 
   /**
    * Confirm the open delete.
@@ -771,6 +823,7 @@ export function SchedulePageBody({
                 onPause={pause}
                 onResume={resume}
                 onDelete={requestDelete}
+                onEdit={requestEdit}
                 onRunLog={openRunLog}
               />
             ))}
@@ -823,11 +876,27 @@ export function SchedulePageBody({
           />
         ) : null}
 
+        {editingTask !== null && actions.update !== undefined ? (
+          <ScheduleEditForm
+            key={editingTask.id}
+            t={t}
+            task={editingTask}
+            update={actions.update}
+            onSaved={(receipt) => {
+              savedEdit(editingTask, receipt);
+            }}
+            onCancel={() => {
+              setEditingId(null);
+            }}
+          />
+        ) : null}
+
         {historyTask !== null && actions.runs !== undefined ? (
           <ScheduleRunHistoryPanel
             task={historyTask}
             t={t}
             runs={actions.runs}
+            {...(actions.openRun === undefined ? {} : { openRun: actions.openRun })}
             onClose={() => {
               setHistoryId(null);
             }}

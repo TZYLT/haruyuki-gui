@@ -3,6 +3,11 @@
  *
  * It lists definitions from the registry, grouped by zone, and asks the frame to
  * open one. It does not decide the target group; `openPage` owns that.
+ *
+ * A zone with no registered page gets no heading and no empty list: a group that
+ * can never be filled is an entry point for a page this build does not have, and
+ * the picker is also rendered inside the dock's empty state where a stray
+ * "Side rail" section would be the first thing a new user sees.
  */
 
 import type { ReactElement } from "react";
@@ -44,7 +49,7 @@ export function PagePicker({ onOpen }: { readonly onOpen: () => void }): ReactEl
     <div className="hz-picker" role="dialog" aria-label={t("page.frame.picker.title")}>
       <h2 className="hz-picker__title">{t("page.frame.picker.title")}</h2>
       {group(t("page.frame.picker.main"), main)}
-      {group(t("page.frame.picker.side"), side)}
+      {side.length === 0 ? null : group(t("page.frame.picker.side"), side)}
     </div>
   );
 }

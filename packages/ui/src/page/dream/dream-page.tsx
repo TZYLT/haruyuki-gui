@@ -58,10 +58,13 @@ import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { Button, Input, Skeleton, Switch } from "../../components/index.js";
 import { PageSurface } from "../PageSurface.js";
 import {
+  type DreamFailureView,
   type DreamInstantFormatter,
   type DreamOutcome,
   type DreamPageProps,
   type DreamReading,
+  type DreamRunOpenRequest,
+  type DreamRunOpenView,
   type DreamSettingsView,
   type DreamStatusView,
 } from "./contract.js";
@@ -111,12 +114,69 @@ import { ensureDreamStyles } from "./styles.js";
 /* Status                                                                    */
 /* ------------------------------------------------------------------------- */
 
+/** What the page currently knows about the "open that run" request. */
+export type RunOpenState =
+  | { readonly kind: "idle" }
+  | { readonly kind: "opening" }
+  | { readonly kind: "opened"; readonly readOnly: boolean }
+  | { readonly kind: "missing"; readonly reason: "no-record" | "no-run" | "read-failed" }
+  | { readonly kind: "failed"; readonly failure: DreamFailureView };
+
 /** Props of {@link DreamStatusSection}. */
 export interface DreamStatusSectionProps {
   readonly reading: DreamReading<DreamStatusView>;
   readonly copy: DreamTranslate;
   readonly formatInstant: DreamInstantFormatter;
   readonly onRefresh: () => void;
+  /** Whether the host can open a recorded run's transcript. */
+  readonly canOpenRun: boolean;
+  /** What the last open request produced. */
+  readonly runOpen: RunOpenState;
+  /** Ask the host to open the newest recorded run's transcript. */
+  readonly onOpenRun: () => void;
+}
+
+/**
+ * Draw the outcome of one "open that run" request.
+ *
+ * "Opened" is the host's answer that the transcript is now in front of the
+ * reader; the page cannot draw that transcript itself. "Missing" is a fact about
+ * the engine, and the reason is drawn as the engine's records support it.
+ *
+ * @param runOpen the request state
+ * @param copy the translator
+ * @returns the notice, or `null` when there is nothing to say
+ */
+function runOpenNotice(runOpen: RunOpenState, copy: DreamTranslate): ReactElement | null {
+  if (runOpen.kind === "opened") {
+    return (
+      <Notice tone="success" title={copy("status.openedRun")} testId="dream-run-open-notice" />
+    );
+  }
+
+  if (runOpen.kind === "missing") {
+    return (
+      <Notice
+        tone="warning"
+        title={copy("status.openMissing")}
+        detail={[runOpen.reason]}
+        testId="dream-run-open-notice"
+      />
+    );
+  }
+
+  if (runOpen.kind === "failed") {
+    return (
+      <Notice
+        tone="danger"
+        title={copy("status.openFailed")}
+        detail={failureLines(copy, runOpen.failure)}
+        testId="dream-run-open-notice"
+      />
+    );
+  }
+
+  return null;
 }
 
 /**
@@ -127,7 +187,10 @@ export interface DreamStatusSectionProps {
  * live run adds its own figures beside it; a known-but-absent run says so with a
  * sentence, because silence would be indistinguishable from an unread value.
  *
- * @param props the reading, wording and refresh verb
+ * "Open that run" appears only when a recorded run exists and the host injected a
+ * verb for it: an entry point that would do nothing is not an entry point.
+ *
+ * @param props the reading, wording, refresh verb and the open-run verb
  * @returns the section
  */
 export function DreamStatusSection({
@@ -135,6 +198,9 @@ export function DreamStatusSection({
   copy,
   formatInstant,
   onRefresh,
+  canOpenRun,
+  runOpen,
+  onOpenRun,
 }: DreamStatusSectionProps): ReactElement {
   const headingId = useId();
   const value = reading.kind === "ready" ? reading.value : null;
@@ -213,7 +279,21 @@ export function DreamStatusSection({
         >
           {copy("status.refresh")}
         </Button>
+        {canOpenRun ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={runOpen.kind === "opening"}
+            disabled={runOpen.kind === "opening"}
+            onClick={onOpenRun}
+            data-testid="dream-open-run"
+          >
+            {runOpen.kind === "opening" ? copy("status.opening") : copy("status.openRun")}
+          </Button>
+        ) : null}
       </div>
+
+      {runOpenNotice(runOpen, copy)}
     </section>
   );
 }
@@ -407,6 +487,9 @@ export function DreamPage({
   // started under and drops its answer when it no longer matches.
   const generation = useRef(0);
   const [seenScopeKey, setSeenScopeKey] = useState(scopeKey);
+  // A transient request, not a reading: it answers "what did opening that run
+  // do", and belongs to the scope that asked. A scope change forgets it.
+  const [runOpen, setRunOpen] = useState<RunOpenState>({ kind: "idle" });
 
   if (seenScopeKey !== scopeKey) {
     setSeenScopeKey(scopeKey);
@@ -414,6 +497,53 @@ export function DreamPage({
     // During render, before paint: one scope's draft, notices and queue must never
     // be drawn under another's heading, not even for one frame.
     setState(initialDreamPageState());
+    setRunOpen({ kind: "idle" });
+  }
+
+  /**
+   * Ask the host to open the newest recorded run's transcript.
+   *
+   * The request names the run the status reading reported; the host resolves the
+   * record and navigates, because only it can reach the hidden records and the
+   * transcript surface. An answer that arrives after the scope changed is
+   * dropped, like every other answer on this page.
+   */
+  function openNewestRun(): void {
+    const open = actions.openRun;
+    const last =
+      stateRef.current.status.kind === "ready" ? stateRef.current.status.value.lastRun : null;
+
+    if (open === undefined || last === null) return;
+
+    const request: DreamRunOpenRequest = {
+      runId: last.runId,
+      status: last.status,
+      triggerSource: last.triggerSource,
+      startedAt: last.startedAt,
+      endedAt: last.endedAt,
+    };
+    const at = generation.current;
+
+    setRunOpen({ kind: "opening" });
+
+    const settleOpen = (outcome: DreamOutcome<DreamRunOpenView>): void => {
+      if (generation.current !== at) return;
+
+      setRunOpen(
+        outcome.ok
+          ? outcome.value.state === "opened"
+            ? { kind: "opened", readOnly: outcome.value.readOnly }
+            : { kind: "missing", reason: outcome.value.reason }
+          : { kind: "failed", failure: outcome.failure },
+      );
+    };
+
+    void open(request).then(settleOpen, () => {
+      settleOpen({
+        ok: false,
+        failure: { kind: "transport", message: copy("status.openFailed"), engineText: null },
+      });
+    });
   }
 
   /**
@@ -526,6 +656,8 @@ export function DreamPage({
   const clearable =
     actions.clearNotes !== undefined &&
     (state.clearingNotes || (state.notes.kind === "ready" && state.notes.value.length > 0));
+  const lastRun = state.status.kind === "ready" ? state.status.value.lastRun : null;
+  const canOpenRun = actions.openRun !== undefined && lastRun !== null;
 
   return (
     <PageSurface title={copy("title")} scroll="surface">
@@ -535,6 +667,9 @@ export function DreamPage({
           copy={copy}
           formatInstant={format}
           onRefresh={() => apply(dreamRefreshStatus(stateRef.current))}
+          canOpenRun={canOpenRun}
+          runOpen={runOpen}
+          onOpenRun={openNewestRun}
         />
 
         <DreamSettingsSection

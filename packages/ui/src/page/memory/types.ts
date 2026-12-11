@@ -42,24 +42,19 @@
  * to re-read; it never derives "the file changed" from the ack.
  */
 
-import type { MemoryTranslator } from "./copy.js";
+import type { MemoryFailure, MemoryFailureKind, MemoryScope } from "./contract.js";
+import type { MemoryTranslator, MemoryVersionCopyOverrides } from "./copy.js";
 import type { MemoryLifecycleActions, MemoryLifecycleFacts } from "./lifecycle.js";
+import type { MemoryVersionReader } from "./versions.js";
 
 /**
- * The home, agent and connection one reading belongs to.
+ * The shared primitives, re-exported where a host already imports them.
  *
- * `generation` is the host's connection generation, bumped on every reconnect.
- * A reconnect keeps the same home and agent, so neither identifier can tell an
- * old answer from a new one; the generation is what does.
+ * They are declared in `contract.ts`, which does not import this module; the
+ * version readers depend on them without depending on the injection, which is
+ * what keeps the two apart in the import graph.
  */
-export interface MemoryScope {
-  /** The home directory the memory folder lives under. */
-  readonly homeId: string;
-  /** The agent whose memory folder is read; `""` when no agent is selected. */
-  readonly agentId: string;
-  /** The host's connection generation. */
-  readonly generation: number;
-}
+export type { MemoryFailure, MemoryFailureKind, MemoryScope } from "./contract.js";
 
 /**
  * Whether the page may read at all.
@@ -72,25 +67,6 @@ export interface MemoryScope {
 export type MemoryLink =
   | { readonly status: "connected" }
   | { readonly status: "disconnected"; readonly reason: string | null };
-
-/**
- * Why a read or a request failed.
- *
- * A closed set, not a free string: the page branches its heading on the kind,
- * and a host that had to invent a kind would be writing copy. `message` carries
- * the engine's own text unchanged -- the page relays it rather than replacing
- * it -- and is `""` when the engine named no reason.
- */
-export type MemoryFailureKind =
-  "permission-denied" | "not-found" | "unsupported" | "transport" | "scope-mismatch" | "engine";
-
-/** One failed read or refused request, with the engine's sentence kept intact. */
-export interface MemoryFailure {
-  /** A stable classification the host assigned; the page branches on it. */
-  readonly kind: MemoryFailureKind;
-  /** The engine's text, or `""` when it named none. */
-  readonly message: string;
-}
 
 /**
  * One row of `memory.list`.
@@ -418,4 +394,18 @@ export interface MemoryPageInjection {
   readonly lifecycle?: MemoryLifecycleActions;
   /** What the host last learned about the store, or `null` before any read. */
   readonly lifecycleFacts?: MemoryLifecycleFacts | null;
+  /**
+   * The two capability readers behind a selectable history row.
+   *
+   * Absent means the page draws the history as a plain list and opens no
+   * version: a row that offered a selection would promise two reads this shell
+   * cannot make. Present means the rows become the entry point to the version
+   * panel, and the page owns the one selection it draws.
+   */
+  readonly versions?: MemoryVersionReader;
+  /**
+   * Sentences the version panel draws that the shared catalogue does not carry
+   * yet, if the host resolved them. Absent means the module's English defaults.
+   */
+  readonly versionCopy?: MemoryVersionCopyOverrides;
 }

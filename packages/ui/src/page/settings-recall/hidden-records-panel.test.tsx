@@ -13,7 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { HiddenRecordsPanel } from "./hidden-records-panel.js";
-import { HIDDEN_SCOPE_MISMATCH } from "./hidden-records-state.js";
+import { HIDDEN_PAGE_STALLED, HIDDEN_SCOPE_MISMATCH } from "./hidden-records-state.js";
 import type { HiddenRecordsController } from "./use-hidden-records.js";
 import { hiddenRecord, hiddenSummary } from "./test-fixtures.js";
 
@@ -30,9 +30,16 @@ function controller(overrides: Partial<HiddenRecordsController> = {}): HiddenRec
     selectedId: null,
     listBusy: false,
     readBusy: false,
+    nextCursor: null,
+    loadingMore: false,
+    loadMoreFailure: null,
+    originFilter: "all",
+    target: { kind: "none" },
     refresh: vi.fn(),
     select: vi.fn(),
     retryTranscript: vi.fn(),
+    loadMore: vi.fn(),
+    setOriginFilter: vi.fn(),
     ...overrides,
   };
 }
@@ -193,5 +200,106 @@ describe("hidden records panel", () => {
     draw("agent-a", controller(), { "page.hidden.title": "Archived records" });
 
     expect(screen.getByRole("heading", { name: "Archived records" })).toBeTruthy();
+  });
+});
+
+describe("provenance and paging", () => {
+  it("draws each record's origin, run and status", () => {
+    draw(
+      "agent-a",
+      controller({
+        list: {
+          kind: "ready",
+          conversations: [
+            hiddenSummary({
+              id: "conv-reflect",
+              origin: "reflection",
+              runId: "run-reflection-1",
+              runStatus: "timeout",
+            }),
+          ],
+        },
+      }),
+    );
+
+    expect(screen.getByTestId("hidden-record-origin").textContent).toBe("Reflection");
+    expect(screen.getByTestId("hidden-record-run").textContent).toContain("run-reflection-1");
+    expect(screen.getByText("Timed out")).toBeTruthy();
+  });
+
+  it("shows only the origin group the filter names", () => {
+    const conversations = [
+      hiddenSummary({ id: "conv-dream", origin: "dream" }),
+      hiddenSummary({ id: "conv-reflect", origin: "reflection" }),
+    ];
+
+    draw(
+      "agent-a",
+      controller({ list: { kind: "ready", conversations }, originFilter: "reflection" }),
+    );
+
+    const drawn = screen.getAllByTestId("hidden-record-item");
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]?.getAttribute("data-conversation-id")).toBe("conv-reflect");
+  });
+
+  it("passes the chosen filter to the controller", async () => {
+    const setOriginFilter = vi.fn();
+
+    draw(
+      "agent-a",
+      controller({
+        list: { kind: "ready", conversations: [hiddenSummary({ origin: "reflection" })] },
+        setOriginFilter,
+      }),
+    );
+
+    await userEvent.click(screen.getByTestId("hidden-filter-reflection"));
+
+    expect(setOriginFilter).toHaveBeenCalledWith("reflection");
+  });
+
+  it("asks the controller for another page when the list reported a cursor", async () => {
+    const loadMore = vi.fn();
+
+    draw(
+      "agent-a",
+      controller({
+        list: { kind: "ready", conversations: [hiddenSummary()] },
+        nextCursor: "cursor-1",
+        loadMore,
+      }),
+    );
+    await userEvent.click(screen.getByTestId("hidden-load-more"));
+
+    expect(loadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws no paging control when the list ended", () => {
+    draw("agent-a", controller({ list: { kind: "ready", conversations: [hiddenSummary()] } }));
+
+    expect(screen.queryByTestId("hidden-load-more")).toBeNull();
+  });
+
+  it("says why the list could not grow when the host returned the same page", () => {
+    draw(
+      "agent-a",
+      controller({
+        list: { kind: "ready", conversations: [hiddenSummary()] },
+        loadMoreFailure: { code: HIDDEN_PAGE_STALLED, message: "" },
+      }),
+    );
+
+    expect(screen.getByTestId("hidden-load-more-error").textContent).toContain(
+      "returned no further records",
+    );
+  });
+
+  it("says which identifier failed to match a requested record", () => {
+    draw("agent-a", controller({ target: { kind: "missing", miss: "no-run" } }));
+
+    expect(screen.getByTestId("hidden-target-missing").textContent).toContain(
+      "No hidden record matches that run",
+    );
   });
 });

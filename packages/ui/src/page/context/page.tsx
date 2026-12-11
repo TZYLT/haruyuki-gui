@@ -11,7 +11,7 @@
  * be a second number derived from one the engine may revise, and the page does
  * not print arithmetic that the host did not supply.
  *
- * ## The four sections
+ * ## The sections
  *
  * 1. share -- the engine's figure, the ceiling and the percentage. The strip and
  *    the three figures it measures are one primary group, and the qualifiers --
@@ -23,16 +23,23 @@
  * 3. usage -- the aggregate the engine's usage receipt reported, the four billed
  *    buckets it is the sum of, and the engine's own cost estimate when it priced
  *    the reading;
- * 4. compaction -- one entry that opens the delivered panel.
+ * 4. quota -- the ChatGPT plan usage the account reported: named windows, the
+ *    credits beside them and the spend limit, or the state that explains why
+ *    there is no figure to draw;
+ * 5. pending -- what this conversation has registered but not applied, stated
+ *    apart from the token figures because it is a different question;
+ * 6. compaction -- one entry that opens the delivered panel.
  *
  * The body draws no page title. A native tab -- a dock panel, an editor tab --
  * already names the page it holds, so a heading here would print the same words
  * twice and leave a screen-reader user with two page titles.
  *
- * The last two sections are injected wholesale. This page reads no engine call,
- * opens no socket and starts no compaction: a page that decided to read would be
- * a second subscription to keep in step with the host's, and a page that started
- * a compaction would be a second implementation of a panel that already exists.
+ * The last three sections are injected wholesale, and each carries its own
+ * `hidden` arm: the page draws no section for a route its host does not have.
+ * This page reads no engine call, opens no socket and starts no compaction: a
+ * page that decided to read would be a second subscription to keep in step with
+ * the host's, and a page that started a compaction would be a second
+ * implementation of a panel that already exists.
  *
  * ## The honest rules, and why they live here
  *
@@ -116,8 +123,14 @@ import {
   type UsageState,
 } from "./contract.js";
 import { Figure, percentText, tokensText } from "./figure.js";
+import { MemfsSection } from "./memfs-section.js";
+import { CONTEXT_MEMFS_HIDDEN, type ContextMemfsState } from "./memfs.js";
 import { PartsSection } from "./parts-section.js";
+import { PendingSection } from "./pending-section.js";
+import { CONTEXT_PENDING_HIDDEN, type ContextPendingState } from "./pending.js";
 import { useContextPageInjection } from "./provider.js";
+import { QuotaSection } from "./quota-section.js";
+import { CONTEXT_QUOTA_HIDDEN, type ContextQuotaState } from "./quota.js";
 import { ensureContextPageStyles } from "./styles.js";
 import { landingRequest, UsageSection, type UsageLanding } from "./usage-section.js";
 
@@ -322,6 +335,9 @@ function LoadingBody(): ReactElement {
  * @param retry the host's re-read, when it has one
  * @param landing where the request asked the page to land
  * @param usage the cost section's state
+ * @param quota the plan quota section's state
+ * @param pending the pending-changes section's state
+ * @param memfs the memory-statistics section's state
  * @param conversation whether the tab names a conversation
  * @returns the body of the page
  */
@@ -330,13 +346,26 @@ function readingBody(
   retry: (() => void) | undefined,
   landing: UsageLanding,
   usage: UsageState,
+  quota: ContextQuotaState,
+  pending: ContextPendingState,
+  memfs: ContextMemfsState,
   conversation: ContextConversation | undefined,
 ): ReactElement {
   switch (reading.status) {
     case "loading":
       return <LoadingBody />;
     case "empty":
-      return <EmptyBody usage={usage} landing={landing} conversation={conversation} />;
+      return (
+        <EmptyBody
+          usage={usage}
+          quota={quota}
+          pending={pending}
+          memfs={memfs}
+          landing={landing}
+          conversation={conversation}
+          {...(retry === undefined ? {} : { retry })}
+        />
+      );
     case "error":
       return (
         <ErrorBody detail={reading.detail} {...(retry === undefined ? {} : { onRetry: retry })} />
@@ -350,7 +379,15 @@ function readingBody(
       // still got nothing is a surface that cannot read this, which is the arm
       // that must not claim a conversation.
       return conversation === "none" ? (
-        <EmptyBody usage={usage} landing={landing} conversation={conversation} />
+        <EmptyBody
+          usage={usage}
+          quota={quota}
+          pending={pending}
+          memfs={memfs}
+          landing={landing}
+          conversation={conversation}
+          {...(retry === undefined ? {} : { retry })}
+        />
       ) : (
         <UnavailableBody />
       );
@@ -370,21 +407,34 @@ function readingBody(
  * exists: the cost section is scoped to the agent, not to a conversation, so it
  * is drawn on its own and the sentence says so.
  *
- * The cost is the one figure this page holds without a conversation, and it is
- * drawn only when the host supplied it: `hidden` draws nothing, which is the
- * treatment for a host whose capability is not ready.
+ * The cost and the plan quota are the figures this page holds without a
+ * conversation - both are the agent's, not a conversation's - so they are drawn
+ * only in the conversation-less arm. The pending report is the opposite case: it
+ * is about one conversation, so it is drawn here whatever the arm, and a host
+ * with no conversation to ask about supplies its `hidden` state.
  *
- * @param props the cost section's state and where the request asked to land
+ * Every section is drawn only when the host supplied more than its `hidden`
+ * arm, which is the treatment for a host whose capability is not ready.
+ *
+ * @param props the sections' states and where the request asked to land
  * @returns the empty state
  */
 function EmptyBody({
   usage,
+  quota,
+  pending,
+  memfs,
   landing,
   conversation,
+  retry,
 }: {
   readonly usage: UsageState;
+  readonly quota: ContextQuotaState;
+  readonly pending: ContextPendingState;
+  readonly memfs: ContextMemfsState;
   readonly landing: UsageLanding;
   readonly conversation: ContextConversation | undefined;
+  readonly retry?: () => void;
 }): ReactElement {
   const t = useT();
   // The cost-only arm is the one with no conversation to report on. A tab that is
@@ -411,6 +461,11 @@ function EmptyBody({
       {costOnly && usage.status !== "hidden" ? (
         <UsageSection usage={usage} landing={landing} />
       ) : null}
+      {costOnly ? (
+        <QuotaSection quota={quota} {...(retry === undefined ? {} : { onRetry: retry })} />
+      ) : null}
+      {costOnly ? <MemfsSection memfs={memfs} /> : null}
+      <PendingSection pending={pending} />
     </div>
   );
 }
@@ -467,7 +522,7 @@ function UnavailableBody(): ReactElement {
 }
 
 /**
- * The four sections for a view that has figures.
+ * The sections for a view that has figures.
  *
  * @param props the view and where the request asked to land
  * @returns the page body
@@ -480,7 +535,7 @@ function ReadyBody({
   readonly landing: UsageLanding;
 }): ReactElement {
   const injection = useContextPageInjection();
-  const { usage, compaction, retry } = injection;
+  const { usage, quota, pending, memfs, compaction, retry } = injection;
 
   return (
     <div className="hz-context">
@@ -491,6 +546,12 @@ function ReadyBody({
         landing={landing}
         {...(retry === undefined ? {} : { onRetry: retry })}
       />
+      <QuotaSection
+        quota={quota ?? CONTEXT_QUOTA_HIDDEN}
+        {...(retry === undefined ? {} : { onRetry: retry })}
+      />
+      <PendingSection pending={pending ?? CONTEXT_PENDING_HIDDEN} />
+      <MemfsSection memfs={memfs ?? CONTEXT_MEMFS_HIDDEN} />
       {compaction === null ? null : <CompactionSection entry={compaction} />}
     </div>
   );
@@ -526,6 +587,12 @@ export function ContextPage({
     focus: params.section === "usage" && visible,
     request: landingRequest(params),
   };
+  // An absent section state is that section's own `hidden` arm, so a host that has
+  // not wired a route draws nothing there instead of drawing a reading it never
+  // received.
+  const quota = injection.quota ?? CONTEXT_QUOTA_HIDDEN;
+  const pending = injection.pending ?? CONTEXT_PENDING_HIDDEN;
+  const memfs = injection.memfs ?? CONTEXT_MEMFS_HIDDEN;
 
   return (
     <PageSurface scroll="surface">
@@ -534,6 +601,9 @@ export function ContextPage({
         injection.retry,
         landing,
         injection.usage,
+        quota,
+        pending,
+        memfs,
         injection.conversation,
       )}
     </PageSurface>

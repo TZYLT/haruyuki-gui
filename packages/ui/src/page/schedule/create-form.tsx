@@ -189,6 +189,7 @@ export function ScheduleCreateForm({
     >
       <div className="hz-schedule__create">
         <p className="hz-schedule__notice">{t("page.schedule.create.body")}</p>
+        <p className="hz-schedule__notice">{t("page.schedule.unattended.note")}</p>
 
         <label className="hz-schedule__createLabel" htmlFor="hz-schedule-create-line">
           {t("page.schedule.create.label")}
