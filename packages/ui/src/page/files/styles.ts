@@ -156,7 +156,7 @@ export const FILES_CSS = `
 .hz-files-notice-body {
   margin: 0;
   font-size: var(--ui-font-size-1);
-  line-height: var(--ui-font-line);
+  line-height: var(--ui-font-lineHeight-2);
 }
 
 .hz-files-retry {
