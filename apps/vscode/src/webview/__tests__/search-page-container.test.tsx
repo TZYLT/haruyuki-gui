@@ -28,7 +28,7 @@
  * the real channel installs the same page handle the editor provides.
  */
 
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -179,6 +179,45 @@ describe("a submitted search", () => {
     expect(screen.getByText(t("page.search.searching", { query: "two needles" }))).toBeDefined();
   });
 
+  it("posts the date bounds the reader stated, and omits the ones it did not", async () => {
+    const user = userEvent.setup();
+    const both = recordingPort();
+
+    const first = render(<SearchPageContainer t={t} port={both.port} />);
+
+    // The date labels come from the surface's own defaults until the catalogue
+    // declares those keys, so this test names the sentence the body draws.
+    fireEvent.change(screen.getByLabelText("From date"), {
+      target: { value: "2026-01-01" },
+    });
+    fireEvent.change(screen.getByLabelText("To date"), {
+      target: { value: "2026-01-31" },
+    });
+    await submit(user, "needle");
+
+    expect(both.posted[0]).toEqual({
+      kind: "search.page.request",
+      requestId: expect.any(String),
+      query: "needle",
+      allAgents: false,
+      startDate: "2026-01-01",
+      endDate: "2026-01-31",
+    });
+
+    first.unmount();
+
+    const oneEnded = recordingPort();
+
+    render(<SearchPageContainer t={t} port={oneEnded.port} />);
+    fireEvent.change(screen.getByLabelText("From date"), {
+      target: { value: "2026-02-01" },
+    });
+    await submit(user, "needle");
+
+    expect(oneEnded.posted[0]).toMatchObject({ startDate: "2026-02-01" });
+    expect(oneEnded.posted[0]).not.toHaveProperty("endDate");
+  });
+
   it("draws the reading the host sends, including the host's loss counts", async () => {
     const user = userEvent.setup();
     const channel = recordingPort();
@@ -294,6 +333,9 @@ describe("a search that produced no reading", () => {
     const channel = recordingPort();
 
     render(<SearchPageContainer t={t} port={channel.port} />);
+    fireEvent.change(screen.getByLabelText("From date"), {
+      target: { value: "2026-01-01" },
+    });
     await submit(user, "needle");
 
     act(() => {
@@ -308,11 +350,14 @@ describe("a search that produced no reading", () => {
     await user.click(screen.getByRole("button", { name: t("page.error.retry") }));
 
     expect(channel.posted).toHaveLength(2);
+    // The retry repeats the whole request, the date bound included.
     expect(channel.posted[1]).toMatchObject({
       kind: "search.page.request",
       query: "needle",
       allAgents: false,
+      startDate: "2026-01-01",
     });
+    expect(channel.posted[1]).not.toHaveProperty("endDate");
     expect(channel.posted[1]?.requestId).not.toBe(channel.posted[0]?.requestId);
     expect(screen.getByText(t("page.search.searching", { query: "needle" }))).toBeDefined();
   });

@@ -18,6 +18,7 @@
  */
 
 import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider } from "@haruyuki/ui";
@@ -285,5 +286,119 @@ describe("the schedule page in a panel document", () => {
     expect(await screen.findByText("Conv two task")).toBeTruthy();
     expect(screen.queryByText("The scheduled tasks could not be read")).toBeNull();
     expect(first?.requestId).toBe(listId);
+  });
+});
+
+describe("the schedule page's last run and edit directions", () => {
+  it("draws the last result the row carried, with the engine's own reason", async () => {
+    const { record, listId } = await mount();
+
+    act(() => {
+      record.deliver(
+        answered(listId, [
+          taskRow({
+            lastRun: {
+              at: "2026-01-03T09:00:00.000Z",
+              outcome: "failed",
+              legacyOutcome: null,
+              reason: null,
+              error: "the runtime was not available",
+              failedCount: 2,
+            },
+          }),
+        ]),
+      );
+    });
+
+    expect(await screen.findByText("Last run failed")).toBeTruthy();
+    expect(screen.getByText("the runtime was not available")).toBeTruthy();
+    expect(screen.getByText("at 2026-01-03T09:00:00.000Z")).toBeTruthy();
+    // Every row says the same fact about an unattended run, so the rule is not a
+    // warning about this task alone.
+    expect(
+      screen.getByText("Scheduled runs are unattended: a tool that needs approval is refused."),
+    ).toBeTruthy();
+  });
+
+  it("sends one edit as a partial update, then reads the task and the list back", async () => {
+    const user = userEvent.setup();
+    const { record, listId } = await mount();
+
+    act(() => {
+      record.deliver(
+        answered(listId, [
+          taskRow({
+            edit: {
+              description: "",
+              conversationId: "conv-1",
+              recurring: true,
+              prompt: "summarise the day",
+              payload: null,
+              catchUp: null,
+              timeoutMinutes: null,
+              waitMinutes: null,
+            },
+          }),
+        ]),
+      );
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Edit: Morning digest" }));
+
+    const timezone = screen.getByLabelText("Time zone (IANA)");
+    await user.clear(timezone);
+    await user.type(timezone, "Asia/Tokyo");
+    await user.click(screen.getByRole("button", { name: "Save the changes" }));
+
+    const update = await vi.waitFor(() => {
+      const sent = requests(record).find((message) => message.action === "update");
+
+      if (sent === undefined) throw new Error("the edit was not sent");
+
+      return sent;
+    });
+
+    // Only the field the reader changed travels; the engine keeps the rest.
+    expect(update).toMatchObject({
+      action: "update",
+      input: { taskId: "task-1", timezone: "Asia/Tokyo" },
+    });
+
+    act(() => {
+      record.deliver(
+        answered(update.requestId, {
+          task: null,
+          warning: null,
+          readback: { action: "get", taskId: "task-1" },
+        }),
+      );
+    });
+
+    const get = await vi.waitFor(() => {
+      const sent = requests(record).find((message) => message.action === "get");
+
+      if (sent === undefined) throw new Error("the edited task was not read back");
+
+      return sent;
+    });
+
+    act(() => {
+      record.deliver(answered(get.requestId, taskRow({ timezone: "Asia/Tokyo" })));
+    });
+
+    const reread = await vi.waitFor(() => {
+      const second = requests(record).filter((message) => message.action === "list")[1];
+
+      if (second === undefined) throw new Error("the list was not read again");
+
+      return second;
+    });
+
+    act(() => {
+      record.deliver(answered(reread.requestId, [taskRow({ timezone: "Asia/Tokyo" })]));
+    });
+
+    expect(await screen.findByText("Saved Morning digest.")).toBeTruthy();
+    expect(await screen.findByText("Asia/Tokyo")).toBeTruthy();
   });
 });

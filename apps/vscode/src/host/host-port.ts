@@ -91,16 +91,21 @@ const ENGINE_ARGV_PREFIX: readonly string[] = [
  *
  * A capability is reported `true` only where this shell actually implements it.
  * The rule the requirement states is that a missing capability hides its entry
- * point, so a `true` here is a promise that the action exists: claiming
- * notifications would render an entry that does nothing, and claiming a file
- * picker would offer one that only knows how to pick directories.
+ * point, so a `true` here is a promise that the action exists: the notification
+ * flag is backed by `./notifications.ts`, which raises an editor message with a
+ * direct action, while a file picker would offer one that only knows how to pick
+ * directories.
  */
 export type VSCodeHostCapabilities = {
   /**
-   * No OS notification: the user ruled that failures are reported in the panel
-   * and the status bar, never as a system popup.
+   * Native editor messages with a direct action.
+   *
+   * The implementation is the host notification service (`./notifications.ts`),
+   * not a port-level `notify` member: this shell's core pipe carries no message
+   * for that call, and every notice this shell raises exists to offer a command a
+   * click can run.
    */
-  readonly canNotify: false;
+  readonly canNotify: boolean;
   /** A panel cannot be popped into its own OS window; that is desktop only. */
   readonly canPopout: false;
   /** A floating/pinned window is a desktop window operation. */
@@ -129,7 +134,7 @@ export type VSCodeHostCapabilities = {
  * silently change what another was told.
  */
 export const VSCODE_HOST_CAPABILITIES: VSCodeHostCapabilities = Object.freeze({
-  canNotify: false,
+  canNotify: true,
   canPopout: false,
   canFloat: false,
   canOpenExternal: false,

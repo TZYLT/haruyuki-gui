@@ -21,6 +21,16 @@ import {
   maintenanceRecompileQuestion,
   maintenanceStopQuestion,
 } from "./maintenance-command-wiring.js";
+import {
+  createHomeTakeoverFlow,
+  type HomeTakeoverChoice,
+  type HomeTakeoverConfirmation,
+  type HomeTakeoverEvent,
+  type HomeTakeoverFlow,
+  type HomeTakeoverPrompt,
+  type HomeTakeoverTranslate,
+  type StaleRecoveryNotice,
+} from "./takeover-home.js";
 
 /**
  * Ask the reader to confirm one agent write in a modal dialog.
@@ -113,4 +123,92 @@ export async function pickAgentPreset(
   });
 
   return picked?.preset;
+}
+
+/**
+ * Ask what to do about a home another window holds.
+ *
+ * The facts and the consequence are in the prompt the takeover module built, so
+ * this function only shows them and reads the answer back. A claim no process may
+ * be stopped for does not offer the takeover button at all: a disabled button is
+ * not a thing a modal warning can show, so withholding the answer is how the
+ * refusal is expressed there, and the reason is already in the detail text.
+ *
+ * Dismissing the modal is a cancel: nothing is sent and nothing is stopped.
+ *
+ * @param prompt the conflict question and its resolved labels
+ * @returns the answer, mapped to the takeover vocabulary
+ */
+export async function askHomeTakeover(prompt: HomeTakeoverPrompt): Promise<HomeTakeoverChoice> {
+  const items = prompt.takeOverEnabled
+    ? [prompt.buttons.takeOver, prompt.buttons.choose, prompt.buttons.cancel]
+    : [prompt.buttons.choose, prompt.buttons.cancel];
+
+  const answer = await vscode.window.showWarningMessage(
+    prompt.title,
+    { modal: true, detail: prompt.detail },
+    ...items,
+  );
+
+  if (prompt.takeOverEnabled && answer === prompt.buttons.takeOver) return "take-over";
+  if (answer === prompt.buttons.choose) return "choose-directory";
+
+  return "cancel";
+}
+
+/**
+ * Ask a second time before one engine is stopped.
+ *
+ * The takeover module asks this only after the conflict question was answered
+ * with "take over", and the question names the process about to be stopped. Only
+ * the accept label answers `true`; dismissing the modal is a cancel.
+ *
+ * @param confirmation the process and the consequence
+ * @returns whether the reader confirmed
+ */
+export async function confirmHomeTakeover(
+  confirmation: HomeTakeoverConfirmation,
+): Promise<boolean> {
+  const answer = await vscode.window.showWarningMessage(
+    confirmation.title,
+    { modal: true, detail: confirmation.detail },
+    confirmation.accept,
+    confirmation.cancel,
+  );
+
+  return answer === confirmation.accept;
+}
+
+/** What the takeover flow needs from the entry that owns the surfaces. */
+export interface EditorHomeTakeoverOptions {
+  /** Show one stale-recovery notice. */
+  readonly notify: (notice: StaleRecoveryNotice) => void;
+  /** Restart the engine after the home is free. */
+  readonly afterTakeOver: (event: HomeTakeoverEvent) => void | Promise<void>;
+  /** Structured diagnostics; never user-facing. */
+  readonly log?: (code: string, detail?: Record<string, unknown>) => void;
+  /** Resolved copy; absent means the module's English defaults. */
+  readonly translate?: HomeTakeoverTranslate;
+}
+
+/**
+ * Build the takeover flow over this editor's modals.
+ *
+ * The question and the confirmation are the two functions above; the claim read
+ * and the evidence-gated stop are the core primitives the flow already defaults
+ * to. The entry only has to say where the notice goes and what to do after the
+ * home is free.
+ *
+ * @param options notice sink, restart callback, diagnostics and copy
+ * @returns the flow the home cursor takes as its takeover port
+ */
+export function createEditorHomeTakeoverFlow(options: EditorHomeTakeoverOptions): HomeTakeoverFlow {
+  return createHomeTakeoverFlow({
+    ask: askHomeTakeover,
+    confirm: confirmHomeTakeover,
+    notify: options.notify,
+    afterTakeOver: options.afterTakeOver,
+    ...(options.log === undefined ? {} : { log: options.log }),
+    ...(options.translate === undefined ? {} : { translate: options.translate }),
+  });
 }

@@ -79,6 +79,7 @@ function blockRow(index = 1, title: string | null = "Intro"): unknown {
     title,
     markerNumber: null,
     anchorMessageId: "message-1",
+    boundaryMessageId: "boundary-1",
     messageCount: 2,
     tokens: 9,
     absorbedTitles: [],
@@ -99,6 +100,8 @@ function markerRow(number = 1, title = "Intro"): unknown {
     author: "user",
     createdAt: "2026-01-01T00:00:00.000Z",
     anchorMessageId: "message-1",
+    anchorInContext: true,
+    boundaryMessageId: "boundary-1",
   };
 }
 

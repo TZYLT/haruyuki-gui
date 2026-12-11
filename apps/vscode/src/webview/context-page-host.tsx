@@ -76,23 +76,39 @@
  */
 
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
   type ReactElement,
   type ReactNode,
 } from "react";
 
 import {
+  CONTEXT_MEMFS_HIDDEN,
+  CONTEXT_PENDING_HIDDEN,
+  CONTEXT_QUOTA_HIDDEN,
   ContextPageProvider,
   FrameContextViewProvider,
+  pendingStateOf,
+  quotaStateOfFailure,
+  readMemfsState,
+  readPendingState,
+  readQuotaState,
+  useConversationTransport,
   type ContextCompactionEntry,
   type ContextConversation,
+  type ContextMemfsState,
   type ContextPageInjection,
+  type ContextPendingReport,
+  type ContextPendingState,
+  type ContextQuotaState,
   type FrameContextViewChannel,
 } from "@haruyuki/ui";
 
+import { webviewApi } from "./bridge.js";
 import { CONTEXT_EMPTY, IMPLICIT_CONVERSATION_ID } from "./context-reading.js";
 import type { SessionViewsStore } from "./session-views.js";
 import type { PanelUsageStore } from "./usage-view.js";
@@ -128,6 +144,16 @@ export interface PanelContextReadingHostProps {
    * agent.
    */
   readonly params?: Readonly<Record<string, unknown>>;
+  /**
+   * The page this document shows.
+   *
+   * The two host-answered reads belong to the context page alone, and this host
+   * is mounted around every page a document may draw. The id is what keeps a
+   * conversation panel from asking the engine questions nobody on screen asked;
+   * absent means "this build does not say", and the section stays hidden rather
+   * than guessing that every document is the context page.
+   */
+  readonly pageId?: string;
   /**
    * The page contract's open verb, when the document has one.
    *
@@ -172,6 +198,250 @@ function pinnedAgentOf(params: Readonly<Record<string, unknown>>): string | null
   return typeof named === "string" && named !== "" ? named : null;
 }
 
+/* ------------------------------------------------------------------------- */
+/* The two reads the extension host answers for this page                     */
+/* ------------------------------------------------------------------------- */
+
+/** The kind this document posts to ask the account's plan usage. */
+export const CONTEXT_QUOTA_REQUEST_KIND = "context.quota.request";
+
+/** The kind the extension host answers a quota ask under. */
+export const CONTEXT_QUOTA_RESULT_KIND = "context.quota.result";
+
+/** The kind this document posts to ask the agent's memory statistics. */
+export const CONTEXT_MEMFS_REQUEST_KIND = "context.memfs.request";
+
+/** The kind the extension host answers a memory-statistics ask under. */
+export const CONTEXT_MEMFS_RESULT_KIND = "context.memfs.result";
+
+/**
+ * How long this document waits for one of those answers.
+ *
+ * The host answers every request it can read, and a panel that closed has no
+ * document left to draw a timeout in. The budget exists for the paths the host
+ * cannot answer at all - a message lost in a reload, a host built before this
+ * family existed - and it settles the page's absence arm rather than leaving a
+ * section loading forever.
+ */
+export const CONTEXT_STATS_REPLY_BUDGET_MS = 30_000;
+
+/** What one reader needs from its document. */
+export interface ContextStatsReaderOptions {
+  /** The webview's host handle, or `null` outside a panel. */
+  readonly api: { postMessage(message: unknown): void } | null;
+  /** The kind this document posts. */
+  readonly requestKind: string;
+  /** The kind the host answers with. */
+  readonly resultKind: string;
+  /** Override the wait. Production uses {@link CONTEXT_STATS_REPLY_BUDGET_MS}. */
+  readonly budgetMs?: number;
+}
+
+/** One request/answer reader over the panel's single message channel. */
+export interface ContextStatsReader {
+  /**
+   * Ask one question and wait for the answer that names it.
+   *
+   * @param payload the request's own fields, beside the kind and id
+   * @returns the answer's body, or `null` when nobody answered inside the budget
+   */
+  ask(payload: Readonly<Record<string, unknown>>): Promise<unknown | null>;
+  /** Drop every waiting ask and stop listening. Idempotent. */
+  dispose(): void;
+}
+
+/** The last number this document gave a stats request. */
+let statsRequestSeq = 0;
+
+/** @returns a request id no earlier ask in this document used */
+function mintStatsRequestId(): string {
+  statsRequestSeq += 1;
+
+  return `context-stats-${String(statsRequestSeq)}`;
+}
+
+/**
+ * Build one reader over the panel's message channel.
+ *
+ * The host answers a request under the id it minted; an answer naming any other
+ * id is a reply to an ask this document already abandoned, and settling anything
+ * with it would paint a previous target's figures under the current one.
+ *
+ * @param options the host handle and the two message kinds
+ * @returns the reader
+ */
+export function createContextStatsReader(options: ContextStatsReaderOptions): ContextStatsReader {
+  interface Waiting {
+    settle(answer: unknown | null): void;
+    readonly timer: ReturnType<typeof setTimeout>;
+  }
+
+  const waiting = new Map<string, Waiting>();
+  const replyBudgetMs = options.budgetMs ?? CONTEXT_STATS_REPLY_BUDGET_MS;
+
+  let disposed = false;
+  let listening = false;
+
+  /** Settle the ask an answer names, and forget it. */
+  function settleOne(requestId: string, answer: unknown): void {
+    const ask = waiting.get(requestId);
+
+    if (ask === undefined) return;
+
+    waiting.delete(requestId);
+    clearTimeout(ask.timer);
+    ask.settle(answer);
+  }
+
+  /** The one inbound handler this reader installs. */
+  function onMessage(event: MessageEvent): void {
+    if (disposed) return;
+
+    const data: unknown = event.data;
+
+    if (typeof data !== "object" || data === null) return;
+
+    const record = data as Record<string, unknown>;
+
+    if (record["kind"] !== options.resultKind) return;
+
+    const requestId = record["requestId"];
+
+    if (typeof requestId !== "string") return;
+
+    // The answer's body is the page's state or the classified reply; a missing
+    // body is still an answer to this request and settles it with nothing.
+    settleOne(requestId, record["answer"] ?? record["state"] ?? null);
+  }
+
+  return {
+    ask(payload: Readonly<Record<string, unknown>>): Promise<unknown | null> {
+      if (disposed || options.api === null) return Promise.resolve(null);
+
+      if (!listening) {
+        globalThis.addEventListener?.("message", onMessage);
+        listening = true;
+      }
+
+      const requestId = mintStatsRequestId();
+
+      return new Promise<unknown | null>((resolve) => {
+        const timer = setTimeout(() => {
+          if (!waiting.has(requestId)) return;
+
+          waiting.delete(requestId);
+          resolve(null);
+        }, replyBudgetMs);
+
+        waiting.set(requestId, { settle: resolve, timer });
+
+        options.api?.postMessage({ kind: options.requestKind, requestId, ...payload });
+      });
+    },
+
+    dispose(): void {
+      if (disposed) return;
+
+      disposed = true;
+
+      if (listening) {
+        globalThis.removeEventListener?.("message", onMessage);
+        listening = false;
+      }
+
+      for (const ask of waiting.values()) {
+        clearTimeout(ask.timer);
+        ask.settle(null);
+      }
+
+      waiting.clear();
+    },
+  };
+}
+
+/** A plain record, or `null`. */
+function answerRecordOf(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * The quota state one host answer stands for.
+ *
+ * The reading arm is re-narrowed by the page's boundary reader, so a payload this
+ * build cannot draw leaves the section hidden instead of printing a half-read
+ * figure. A classified failure goes through the page's own four-state mapping;
+ * an answer that names neither, or none at all, is the absence of a route.
+ *
+ * @param raw the answer the host posted, untrusted
+ * @returns the section state to draw
+ */
+export function quotaStateOfAnswer(raw: unknown): ContextQuotaState {
+  const answer = answerRecordOf(raw);
+
+  if (answer === null) return CONTEXT_QUOTA_HIDDEN;
+
+  if (answer["ok"] === true) {
+    return readQuotaState({ status: "ready", reading: answer["reading"] }) ?? CONTEXT_QUOTA_HIDDEN;
+  }
+
+  if (answer["kind"] !== "failure") return CONTEXT_QUOTA_HIDDEN;
+
+  const failure = answerRecordOf(answer["failure"]);
+  const code = failure?.["code"];
+  const message = failure?.["message"];
+
+  if (typeof code !== "string" || code === "" || typeof message !== "string") {
+    return CONTEXT_QUOTA_HIDDEN;
+  }
+
+  return readQuotaState(quotaStateOfFailure({ code, message })) ?? CONTEXT_QUOTA_HIDDEN;
+}
+
+/**
+ * The pending-prefix answer, narrowed off the transport.
+ *
+ * The pending panel is already inside this document's transport, so the answer
+ * arrives typed; the report itself is validated by the page's boundary reader one
+ * step later, which is where the report's shape is stated once.
+ *
+ * @param reply the transport's answer
+ * @returns the state to draw
+ */
+export function pendingStateOfAnswer(reply: unknown): ContextPendingState {
+  const record = answerRecordOf(reply);
+
+  if (record === null)
+    return { status: "unanswered", detail: "The pending report was not answered." };
+
+  const reason = typeof record["reason"] === "string" ? record["reason"] : "";
+  const unsupported = record["unsupported"] === true;
+  const report = record["report"];
+
+  switch (record["kind"]) {
+    case "no-answer":
+      return pendingStateOf({
+        kind: "no-answer",
+        reason: reason === "" ? "The pending report was not answered." : reason,
+      });
+    case "refused":
+      return pendingStateOf({
+        kind: "refused",
+        reason: reason === "" ? "The engine refused the pending report." : reason,
+        unsupported,
+      });
+    case "report":
+      return (
+        readPendingState(
+          pendingStateOf({ kind: "report", report: report as unknown as ContextPendingReport }),
+        ) ?? CONTEXT_PENDING_HIDDEN
+      );
+    default:
+      return { status: "unanswered", detail: "The pending report was not answered." };
+  }
+}
+
 /**
  * Provide the conversation's context reading to the page below.
  *
@@ -183,6 +453,9 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
   const params = props.params ?? {};
   const pinned = pinnedConversationOf(params);
   const pinnedAgentId = pinnedAgentOf(params);
+
+  /** Whether this document draws the context page the stats belong to. */
+  const statsActive = props.pageId === "context";
 
   /**
    * The conversation this page reports on.
@@ -310,6 +583,184 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
 
   const usageReading = useSyncExternalStore(usageStore.subscribe, usageStore.get);
 
+  // The page's two host-answered reads. The handle is resolved once per document
+  // (the webview API allows exactly one acquisition), and each reader owns its
+  // own message kind and waiting map.
+  const statsApi = useMemo(() => webviewApi(), []);
+  const quotaReader = useMemo(
+    () =>
+      createContextStatsReader({
+        api: statsApi,
+        requestKind: CONTEXT_QUOTA_REQUEST_KIND,
+        resultKind: CONTEXT_QUOTA_RESULT_KIND,
+      }),
+    [statsApi],
+  );
+  const memfsReader = useMemo(
+    () =>
+      createContextStatsReader({
+        api: statsApi,
+        requestKind: CONTEXT_MEMFS_REQUEST_KIND,
+        resultKind: CONTEXT_MEMFS_RESULT_KIND,
+      }),
+    [statsApi],
+  );
+
+  useEffect(
+    () => () => {
+      quotaReader.dispose();
+      memfsReader.dispose();
+    },
+    [quotaReader, memfsReader],
+  );
+
+  /**
+   * The plan quota's state.
+   *
+   * One read when the page mounts and one more when the reader asks for a retry.
+   * The account is the window's rather than a conversation's, so a rebind does
+   * not re-ask. No answer inside the budget leaves the section hidden: a surface
+   * that cannot read this must not look like an account using nothing.
+   */
+  const [quota, setQuota] = useState<ContextQuotaState>(CONTEXT_QUOTA_HIDDEN);
+  const quotaAlive = useRef(true);
+
+  const readQuota = useCallback(
+    (forceRefresh: boolean): void => {
+      if (!statsActive || statsApi === null) {
+        setQuota(CONTEXT_QUOTA_HIDDEN);
+        return;
+      }
+
+      setQuota({ status: "loading" });
+
+      void quotaReader.ask({ forceRefresh }).then(
+        (answer) => {
+          if (!quotaAlive.current) return;
+
+          setQuota(answer === null ? CONTEXT_QUOTA_HIDDEN : quotaStateOfAnswer(answer));
+        },
+        (thrown: unknown) => {
+          if (!quotaAlive.current) return;
+
+          setQuota({
+            status: "error",
+            detail: thrown instanceof Error ? thrown.message : String(thrown),
+          });
+        },
+      );
+    },
+    [quotaReader, statsActive, statsApi],
+  );
+
+  useEffect(() => {
+    quotaAlive.current = true;
+    readQuota(false);
+
+    return () => {
+      quotaAlive.current = false;
+    };
+  }, [readQuota]);
+
+  /**
+   * The agent's memory statistics.
+   *
+   * Read once per target: the store belongs to one agent, so a rebind asks the
+   * next agent's store and a late answer for the previous one is dropped by the
+   * effect's own fence.
+   */
+  const [memfs, setMemfs] = useState<ContextMemfsState>(CONTEXT_MEMFS_HIDDEN);
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  useEffect(() => {
+    if (!statsActive || statsApi === null || targetAgentId === null) {
+      setMemfs(CONTEXT_MEMFS_HIDDEN);
+      return;
+    }
+
+    let current = true;
+
+    setMemfs({ status: "loading" });
+
+    void memfsReader.ask({}).then(
+      (answer) => {
+        if (!current) return;
+
+        setMemfs(
+          answer === null
+            ? {
+                status: "unavailable",
+                reason: "no-route",
+                detail: "The host did not answer the memory statistics read.",
+              }
+            : (readMemfsState(answer) ?? CONTEXT_MEMFS_HIDDEN),
+        );
+      },
+      (thrown: unknown) => {
+        if (!current) return;
+
+        setMemfs({
+          status: "error",
+          detail: thrown instanceof Error ? thrown.message : String(thrown),
+        });
+      },
+    );
+
+    return () => {
+      current = false;
+    };
+  }, [memfsReader, retryNonce, statsActive, statsApi, targetAgentId]);
+
+  /**
+   * The registered-but-unapplied report.
+   *
+   * The question goes through the document's own conversation transport, the same
+   * one a conversation page reads, so both surfaces ask the engine the same way.
+   * Every ask is fenced by the pair it was made for: an answer that arrives after
+   * the tab moved is dropped rather than drawn under the conversation now on
+   * screen.
+   */
+  const transport = useConversationTransport();
+  const [pending, setPending] = useState<ContextPendingState>(CONTEXT_PENDING_HIDDEN);
+
+  useEffect(() => {
+    const ask = transport.contextPending?.ask;
+
+    if (
+      !statsActive ||
+      ask === undefined ||
+      shownConversationId === null ||
+      targetAgentId === null
+    ) {
+      setPending(CONTEXT_PENDING_HIDDEN);
+      return;
+    }
+
+    let current = true;
+
+    setPending({ status: "loading" });
+
+    void ask(shownConversationId).then(
+      (reply) => {
+        if (!current) return;
+
+        setPending(pendingStateOfAnswer(reply));
+      },
+      (thrown: unknown) => {
+        if (!current) return;
+
+        setPending({
+          status: "unanswered",
+          detail: thrown instanceof Error ? thrown.message : String(thrown),
+        });
+      },
+    );
+
+    return () => {
+      current = false;
+    };
+  }, [retryNonce, shownConversationId, statsActive, targetAgentId, transport]);
+
   /**
    * The same reading, in the one shape a chip can draw.
    *
@@ -377,6 +828,9 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
     () => ({
       reading: drawableReading,
       usage: usageReading,
+      quota,
+      pending,
+      memfs,
       conversation,
       compaction,
       // The page offers a retry only when the host has a verb to repeat. It has
@@ -388,9 +842,23 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
         if (attributable) views.retryContext(CONTEXT_READING_INSTANCE_ID);
 
         usageStore.refresh();
+        readQuota(true);
+        setRetryNonce((nonce) => nonce + 1);
       },
     }),
-    [attributable, compaction, conversation, drawableReading, usageReading, views, usageStore],
+    [
+      attributable,
+      compaction,
+      conversation,
+      drawableReading,
+      memfs,
+      pending,
+      quota,
+      readQuota,
+      usageReading,
+      views,
+      usageStore,
+    ],
   );
 
   return (

@@ -475,12 +475,20 @@ export function createSearchPageLink(deps: SearchPageLinkDeps): SearchPageLink {
       return { ok: false, failure: { code: "invalid-scope", message: UNSCOPED_SEARCH_TEXT } };
     }
 
+    // The date bounds are the query's, not the scope's: every per-agent call of a
+    // restricted run carries the same range, and a request that stated none adds
+    // no field at all (an empty bound would be a malformed frame).
+    const dates = {
+      ...(request.startDate === undefined ? {} : { startDate: request.startDate }),
+      ...(request.endDate === undefined ? {} : { endDate: request.endDate }),
+    };
+
     // A restricted set names several agents, and the engine answers one runtime
     // scope per call: the run is one call per agent, merged and re-checked. The
     // committed gate decides whether the merged reading is still the scope's.
     if (deps.scope !== undefined && context !== null && context.scope.kind === "restricted") {
       const restricted = await runRestrictedSearch(request.query, {
-        search: (scoped) => action.search(scoped),
+        search: (scoped) => action.search({ ...scoped, ...dates }),
         wiring: deps.scope,
         binding,
         context,
@@ -497,11 +505,13 @@ export function createSearchPageLink(deps: SearchPageLinkDeps): SearchPageLink {
     const scoped: MessageSearchRequest = request.allAgents
       ? {
           query: request.query,
+          ...dates,
           allAgents: true,
           runtime: { conversationId: binding.conversationId },
         }
       : {
           query: request.query,
+          ...dates,
           runtime: { agentId: binding.agentId, conversationId: binding.conversationId },
         };
 

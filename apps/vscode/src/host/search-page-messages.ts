@@ -100,6 +100,16 @@ export interface SearchPageRequestMessage {
   readonly query: string;
   /** `true` only when the reader explicitly asked to search every agent. */
   readonly allAgents: boolean;
+  /**
+   * The lower date bound, exactly as the reader stated it.
+   *
+   * Absent when the reader stated none. The engine ignores a bound it cannot
+   * parse -- which silently widens the search -- so the value is forwarded
+   * unchanged and the shared action refuses an unreadable one before the send.
+   */
+  readonly startDate?: string;
+  /** The upper date bound, exactly as the reader stated it; absent when none. */
+  readonly endDate?: string;
 }
 
 /** Host to webview: a finished search, already narrowed and text-extracted. */
@@ -145,6 +155,10 @@ export interface SearchPageQuery {
   readonly query: string;
   /** `true` only when both the reader asked for the widening and the policy granted it. */
   readonly allAgents: boolean;
+  /** The lower date bound the document stated, exactly as posted. */
+  readonly startDate?: string;
+  /** The upper date bound the document stated, exactly as posted. */
+  readonly endDate?: string;
 }
 
 /**
@@ -271,6 +285,27 @@ interface SearchPageRequest {
   readonly requestId: string;
   readonly query: string;
   readonly allAgents: boolean;
+  readonly startDate?: string;
+  readonly endDate?: string;
+}
+
+/**
+ * Read one optional date bound from a panel frame.
+ *
+ * Absent and blank both mean "no bound": the engine drops a frame whose date it
+ * cannot parse, so an empty string is not forwarded as a condition nobody
+ * stated. A present non-string is a field this build cannot read.
+ *
+ * @param value what the frame carried
+ * @returns the bound to forward, absent, or a refusal
+ */
+function readDateBound(
+  value: unknown,
+): { readonly ok: true; readonly value: string | undefined } | { readonly ok: false } {
+  if (value === undefined || value === null) return { ok: true, value: undefined };
+  if (typeof value !== "string") return { ok: false };
+
+  return { ok: true, value: value.trim() === "" ? undefined : value };
 }
 
 /**
@@ -323,7 +358,21 @@ function readRequest(raw: unknown): RequestRead | null {
     return { kind: "refused", requestId };
   }
 
-  return { kind: "request", request: { requestId, query, allAgents } };
+  const startDate = readDateBound(record["startDate"]);
+  const endDate = readDateBound(record["endDate"]);
+
+  if (!startDate.ok || !endDate.ok) return { kind: "refused", requestId };
+
+  return {
+    kind: "request",
+    request: {
+      requestId,
+      query,
+      allAgents,
+      ...(startDate.value === undefined ? {} : { startDate: startDate.value }),
+      ...(endDate.value === undefined ? {} : { endDate: endDate.value }),
+    },
+  };
 }
 
 /* ------------------------------------------------------------------------- */
@@ -689,6 +738,8 @@ export function createSearchPageForwarder(ports: SearchPageForwarderPorts): Sear
       settled = await ports.searchPort({
         query: request.query,
         allAgents: request.allAgents,
+        ...(request.startDate === undefined ? {} : { startDate: request.startDate }),
+        ...(request.endDate === undefined ? {} : { endDate: request.endDate }),
       });
     } catch {
       settle(request.requestId, failed(request.requestId, "error", UNSENT_TEXT));

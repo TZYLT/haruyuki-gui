@@ -224,6 +224,36 @@
           "default": false,
           "scope": "window",
           "description": "Whether Haruyuki can show notifications when notification delivery is available."
+        },
+        "haruyuki.notifications.approvalPending": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "Mute the notification for an approval request waiting for an answer. The request itself stays visible in the conversation and the panel."
+        },
+        "haruyuki.notifications.scheduleRunFailed": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "Mute the notification for a scheduled task whose run failed or was skipped. The run history on the schedule page still records it."
+        },
+        "haruyuki.notifications.dreamCompleted": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "Mute the notification for a finished dream run. The dream page still reports the run."
+        },
+        "haruyuki.notifications.engineUnavailable": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "Mute the notification for a crashed or disconnected engine. The status bar and the panel still report the failure."
+        },
+        "haruyuki.notifications.updateAvailable": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "Mute the notification for a newer release found by a manual update check. No check runs unless it is requested."
         }
       }
     }

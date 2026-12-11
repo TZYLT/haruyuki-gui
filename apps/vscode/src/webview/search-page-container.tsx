@@ -75,6 +75,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 
 import { SearchPageBody, useT, type PageDefinition, type PageProps } from "@haruyuki/ui";
+
+export { searchPageRequestMessage, type SearchPageRequestMessage } from "./search-page-request.js";
+import { searchPageRequestMessage, type SearchPageRequestMessage } from "./search-page-request.js";
 import type {
   SearchPageAgentChoices,
   SearchPageAgentOption,
@@ -101,17 +104,6 @@ import { webviewApi } from "./bridge.js";
  * each is the one the page draws.
  */
 export type SearchPageAnswerFailureReason = "refused" | "error" | "timeout" | "disconnected";
-
-/** Webview to host: one search, named so its answer can be matched. */
-export interface SearchPageRequestMessage {
-  readonly kind: "search.page.request";
-  /** This document's id for the request; unique within the page's lifetime. */
-  readonly requestId: string;
-  /** The query exactly as it was typed. */
-  readonly query: string;
-  /** `true` only when this document was authorized and the reader asked for it. */
-  readonly allAgents: boolean;
-}
 
 /**
  * Webview to host: open one result the reader activated.
@@ -575,31 +567,6 @@ export function readSearchPageScopeAnswer(raw: unknown): SearchPageScopeAnswerMe
 /* Building the request                                                      */
 /* ------------------------------------------------------------------------- */
 
-/**
- * Build the request message for one search.
- *
- * The widening is `requested && authorized`: the body echoes the scope it was
- * handed, but a page that claimed a widening this document was not authorized
- * for must not reach the host, so the clamp is here rather than in a comment.
- *
- * @param requestId this document's id for the request
- * @param request what the body asked for
- * @param authorized whether the host stated this document may search every agent
- * @returns the one message shape this page posts
- */
-export function searchPageRequestMessage(
-  requestId: string,
-  request: SearchPageRequest,
-  authorized: boolean,
-): SearchPageRequestMessage {
-  return {
-    kind: "search.page.request",
-    requestId,
-    query: request.query,
-    allAgents: request.allAgents && authorized,
-  };
-}
-
 /* ------------------------------------------------------------------------- */
 /* The container                                                             */
 /* ------------------------------------------------------------------------- */
@@ -618,7 +585,7 @@ interface SearchPageView {
   /** The state the body draws. */
   readonly state: SearchPageState;
   /** The request a failure may be retried with, or `null` when there is none. */
-  readonly retry: { readonly query: string; readonly allAgents: boolean } | null;
+  readonly retry: SearchPageRequest | null;
 }
 
 /** The container's props. */
@@ -698,11 +665,14 @@ export function SearchPageContainer({
   /**
    * Post one search and wait for its answer.
    *
-   * @param query the query exactly as typed
-   * @param widen whether the reader asked for every agent
+   * The whole request travels -- query, scope and date bounds -- because a retry
+   * repeats it and a date condition the reader stated must not be dropped on the
+   * way to the host.
+   *
+   * @param request the reader's search
    */
   const send = useCallback(
-    (query: string, widen: boolean): void => {
+    (request: SearchPageRequest): void => {
       sequence.current += 1;
 
       const requestId = `${SEARCH_REQUEST_ID_PREFIX}-${String(sequence.current)}`;
@@ -713,9 +683,9 @@ export function SearchPageContainer({
       // so a receipt for it must not paint over the wait for this query.
       opened.current = null;
 
-      setView({ state: { kind: "loading", query }, retry: { query, allAgents: widen } });
+      setView({ state: { kind: "loading", query: request.query }, retry: request });
 
-      channel.post(searchPageRequestMessage(requestId, { query, allAgents: widen }, allAgents));
+      channel.post(searchPageRequestMessage(requestId, request, allAgents));
     },
     [allAgents, channel],
   );
@@ -898,7 +868,7 @@ export function SearchPageContainer({
 
   const onSearch = useCallback(
     (request: SearchPageRequest): void => {
-      send(request.query, request.allAgents);
+      send(request);
     },
     [send],
   );
@@ -909,7 +879,7 @@ export function SearchPageContainer({
     () =>
       failed && retry !== null
         ? () => {
-            send(retry.query, retry.allAgents);
+            send(retry);
           }
         : undefined,
     [failed, retry, send],

@@ -180,6 +180,30 @@ describe("the search page's engine port", () => {
     });
   });
 
+  it("forwards the date bounds the panel stated into the engine request", async () => {
+    const test = harness();
+
+    test.link.receive(request({ startDate: "2026-01-01", endDate: "2026-01-31" }));
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    // The bounds are the reader's own spelling: nothing here parses or converts
+    // them, and the absent case adds no field at all.
+    expect(test.calls[0]).toEqual({
+      capability: "message.search",
+      body: {
+        query: "needle",
+        search_mode: "fts",
+        limit: 10,
+        start_date: "2026-01-01",
+        end_date: "2026-01-31",
+      },
+      runtime: { agent_id: PAIR.agentId, conversation_id: PAIR.conversationId },
+    });
+  });
+
   it("keeps the engine's refusal sentence as a refusal", async () => {
     const test = harness({
       reply: () => answered({ success: false, error: "the engine refused this search" }),

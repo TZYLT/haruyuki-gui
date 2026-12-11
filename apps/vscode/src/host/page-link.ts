@@ -459,7 +459,7 @@ export function createPageLink(
   //     and schedule families, plus the conversation page's inbound pointer. Built
   //     by `./page-directions.js`, which states the per-page rules; this link owns
   //     where the result is used and when it is released.
-  const { searchPage, memoryPage, topicPage, dreamPage, schedulePage, revealPage } =
+  const { searchPage, memoryPage, topicPage, dreamPage, schedulePage, revealPage, contextPage } =
     createPageDirections({
       pageId,
       post,
@@ -891,6 +891,7 @@ export function createPageLink(
       // The schedule page's reads and writes. Only that page built the link, so
       // every other document hands this to `null` and nothing changes.
       schedulePage?.receive(raw);
+      contextPage?.receive(raw);
 
       // A page asks to compact a conversation: prepare, then commit or cancel.
       // The fence in front of the channel decides which document submits it.
@@ -968,23 +969,21 @@ export function createPageLink(
       topicPage?.dispose();
       dreamPage?.dispose();
       schedulePage?.dispose();
+      contextPage?.dispose();
       revealPage?.dispose();
       actions.compaction.dispose();
     },
   };
 
   const registeredByInstance = deps.links.get(pageId) ?? new Map<string, PanelLink>();
-
   registeredByInstance.set(slot, handle);
   deps.links.set(pageId, registeredByInstance);
-
   deps.log.event("HOST_LINK_READY", {});
 
   // Everything this host already knows, said to the document that just appeared.
   // A page reopened after a close is a fresh webview with an empty store, and
   // nothing else will repeat a phase that was settled a while ago.
   const settled = deps.lastStatus();
-
   if (settled !== null) deps.statusPosters.post(settled);
 
   // The same statement for a panel whose document is already listening: a

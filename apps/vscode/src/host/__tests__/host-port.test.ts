@@ -121,12 +121,13 @@ describe("the VSCode host port", () => {
   it("answers all six capability flags, refusing the two window operations", () => {
     const { port } = makePort();
 
-    // Three of the six are `false` on purpose: a flag is `true` only where this
-    // shell implements the action, because a missing capability hides its entry
-    // point. Notifications are additionally ruled out by the user, and the file
-    // picker this flag names is not wired -- only the directory picker is.
+    // Notifications are the one flag this shell now answers `true`: the editor
+    // message path in `notifications.ts` is the implementation, so an entry point
+    // that offers a notice is offering something that exists. The window
+    // operations stay `false` on purpose, and the file picker this flag names is
+    // still not wired -- only the directory picker is.
     expect(port.capabilities).toEqual({
-      canNotify: false,
+      canNotify: true,
       canPopout: false,
       canFloat: false,
       canOpenExternal: false,

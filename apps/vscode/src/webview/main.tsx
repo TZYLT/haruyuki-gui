@@ -796,6 +796,7 @@ export function WebviewApp({ locale, pageId, restore, skills }: WebviewAppProps)
                         host so a context tab and a conversation tab both render,
                         and only the context body consumes it. */}
                     <PanelContextReadingHost
+                      pageId={page}
                       views={sessionViews}
                       conversationId={conversationId}
                       agentId={agentId}

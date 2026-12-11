@@ -65,7 +65,17 @@ const CREATED_KIND = "schedule.page.created";
 const BINDING_KIND = "schedule.page.binding";
 
 /** Every action this document may ask for. */
-const ACTIONS = ["list", "get", "runs", "create", "trigger", "pause", "resume", "delete"] as const;
+const ACTIONS = [
+  "list",
+  "get",
+  "runs",
+  "create",
+  "update",
+  "trigger",
+  "pause",
+  "resume",
+  "delete",
+] as const;
 
 /** One action from {@link ACTIONS}. */
 export type Action = (typeof ACTIONS)[number];
@@ -83,6 +93,8 @@ export interface SchedulePageRequestMessage {
   readonly action: Action;
   readonly taskId?: string;
   readonly line?: string;
+  /** The partial patch an update submits; the host validates every member. */
+  readonly input?: Readonly<Record<string, unknown>>;
   readonly query?: SchedulePageRunQuery;
 }
 
@@ -132,6 +144,11 @@ function readBoolean(value: unknown): boolean | null {
 /** @param value any value @returns the finite number, or `null` */
 function readNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** @param value any value @returns the non-negative whole number, or `null` */
+function readCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
 /** @param value any value @returns whether it is one of a closed list */
@@ -269,6 +286,76 @@ function readTarget(value: unknown): SchedulePageTarget | null | undefined {
 }
 
 /**
+ * Read the last-run projection one row carries.
+ *
+ * `null` is a task that never ran, which the row draws as "no last run recorded";
+ * `undefined` is an unreadable projection, which fails the row rather than being
+ * drawn as a run that did not happen. An outcome of either spelling is forwarded
+ * as the host narrowed it, and never re-derived here.
+ *
+ * @param value anything a frame carried
+ * @returns the projection, `null` for "no run", or `undefined` when unreadable
+ */
+function readLastRun(value: unknown): SchedulePageTask["lastRun"] | undefined {
+  if (value === null || value === undefined) return null;
+
+  const record = readRecord(value);
+
+  if (record === null) return undefined;
+
+  const at = record["at"] === null ? null : readString(record["at"]);
+  const outcome = record["outcome"] === null ? null : oneOf(record["outcome"], RUN_OUTCOMES);
+  const legacyOutcome =
+    record["legacyOutcome"] === null ? null : readString(record["legacyOutcome"]);
+  const reason = record["reason"] === null ? null : readString(record["reason"]);
+  const error = record["error"] === null ? null : readString(record["error"]);
+  const failedCount = record["failedCount"] === undefined ? 0 : readCount(record["failedCount"]);
+
+  if (at === null && record["at"] !== null) return undefined;
+  if (outcome === null && record["outcome"] !== null) return undefined;
+  if (legacyOutcome === null && record["legacyOutcome"] !== null) return undefined;
+  if (reason === null && record["reason"] !== null) return undefined;
+  if (error === null && record["error"] !== null) return undefined;
+  if (failedCount === null) return undefined;
+
+  return { at, outcome, legacyOutcome, reason, error, failedCount };
+}
+
+/**
+ * Read the editable current values one row carries.
+ *
+ * A projection missing its description or its recurrence cannot prefill a form
+ * honestly, so it reads as `null` and the form starts blank instead of showing an
+ * invented value.
+ *
+ * @param value anything a frame carried
+ * @returns the edit view, or `null` when the row carried none
+ */
+function readEditView(value: unknown): SchedulePageTask["edit"] {
+  if (value === null || value === undefined) return null;
+
+  const record = readRecord(value);
+
+  if (record === null) return null;
+
+  const description = readString(record["description"]);
+  const recurring = readBoolean(record["recurring"]);
+
+  if (description === null || recurring === null) return null;
+
+  return {
+    description,
+    conversationId: readString(record["conversationId"]),
+    recurring,
+    prompt: readString(record["prompt"]),
+    payload: readString(record["payload"]),
+    catchUp: readBoolean(record["catchUp"]),
+    timeoutMinutes: readCount(record["timeoutMinutes"]),
+    waitMinutes: readCount(record["waitMinutes"]),
+  };
+}
+
+/**
  * Read one task row.
  *
  * @param value anything a frame carried
@@ -291,13 +378,15 @@ export function readTask(value: unknown): SchedulePageTask | null {
     record["pausedReason"] === null ? null : oneOf(record["pausedReason"], PAUSE_REASONS);
   const target = readTarget(record["target"]);
   const nextRun = readNextRun(record["nextRun"]);
+  const lastRun = readLastRun(record["lastRun"]);
+  const edit = readEditView(record["edit"]);
 
   if (id === null || name === null || cron === null || timezone === null) return null;
   if (status === null) return null;
   if (type === null && record["type"] !== null) return null;
   if (permission === null && record["permission"] !== null) return null;
   if (pausedReason === null && record["pausedReason"] !== null) return null;
-  if (target === undefined || nextRun === null) return null;
+  if (target === undefined || nextRun === null || lastRun === undefined) return null;
 
   return {
     id,
@@ -310,6 +399,8 @@ export function readTask(value: unknown): SchedulePageTask | null {
     status,
     pausedReason,
     nextRun,
+    lastRun,
+    edit,
   };
 }
 
@@ -357,6 +448,11 @@ function readRunEntry(value: unknown): SchedulePageRunEntry | null {
     runId,
     durationMs: duration,
     host,
+    // The run's destination and its owner, kept as the frame spells them; a
+    // hidden transcript is read per agent, so the pair is never filled in.
+    conversationId: readString(record["conversationId"]) ?? readString(record["conversation_id"]),
+    agentId: readString(record["agentId"]) ?? readString(record["agent_id"]),
+    queueItemId: readString(record["queueItemId"]) ?? readString(record["queue_item_id"]),
   };
 }
 

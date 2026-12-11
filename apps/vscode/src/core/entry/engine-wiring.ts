@@ -89,6 +89,10 @@ export async function startEngineWiring(
     spawnSpec,
     expectedEngineVersion: init.expectedVersion,
     tokenDir: init.paths.temp,
+    // The engine's host is the extension host that forked this core child, so
+    // its pid is this process's parent: the record names the process that owns
+    // the window and outlives a restarted core child, not this intermediate one.
+    identity: { shell: "vscode", hostPid: process.ppid },
   });
 
   // The one pool this engine lifetime owns, and the mod route that shares it:

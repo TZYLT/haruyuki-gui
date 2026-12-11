@@ -16,6 +16,7 @@ import type { HomeDiscovery, HomeStatus } from "@haruyuki/core/engine";
 import type { HomeSettingsPort } from "../home-settings.js";
 import type { ShellLog } from "../log.js";
 import { createHomeSelection, type HomeSelectionRuntime } from "../controller-home-selection.js";
+import type { HomeTakeoverOutcome } from "../takeover-home.js";
 
 /** The codes one case's log received, in order. */
 type Calls = string[];
@@ -64,6 +65,8 @@ interface Options {
   readonly started?: boolean;
   readonly closed?: boolean;
   readonly detail?: string;
+  /** The confirmed takeover, when the build under test offers one. */
+  readonly takeoverRequest?: (home: string) => Promise<HomeTakeoverOutcome>;
 }
 
 /** One cursor, its recorded port calls and the start cells it shares. */
@@ -154,6 +157,9 @@ function harness(options: Options = {}): Harness {
       calls.push("notify-settings");
     },
     runtime,
+    ...(options.takeoverRequest === undefined
+      ? {}
+      : { takeover: { request: options.takeoverRequest } }),
   });
 
   return { home, calls, state, writes, readCalls };
@@ -367,5 +373,159 @@ describe("the confirmed move", () => {
     await home.select("/engine/picked");
 
     expect(home.unavailable()).toBe(true);
+  });
+});
+
+describe("confirming a takeover of a held home", () => {
+  it("answers an unconfigured flow instead of reaching for a process", async () => {
+    const { home, calls } = harness();
+
+    await expect(home.takeOver("/engine/default")).resolves.toEqual({
+      kind: "kept",
+      reason: "not-configured",
+      home: "/engine/default",
+    });
+    expect(calls.join(",")).not.toContain("start:");
+  });
+
+  it("refuses a home this cursor is not about to serve", async () => {
+    const requests: string[] = [];
+    const { home } = harness({
+      takeoverRequest: async (target) => {
+        requests.push(target);
+
+        return { outcome: "cancelled", home: target };
+      },
+    });
+
+    await expect(home.takeOver("/engine/other")).resolves.toEqual({
+      kind: "kept",
+      reason: "not-current",
+      home: "/engine/default",
+    });
+    expect(requests).toEqual([]);
+  });
+
+  it("starts the child after a confirmed takeover and reports what was stopped", async () => {
+    const started: string[] = [];
+    const { home, calls, state } = harness({
+      takeoverRequest: async (target) => ({
+        outcome: "taken-over",
+        home: target,
+        enginePid: 4300,
+        staleRecovery: true,
+        detail: "killed engine pid 4300 after its identity was proven",
+      }),
+      startOnce: async (target) => {
+        started.push(target);
+
+        return true;
+      },
+    });
+
+    await expect(home.takeOver("/engine/default")).resolves.toEqual({
+      kind: "started",
+      home: "/engine/default",
+      enginePid: 4300,
+      staleRecovery: true,
+    });
+    expect(started).toEqual(["/engine/default"]);
+    expect(state.coreStarted).toBe(true);
+    expect(calls).toContain("start-attempted");
+    expect(home.transitioning()).toBe(false);
+  });
+
+  it("keeps the home and starts nothing when the reader cancels", async () => {
+    const { home, calls } = harness({
+      takeoverRequest: async (target) => ({ outcome: "cancelled", home: target }),
+    });
+
+    await expect(home.takeOver("/engine/default")).resolves.toEqual({
+      kind: "kept",
+      reason: "cancelled",
+      home: "/engine/default",
+    });
+    expect(calls.join(",")).not.toContain("start:");
+  });
+
+  it("reports a refused takeover without starting", async () => {
+    const { home, calls } = harness({
+      takeoverRequest: async (target) => ({
+        outcome: "unavailable",
+        code: "no-engine-pid",
+        detail: "the claim records no engine process",
+        home: target,
+      }),
+    });
+
+    await expect(home.takeOver("/engine/default")).resolves.toEqual({
+      kind: "kept",
+      reason: "refused",
+      home: "/engine/default",
+      detail: "the claim records no engine process",
+      code: "no-engine-pid",
+    });
+    expect(calls.join(",")).not.toContain("start:");
+  });
+
+  it("reports a start that failed after the takeover freed the home", async () => {
+    const { home, state } = harness({
+      detail: "the engine did not start",
+      takeoverRequest: async (target) => ({
+        outcome: "already-gone",
+        home: target,
+        enginePid: 4300,
+        staleRecovery: false,
+        detail: "the recorded engine is already gone",
+      }),
+      startOnce: async () => false,
+    });
+
+    await expect(home.takeOver("/engine/default")).resolves.toEqual({
+      kind: "kept",
+      reason: "start-failed",
+      home: "/engine/default",
+      detail: "the engine did not start",
+    });
+    expect(state.coreStarted).toBe(false);
+  });
+
+  it("answers a request that arrives while one is already running as busy", async () => {
+    let release: (outcome: HomeTakeoverOutcome) => void = () => undefined;
+    let entered: () => void = () => undefined;
+    const entry = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const pending = new Promise<HomeTakeoverOutcome>((resolve) => {
+      release = resolve;
+    });
+
+    const { home } = harness({
+      takeoverRequest: async (target) => {
+        entered();
+
+        return pending.then((outcome) => ({ ...outcome, home: target }));
+      },
+    });
+
+    const first = home.takeOver("/engine/default");
+
+    await entry;
+
+    await expect(home.takeOver("/engine/default")).resolves.toEqual({
+      kind: "kept",
+      reason: "busy",
+      home: "/engine/default",
+    });
+
+    release({
+      outcome: "already-gone",
+      home: "/engine/default",
+      enginePid: null,
+      staleRecovery: false,
+      detail: "gone",
+    });
+
+    await first;
   });
 });

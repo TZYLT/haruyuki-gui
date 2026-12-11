@@ -73,6 +73,7 @@ export const SCHEDULE_PAGE_ACTIONS = [
   "get",
   "runs",
   "create",
+  "update",
   "trigger",
   "pause",
   "resume",
@@ -98,6 +99,8 @@ export interface SchedulePageRequestMessage {
   readonly taskId?: string;
   /** The typed `/schedule add` line a create submits. */
   readonly line?: string;
+  /** The partial patch an update submits; every member but `taskId` is optional. */
+  readonly input?: Readonly<Record<string, unknown>>;
   /** The page window a run-history read asks for. */
   readonly query?: SchedulePageRunQuery;
 }
@@ -117,7 +120,7 @@ export interface SchedulePageBindingStamp {
 /**
  * The value one read or write answers with.
  *
- * The union covers the eight actions so one answer kind can carry all of them;
+ * The union covers the nine actions so one answer kind can carry all of them;
  * the action it answers is the request it names, and the container decodes it as
  * that action's shape.
  */
@@ -244,6 +247,7 @@ export type SchedulePageRead =
       readonly query: SchedulePageRunQuery;
     }
   | { readonly kind: "create"; readonly requestId: string; readonly line: string }
+  | { readonly kind: "update"; readonly requestId: string; readonly input: unknown }
   | { readonly kind: "unreadable"; readonly requestId: string; readonly action: string | null };
 
 /**
@@ -281,6 +285,14 @@ export function readSchedulePageRequest(raw: unknown): SchedulePageRead | null {
     return typeof line === "string"
       ? { kind: "create", requestId, line }
       : { kind: "unreadable", requestId, action: "create" };
+  }
+
+  if (action === "update") {
+    const input = frame["input"];
+
+    return input === undefined
+      ? { kind: "unreadable", requestId, action: "update" }
+      : { kind: "update", requestId, input };
   }
 
   const item = ITEM_ACTIONS.find((candidate) => candidate === action);

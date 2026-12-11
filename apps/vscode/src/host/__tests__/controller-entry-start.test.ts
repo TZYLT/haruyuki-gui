@@ -80,6 +80,7 @@ function home(transitioning = false, onLoad: () => void = () => undefined): Home
       picked: null,
     }),
     select: async () => ({ kind: "kept", reason: "cancelled", home: "/engine/home" }),
+    takeOver: async () => ({ kind: "kept", reason: "not-configured", home: "/engine/home" }),
     runtime,
   };
 }

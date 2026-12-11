@@ -32,6 +32,7 @@ import type { ConversationRevealDocument } from "./conversation-reveal.js";
 import type { TrustedBinding } from "./command-path.js";
 import { createDreamPageLink, type DreamPageLink } from "./dream-page-link.js";
 import { createMemoryPageLink, type MemoryPageLink } from "./memory-page-link.js";
+import { createQuotaPageLink, type QuotaPageLink } from "./quota-page-link.js";
 import { createSchedulePageLink, type SchedulePageLink } from "./schedule-page-link.js";
 import { openSearchHit } from "./search-hit-open.js";
 import type { SearchHitWiring } from "./search-hit-wiring.js";
@@ -87,6 +88,8 @@ export interface PageDirections {
   readonly schedulePage: SchedulePageLink | null;
   /** The conversation page's inbound message pointer. */
   readonly revealPage: ConversationRevealDocument | null;
+  /** The context page's plan quota and memory statistics. */
+  readonly contextPage: QuotaPageLink | null;
 }
 
 /**
@@ -159,6 +162,11 @@ export function createPageDirections(deps: PageDirectionsDeps): PageDirections {
         })
       : null;
 
+  // The context page's own direction: the account's plan quota and the agent's
+  // memory statistics, both answered from this shell's command route.
+  const contextPage: QuotaPageLink | null =
+    pageId === "context" ? createQuotaPageLink({ post, invoke, binding, log }) : null;
+
   // The topic page's own direction: its request and answer frames, never the topic
   // capability address the link itself owns. The export write is the editor's, so
   // the build's own adapter is the fallback.
@@ -170,6 +178,7 @@ export function createPageDirections(deps: PageDirectionsDeps): PageDirections {
           binding,
           onBindingChange,
           saveFile: deps.saveFile ?? createVscodeTopicSaveFile(),
+          ...(deps.searchHits === undefined ? {} : { searchHits: deps.searchHits }),
           log,
         })
       : null;
@@ -199,5 +208,13 @@ export function createPageDirections(deps: PageDirectionsDeps): PageDirections {
       ? deps.searchHits.reveal.connect(revealPair, post)
       : null;
 
-  return { searchPage, memoryPage, topicPage, dreamPage, schedulePage, revealPage };
+  return {
+    searchPage,
+    memoryPage,
+    topicPage,
+    dreamPage,
+    schedulePage,
+    revealPage,
+    contextPage,
+  };
 }

@@ -70,6 +70,7 @@ import type {
   SchedulePageFailure,
   SchedulePageReadback,
   SchedulePageRunEntry,
+  SchedulePageRunOutcome,
   SchedulePageRunPage,
   SchedulePageTask,
   SchedulePageTriggerOutcome,
@@ -101,6 +102,12 @@ export type ScheduleRunPageValue = ActionValue<"runs">;
 
 /** One delete answer. */
 export type ScheduleDeleteValue = ActionValue<"delete">;
+
+/** One partial update's input, taken from the action's own signature. */
+export type ScheduleUpdateInputValue = Parameters<ScheduleActions["update"]>[0];
+
+/** The terminal outcomes the engine's projection may name. */
+const RUN_OUTCOMES = ["success", "failed", "skipped", "timeout", "cancelled"] as const;
 
 /* ------------------------------------------------------------------------- */
 /* The command port                                                          */
@@ -256,6 +263,60 @@ export function pageFailureOf(failure: ScheduleFailure): SchedulePageFailure {
 }
 
 /**
+ * Narrow the last-run projection an engine read carried.
+ *
+ * The engine always reports these members on a decoded record, so the page gets
+ * them on every read. A record with no timestamp, no outcome of either spelling
+ * and no error is a task that never ran: that is `null`, which the row draws as
+ * "no last run recorded", rather than a projection of empty strings.
+ *
+ * @param task the decoded engine record
+ * @returns the page's last-run projection, or `null` when the task never ran
+ */
+function pageLastRunOf(task: ScheduleTaskView): NonNullable<SchedulePageTask["lastRun"]> | null {
+  if (
+    task.lastRunAt === null &&
+    task.lastOutcome === null &&
+    task.lastRunOutcome === null &&
+    task.lastRunError === null
+  ) {
+    return null;
+  }
+
+  return {
+    at: task.lastRunAt,
+    outcome: RUN_OUTCOMES.find((outcome) => outcome === task.lastOutcome) ?? null,
+    legacyOutcome: task.lastRunOutcome,
+    reason: task.lastRunReasonV2 ?? task.lastRunReason,
+    error: task.lastRunError,
+    failedCount: task.failedCount,
+  };
+}
+
+/**
+ * Narrow the current values an edit form starts from.
+ *
+ * The engine's record always carries these, so the page's form can prefill what
+ * the task holds now. An empty conversation id is "no conversation", not a
+ * conversation named "".
+ *
+ * @param task the decoded engine record
+ * @returns the page's edit view
+ */
+function pageEditViewOf(task: ScheduleTaskView): NonNullable<SchedulePageTask["edit"]> {
+  return {
+    description: task.description,
+    conversationId: task.conversationId === "" ? null : task.conversationId,
+    recurring: task.recurring,
+    prompt: task.prompt,
+    payload: task.payload,
+    catchUp: task.catchUp,
+    timeoutMinutes: task.timeoutMinutes,
+    waitMinutes: task.waitMinutes,
+  };
+}
+
+/**
  * Narrow one engine task into the row the page draws.
  *
  * @param task the decoded engine record
@@ -276,6 +337,8 @@ export function pageTaskOf(task: ScheduleTaskView): SchedulePageTask {
     // for a list or a get. It travels under the page's own member name and is
     // never recomputed here.
     nextRun: task.nextRunAt,
+    lastRun: pageLastRunOf(task),
+    edit: pageEditViewOf(task),
   };
 }
 
@@ -302,6 +365,11 @@ function pageRunEntryOf(entry: ScheduleRunPageValue["entries"][number]): Schedul
     runId: entry.runId,
     durationMs: entry.durationMs,
     host: entry.host,
+    // The destination the engine recorded and the agent that owns it: dropping
+    // them here would make "open that run" impossible on this shell.
+    conversationId: entry.conversationId,
+    agentId: entry.agentId,
+    queueItemId: entry.queueItemId,
   };
 }
 
@@ -504,4 +572,146 @@ export function pageCreateInvalidOf(
  */
 export function hostFailure(detail: string): SchedulePageFailure {
   return { code: "unavailable", message: detail, engineText: null };
+}
+
+/* ------------------------------------------------------------------------- */
+/* One partial update                                                        */
+/* ------------------------------------------------------------------------- */
+
+/** The text members an edit may name, as the page spells them. */
+const UPDATE_TEXT_MEMBERS = [
+  "name",
+  "description",
+  "conversationId",
+  "cron",
+  "timezone",
+  "prompt",
+  "payload",
+] as const;
+
+/** The toggle members an edit may name. */
+const UPDATE_BOOLEAN_MEMBERS = ["recurring", "catchUp"] as const;
+
+/** The whole-minute members an edit may name. */
+const UPDATE_MINUTES_MEMBERS = ["timeoutMinutes", "waitMinutes"] as const;
+
+/** @param value any value @returns whether it is a plain record */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Read one destination of a run from a document's edit.
+ *
+ * @param value the frame's `input.target`
+ * @returns the engine client's target, or `null` when it is not one
+ */
+function readUpdateTarget(
+  value: unknown,
+):
+  | { readonly kind: "new"; readonly hidden: boolean }
+  | { readonly kind: "existing"; readonly conversationId: string }
+  | null {
+  if (!isPlainRecord(value)) return null;
+
+  if (value["kind"] === "new") {
+    return typeof value["hidden"] === "boolean" ? { kind: "new", hidden: value["hidden"] } : null;
+  }
+
+  if (value["kind"] === "existing" && typeof value["conversationId"] === "string") {
+    return { kind: "existing", conversationId: value["conversationId"] };
+  }
+
+  return null;
+}
+
+/**
+ * Validate one edit the document posted into the update input the action accepts.
+ *
+ * The page builds the patch, but the frame is not trusted: every member is
+ * checked against the type the action's body builder expects, an unknown member is
+ * dropped rather than forwarded, and a member of the wrong type makes the whole
+ * request unreadable. The action re-validates what it sends (the cron dialect, the
+ * IANA zone, the minutes), so this only keeps shapes apart.
+ *
+ * @param raw the frame's `input`
+ * @returns the update input, or `null` when any member is unusable
+ */
+export function pageUpdateInputOf(raw: unknown): ScheduleUpdateInputValue | null {
+  if (!isPlainRecord(raw)) return null;
+
+  const taskId = raw["taskId"];
+
+  if (typeof taskId !== "string" || taskId === "") return null;
+
+  const input: Record<string, unknown> = { taskId };
+
+  for (const member of UPDATE_TEXT_MEMBERS) {
+    const value = raw[member];
+
+    if (value === undefined) continue;
+    if (typeof value !== "string") return null;
+
+    input[member] = value;
+  }
+
+  for (const member of UPDATE_BOOLEAN_MEMBERS) {
+    const value = raw[member];
+
+    if (value === undefined) continue;
+    if (typeof value !== "boolean") return null;
+
+    input[member] = value;
+  }
+
+  for (const member of UPDATE_MINUTES_MEMBERS) {
+    const value = raw[member];
+
+    if (value === undefined) continue;
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) return null;
+
+    input[member] = value;
+  }
+
+  const scheduledFor = raw["scheduledFor"];
+
+  if (scheduledFor !== undefined) {
+    if (scheduledFor !== null && typeof scheduledFor !== "string") return null;
+
+    input["scheduledFor"] = scheduledFor;
+  }
+
+  const permission = raw["permission"];
+
+  if (permission !== undefined) {
+    if (
+      permission !== "standard" &&
+      permission !== "acceptEdits" &&
+      permission !== "unrestricted"
+    ) {
+      return null;
+    }
+
+    input["permission"] = permission;
+  }
+
+  const type = raw["type"];
+
+  if (type !== undefined) {
+    if (type !== "prompt" && type !== "command") return null;
+
+    input["type"] = type;
+  }
+
+  const target = raw["target"];
+
+  if (target !== undefined) {
+    const parsed = readUpdateTarget(target);
+
+    if (parsed === null) return null;
+
+    input["target"] = parsed;
+  }
+
+  return input as unknown as ScheduleUpdateInputValue;
 }

@@ -83,31 +83,23 @@ import {
   type CommandRequest,
   type CommandResult,
   type EngineClientError,
-  type TopicAllReading,
-  type TopicBlockRow,
   type TopicConversationsRead,
-  type TopicFailure,
   type TopicListReading,
-  type TopicMarkerRow,
   type TopicMarkBody,
   type TopicMarkSent,
   type TopicPorts,
-  type TopicShowReading,
 } from "@haruyuki/core";
 import type {
-  TopicAllReadingView,
-  TopicBlockView,
-  TopicBlocksReadingView,
-  TopicContextReadingView,
-  TopicDegradationView,
   TopicFailureView,
   TopicListMode,
   TopicListReadingView,
-  TopicMarkerView,
   TopicShowView,
 } from "@haruyuki/ui";
 
 import type { TrustedBinding } from "./command-path.js";
+import type { SearchHitWiring } from "./search-hit-wiring.js";
+import { createTopicPageJump, type TopicJumpAnswerMessage } from "./topic-page-jump.js";
+import { failureViewOf, readingViewOf, showViewOf } from "./topic-page-views.js";
 import { writeTopicExport, type TopicPageSaveFile } from "./topic-page-export.js";
 import type { TopicPagePreviewMessage } from "./topic-page-preview.js";
 
@@ -196,7 +188,8 @@ export type TopicPageAnswerMessage =
   | TopicPageBindingMessage
   | TopicPageMarkedMessage
   | TopicPageMarkFailedMessage
-  | TopicPagePreviewMessage;
+  | TopicPagePreviewMessage
+  | TopicJumpAnswerMessage;
 
 /* ------------------------------------------------------------------------- */
 /* What the page link supplies                                               */
@@ -226,6 +219,15 @@ export interface TopicPageLinkDeps {
    * request is refused with a sentence rather than writing nothing silently.
    */
   readonly saveFile?: TopicPageSaveFile;
+  /**
+   * The window's search-result opener and pointer channel.
+   *
+   * The topic page's jump uses the same window plumbing a search result does: the
+   * conversation opener and the in-memory pointer channel are the shell's one way
+   * to show a message in a panel. Absent means this build cannot open a
+   * conversation at a message, and the page then offers no jump control.
+   */
+  readonly searchHits?: SearchHitWiring;
   /** Diagnostic sink: codes and ids, never a title or a reading. */
   readonly log: (code: string, detail?: Record<string, unknown>) => void;
 }
@@ -452,156 +454,6 @@ export function createConversationEnumerator(
 /* The view shapes the page draws                                            */
 /* ------------------------------------------------------------------------- */
 
-/**
- * Read one rebuilt preview as the page's view shape.
- *
- * Every member is the data plane's own fact: the marker number is the write-order
- * number a list row prints, the two texts are the assemblies it produced, and the
- * byte counts are measured over them. This layer recomputes nothing.
- *
- * @param reading the data plane's reading
- * @returns the view the shared panel draws
- */
-function showViewOf(reading: TopicShowReading): TopicShowView {
-  return {
-    target: {
-      number: reading.target.markerNumber,
-      title: reading.target.title,
-      author: reading.target.createdBy,
-      createdAt: reading.target.createdAt,
-      evicted: reading.target.evicted,
-    },
-    text: reading.text,
-    completeText: reading.completeText,
-    bytes: reading.bytes,
-    budgetBytes: reading.budgetBytes,
-    completeBytes: reading.completeBytes,
-    truncated: reading.truncated,
-    messageCount: reading.messageCount,
-    shownMessageCount: reading.shownMessageCount,
-    omittedMessageCount: reading.omittedMessageCount,
-  };
-}
-
-/**
- * Read one marker row as the page's view row.
- *
- * @param marker the decoded marker
- * @returns the view row
- */
-function markerViewOf(marker: TopicMarkerRow): TopicMarkerView {
-  return {
-    number: marker.number,
-    title: marker.title,
-    author: marker.createdBy,
-    createdAt: marker.createdAt,
-    anchorMessageId: marker.anchorMessageId,
-  };
-}
-
-/**
- * Read one block row as the page's view row.
- *
- * A block's `#n` would come from the marker the same answer named, but the data
- * plane's blocks reading carries blocks only: the markers are not part of that
- * reading. The number therefore stays `null`, which the page draws as "the host
- * could not resolve one" rather than as "this block has no marker", and the
- * marker view is where a write-order number is read from.
- *
- * @param block the decoded block
- * @returns the view row
- */
-function blockViewOf(block: TopicBlockRow): TopicBlockView {
-  return {
-    index: block.index,
-    title: block.title,
-    markerNumber: null,
-    anchorMessageId: block.anchorMessageId,
-    messageCount: block.messageCount,
-    tokens: block.tokens,
-    absorbedTitles: block.absorbedTitles,
-    sparse: block.sparse,
-  };
-}
-
-/**
- * Read the agent-wide reading's caveats as the page's view shape.
- *
- * @param reading the decoded agent-wide reading
- * @returns the degradation the page draws beside the rows
- */
-function degradationViewOf(reading: TopicAllReading): TopicDegradationView {
-  return {
-    reasons: reading.degradation.reasons,
-    unreadableConversations: reading.degradation.unreadableConversations.map((row) => ({
-      conversationId: row.conversationId,
-      message: row.message,
-    })),
-    capped: reading.degradation.capped,
-  };
-}
-
-/**
- * Map one decoded reading onto the view shape the page draws.
- *
- * @param reading the data plane's reading
- * @returns the view reading
- */
-function readingViewOf(reading: TopicListReading): TopicListReadingView {
-  switch (reading.mode) {
-    case "blocks": {
-      const view: TopicBlocksReadingView = {
-        mode: "blocks",
-        conversationId: reading.conversationId,
-        contextMessageCount: reading.contextMessageCount,
-        blocks: reading.blocks.map(blockViewOf),
-      };
-
-      return view;
-    }
-    case "context": {
-      const view: TopicContextReadingView = {
-        mode: "context",
-        conversationId: reading.conversationId,
-        contextMessageCount: reading.contextMessageCount,
-        markers: reading.markers.map(markerViewOf),
-      };
-
-      return view;
-    }
-    case "all": {
-      const view: TopicAllReadingView = {
-        mode: "all",
-        agentId: reading.agentId,
-        markers: reading.markers.map((marker) => ({
-          ...markerViewOf(marker),
-          conversationId: marker.conversationId,
-        })),
-        degradation: degradationViewOf(reading),
-      };
-
-      return view;
-    }
-  }
-}
-
-/**
- * Map one classified failure onto the page's failure arm.
- *
- * Only an engine-written refusal gets the refusal heading; every other failure
- * -- a timeout, a lost channel, an unreadable answer -- is the page's generic
- * failure, told apart by the sentence the host sends.
- *
- * @param failure the data plane's failure
- * @returns the failure the page draws
- */
-function failureViewOf(failure: TopicFailure): TopicFailureView {
-  return {
-    kind: failure.code === "refused" ? "refused" : "failed",
-    message: failure.message,
-  };
-}
-
 /* ------------------------------------------------------------------------- */
 /* The link                                                                  */
 /* ------------------------------------------------------------------------- */
@@ -644,6 +496,18 @@ export function createTopicPageLink(deps: TopicPageLinkDeps): TopicPageLink {
       // go, and the failure is not one the read flow can act on.
     }
   }
+
+  // The jump half reuses the window's own open ports, so this page cannot gain a
+  // second way to show a conversation; a build without them answers no jump.
+  const jump =
+    deps.searchHits === undefined
+      ? null
+      : createTopicPageJump({
+          post: (message) => post(message),
+          binding: deps.binding,
+          ports: deps.searchHits.ports,
+          log: deps.log,
+        });
 
   /**
    * Answer a frame whose id was readable but whose rest was not.
@@ -915,6 +779,10 @@ export function createTopicPageLink(deps: TopicPageLinkDeps): TopicPageLink {
 
         return;
       }
+
+      // The jump is the one request whose target is a conversation the document
+      // itself named; it is answered by the half that owns that decision.
+      if (jump !== null && jump.receive(raw)) return;
 
       if (kind === "topic.page.list") {
         const mode = readMode(frame["mode"]);

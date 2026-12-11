@@ -22,6 +22,7 @@ import { decideHomeSelection, type HomeDiscovery } from "@haruyuki/core/engine";
 import type { HomeSelectionOutcome } from "./controller-contract.js";
 import type { HomeSettingsPort } from "./home-settings.js";
 import type { ShellLog } from "./log.js";
+import type { HomeTakeoverFlow } from "./takeover-home.js";
 
 /**
  * The two facts about the child's start that the move sequence shares with the
@@ -70,7 +71,50 @@ export interface HomeSelectionDeps {
   readonly notifySettings: () => void;
   /** The start facts the composition root owns. */
   readonly runtime: HomeSelectionRuntime;
+  /**
+   * The confirmed takeover of a home another process holds.
+   *
+   * Absent when the shell has no conflict question to ask: a build without the
+   * dialog cannot offer a takeover, and saying so is better than reaching for a
+   * process on the user's behalf.
+   */
+  readonly takeover?: Pick<HomeTakeoverFlow, "request">;
 }
+
+/** Why a confirmed takeover of a held home did not end in a started child. */
+export type HomeTakeoverRefusal =
+  | "closed"
+  | "busy"
+  | "not-configured"
+  | "not-current"
+  | "cancelled"
+  | "choose-directory"
+  | "no-holder"
+  | "refused"
+  | "kill-failed"
+  | "start-failed";
+
+/** What confirming a takeover of a held home did. */
+export type HomeTakeoverResult =
+  | {
+      readonly kind: "started";
+      /** The home the new child serves: the one the takeover freed. */
+      readonly home: string;
+      /** The engine process the takeover stopped, when it named one. */
+      readonly enginePid: number | null;
+      /** Whether the claim read before the takeover was stale. */
+      readonly staleRecovery: boolean;
+    }
+  | {
+      readonly kind: "kept";
+      readonly reason: HomeTakeoverRefusal;
+      /** The home still active after the attempt. */
+      readonly home: string;
+      /** The refusal sentence from the takeover flow or the start path. */
+      readonly detail?: string;
+      /** The takeover flow's stable refusal code, when it produced one. */
+      readonly code?: string;
+    };
 
 /** The home verbs the composition root exposes. */
 export interface HomeSelection {
@@ -90,6 +134,15 @@ export interface HomeSelection {
   inspect(pickedHome?: string): Promise<HomeDiscovery>;
   /** Adopt one confirmed home, or keep the current one. */
   select(home: string): Promise<HomeSelectionOutcome>;
+  /**
+   * Confirm and perform a takeover of the home another process holds, then start
+   * there.
+   *
+   * Only the home this cursor would serve is a candidate: a takeover frees the
+   * directory the next start was going to read, and applying it to any other path
+   * would stop a process for a home this window is not about to use.
+   */
+  takeOver(home: string): Promise<HomeTakeoverResult>;
   /** The start facts shared with the start path. */
   readonly runtime: HomeSelectionRuntime;
 }
@@ -114,6 +167,8 @@ export function createHomeSelection(deps: HomeSelectionDeps): HomeSelection {
   let selecting = false;
   /** A rollback that could not restart the previous child leaves no scope to bind. */
   let withoutLiveCore = false;
+  /** Serializes confirmed takeovers; a second request is answered as busy. */
+  let takeoverInFlight = false;
 
   /** One persisted-choice read per activation; cached even on failure. */
   let load: Promise<void> | null = null;
@@ -420,6 +475,159 @@ export function createHomeSelection(deps: HomeSelectionDeps): HomeSelection {
     }
   }
 
+  /**
+   * The confirmed takeover: free the held home, then start in it.
+   *
+   * The question, the second confirmation and the evidence-gated stop are the
+   * takeover flow's; this sequence owns only what happens around them -- waiting
+   * for an in-flight start, refusing a home this cursor is not about to serve,
+   * and bringing the start facts back in line with the child that now runs.
+   */
+  async function takeOver(home: string): Promise<HomeTakeoverResult> {
+    if (deps.isClosed()) {
+      return { kind: "kept", reason: "closed", home: activeHome };
+    }
+
+    const flow = deps.takeover;
+
+    if (flow === undefined) {
+      return { kind: "kept", reason: "not-configured", home: activeHome };
+    }
+
+    if (takeoverInFlight) {
+      return { kind: "kept", reason: "busy", home: activeHome };
+    }
+
+    await ensureLoaded();
+
+    const candidate = typeof home === "string" ? home.trim() : "";
+
+    // A takeover only ever frees the home the next start will read. Asking about
+    // any other path would stop a process for a directory this window is not
+    // about to use, so the caller is told to adopt that home first.
+    if (candidate === "" || !isAbsolute(candidate) || candidate !== served()) {
+      return { kind: "kept", reason: "not-current", home: activeHome };
+    }
+
+    takeoverInFlight = true;
+
+    try {
+      // A start already running is about to read this home; let it settle so the
+      // takeover does not stop a child this process is in the middle of using.
+      const pending = deps.runtime.starting();
+
+      if (pending !== null) {
+        try {
+          await pending;
+        } catch {
+          // The start path reports its own refusal; this call only waits for it.
+        }
+      }
+
+      if (deps.isClosed()) {
+        return { kind: "kept", reason: "closed", home: activeHome };
+      }
+
+      const outcome = await flow.request(candidate);
+
+      switch (outcome.outcome) {
+        case "cancelled":
+          return { kind: "kept", reason: "cancelled", home: activeHome };
+        case "choose-directory":
+          return { kind: "kept", reason: "choose-directory", home: activeHome };
+        case "no-holder":
+          return { kind: "kept", reason: "no-holder", home: activeHome };
+        case "unavailable":
+          return {
+            kind: "kept",
+            reason: "refused",
+            home: activeHome,
+            detail: outcome.detail,
+            code: outcome.code,
+          };
+        case "refused":
+          return {
+            kind: "kept",
+            reason: "refused",
+            home: activeHome,
+            detail: outcome.detail,
+            code: outcome.code,
+          };
+        case "kill-failed":
+          return {
+            kind: "kept",
+            reason: "kill-failed",
+            home: activeHome,
+            detail: outcome.detail,
+            code: "kill-failed",
+          };
+        case "taken-over":
+        case "already-gone":
+          break;
+      }
+
+      if (deps.isClosed()) {
+        return { kind: "kept", reason: "closed", home: activeHome };
+      }
+
+      deps.markStartAttempted();
+      transitioning = true;
+      deps.notifyWorkspace();
+      deps.notifySettings();
+
+      let started = false;
+
+      try {
+        const trial = deps.startOnce(candidate).then((value) => {
+          started = value;
+          deps.runtime.setStarted(value);
+        });
+
+        deps.runtime.setStarting(trial);
+
+        try {
+          await trial;
+        } catch (error) {
+          // `startOnce` answers refusals as `false`; a throw here is a bug above
+          // it, and the start facts still have to say no child is running.
+          log.failure("HOST_HOME_START_FAILED", error);
+          deps.runtime.setStarted(false);
+        } finally {
+          deps.runtime.setStarting(null);
+        }
+      } finally {
+        transitioning = false;
+
+        if (!deps.isClosed()) {
+          deps.notifySettings();
+          deps.notifyWorkspace();
+        }
+      }
+
+      if (!started) {
+        const detail = deps.statusDetail();
+
+        return {
+          kind: "kept",
+          reason: "start-failed",
+          home: activeHome,
+          ...(detail === undefined ? {} : { detail }),
+        };
+      }
+
+      withoutLiveCore = false;
+
+      return {
+        kind: "started",
+        home: candidate,
+        enginePid: outcome.enginePid,
+        staleRecovery: outcome.staleRecovery,
+      };
+    } finally {
+      takeoverInFlight = false;
+    }
+  }
+
   return {
     path: () => activeHome,
     served,
@@ -429,6 +637,7 @@ export function createHomeSelection(deps: HomeSelectionDeps): HomeSelection {
     ensureLoaded,
     inspect,
     select,
+    takeOver,
     runtime: deps.runtime,
   };
 }

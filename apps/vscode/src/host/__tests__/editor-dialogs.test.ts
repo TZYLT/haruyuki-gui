@@ -20,13 +20,16 @@ vi.mock("vscode", () => ({
 }));
 
 const {
+  askHomeTakeover,
   confirmAgentCommand,
+  confirmHomeTakeover,
   confirmMaintenanceRecompile,
   confirmMaintenanceStop,
   pickAgentPreset,
 } = await import("../editor-dialogs.js");
 const { maintenanceRecompileQuestion, maintenanceStopQuestion } =
   await import("../maintenance-command-wiring.js");
+const { takeoverConfirmationOf, takeoverPromptOf } = await import("../takeover-home.js");
 
 beforeEach(() => {
   host.warning.mockReset();
@@ -166,5 +169,108 @@ describe("picking an agent preset", () => {
     host.pick.mockResolvedValueOnce(undefined);
 
     await expect(pickAgentPreset(["blank", "memo"])).resolves.toBeUndefined();
+  });
+});
+
+describe("the home-conflict question", () => {
+  /** A holder claim with a child engine, the way the lock reports one. */
+  const claimed = {
+    pid: 1200,
+    hostPid: 1200,
+    enginePid: 4300,
+    shell: "desktop" as const,
+    startedAt: Date.UTC(2026, 0, 2),
+    heartbeatAt: Date.UTC(2026, 0, 2) + 10,
+    alive: false,
+    stale: true,
+    legacy: false,
+  };
+
+  it("maps the takeover answer, and asks with the facts and the impact", async () => {
+    const prompt = takeoverPromptOf({
+      home: "/engine/home",
+      present: true,
+      holder: claimed,
+      stale: true,
+    });
+
+    expect(prompt).not.toBeNull();
+    host.warning.mockResolvedValueOnce("Take over");
+
+    await expect(askHomeTakeover(prompt!)).resolves.toBe("take-over");
+    expect(host.warning).toHaveBeenCalledWith(
+      "This engine directory is in use",
+      { modal: true, detail: prompt!.detail },
+      "Take over",
+      "Choose another directory",
+      "Cancel",
+    );
+    expect(prompt!.detail).toContain("Host process: 1200");
+    expect(prompt!.detail).toContain("disconnects the other Haruyuki");
+  });
+
+  it("withholds the takeover answer when no engine may be stopped", async () => {
+    // The engine pid is omitted rather than set to `undefined`: the claim's
+    // shape forbids an explicit undefined, which is the same rule a reader of
+    // the record follows.
+    const prompt = takeoverPromptOf({
+      home: "/engine/home",
+      present: true,
+      holder: {
+        pid: claimed.pid,
+        hostPid: claimed.hostPid,
+        shell: claimed.shell,
+        startedAt: claimed.startedAt,
+        heartbeatAt: claimed.heartbeatAt,
+        alive: claimed.alive,
+        stale: claimed.stale,
+        legacy: claimed.legacy,
+      },
+      stale: true,
+    });
+
+    expect(prompt?.takeOverEnabled).toBe(false);
+    host.warning.mockResolvedValueOnce("Choose another directory");
+
+    await expect(askHomeTakeover(prompt!)).resolves.toBe("choose-directory");
+    expect(host.warning).toHaveBeenCalledWith(
+      "This engine directory is in use",
+      { modal: true, detail: prompt!.detail },
+      "Choose another directory",
+      "Cancel",
+    );
+  });
+
+  it("treats a dismissal as a cancel", async () => {
+    const prompt = takeoverPromptOf({
+      home: "/engine/home",
+      present: true,
+      holder: claimed,
+      stale: true,
+    });
+
+    host.warning.mockResolvedValueOnce(undefined);
+
+    await expect(askHomeTakeover(prompt!)).resolves.toBe("cancel");
+  });
+
+  it("answers true only for the accept label of the second question", async () => {
+    const confirmation = takeoverConfirmationOf(4300);
+
+    host.warning.mockResolvedValueOnce("Stop the engine and take over");
+    await expect(confirmHomeTakeover(confirmation)).resolves.toBe(true);
+    expect(host.warning).toHaveBeenCalledWith(
+      "Stop the other engine and take over?",
+      { modal: true, detail: confirmation.detail },
+      "Stop the engine and take over",
+      "Cancel",
+    );
+    expect(confirmation.detail).toContain("4300");
+
+    host.warning.mockResolvedValueOnce("Cancel");
+    await expect(confirmHomeTakeover(confirmation)).resolves.toBe(false);
+
+    host.warning.mockResolvedValueOnce(undefined);
+    await expect(confirmHomeTakeover(confirmation)).resolves.toBe(false);
   });
 });

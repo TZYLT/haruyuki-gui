@@ -246,6 +246,21 @@ describe("the schedule page's list direction", () => {
             pausedReason: null,
             // The read projected the next run, so the row carries that reading.
             nextRun: { state: "derived", at: "2026-01-02T09:00:00.000Z", readVia: "list" },
+            // A task that never ran carries no last run, and the row states that
+            // rather than a projection of empty values.
+            lastRun: null,
+            // The editable current values travel with the row, so the form can
+            // prefill what the engine holds now.
+            edit: {
+              description: "a morning digest",
+              conversationId: "conv-1",
+              recurring: true,
+              prompt: "summarise the day",
+              payload: null,
+              catchUp: null,
+              timeoutMinutes: null,
+              waitMinutes: null,
+            },
           },
         ],
       },
@@ -759,5 +774,126 @@ describe("the schedule page's binding", () => {
 
     expect(test.calls).toEqual([]);
     expect(test.posted).toEqual([]);
+  });
+});
+
+describe("the schedule page's edit direction", () => {
+  /** One edit frame as the document posts it. */
+  function editRequest(input: Record<string, unknown>): Record<string, unknown> {
+    return request({ action: "update", requestId: "edit-1", input });
+  }
+
+  it("proves ownership first, sends only the fields the edit names, and reads it back", async () => {
+    const test = harness();
+
+    test.link.receive(
+      editRequest({ taskId: "task-1", timezone: "Asia/Tokyo", timeoutMinutes: 15 }),
+    );
+
+    const [answer] = await waitForAnswers(test, 1);
+
+    // The ownership read, the partial patch and the read-back are the three
+    // commands one edit sends; no member the edit did not name travels.
+    expect(test.calls.map((call) => call.capability)).toEqual([
+      "schedule.get",
+      "schedule.update",
+      "schedule.get",
+    ]);
+    expect(test.calls[1]?.body).toEqual({
+      task_id: "task-1",
+      timezone: "Asia/Tokyo",
+      timeout_minutes: 15,
+    });
+    expect(answer).toMatchObject({
+      kind: "schedule.page.answer",
+      requestId: "edit-1",
+      binding: PAIR,
+      result: {
+        ok: true,
+        value: {
+          task: { id: "task-1", timezone: "UTC" },
+          readback: { action: "get", taskId: "task-1" },
+        },
+      },
+    });
+  });
+
+  it("answers an edit shape it cannot read without sending it", async () => {
+    const test = harness();
+
+    test.link.receive(editRequest({ taskId: "", timezone: "Asia/Tokyo" }));
+
+    const [answer] = await waitForAnswers(test, 1);
+
+    expect(test.calls).toEqual([]);
+    expect(answer).toMatchObject({
+      kind: "schedule.page.answer",
+      requestId: "edit-1",
+      result: { ok: false, error: { code: "invalid-input" } },
+    });
+  });
+
+  it("refuses an edit of a task the panel's agent does not own", async () => {
+    const test = harness({
+      reply: (call) =>
+        call.capability === "schedule.get"
+          ? answered({ found: true, task: taskWire({ agent_id: "agent-b" }) })
+          : defaultAnswer(call),
+    });
+
+    test.link.receive(editRequest({ taskId: "task-1", name: "Renamed" }));
+
+    const [answer] = await waitForAnswers(test, 1);
+
+    expect(test.calls.map((call) => call.capability)).toEqual(["schedule.get"]);
+    expect(answer).toMatchObject({
+      result: { ok: false, error: { code: "refused" } },
+    });
+  });
+
+  it("draws the last run and the editable values the read carried", async () => {
+    const test = harness({
+      reply: () =>
+        answered({
+          tasks: [
+            taskWire({
+              last_run_at: "2026-01-03T09:00:00.000Z",
+              last_outcome_v2: "failed",
+              last_run_error: "the runtime was not available",
+              failed_count: 2,
+              timeout_minutes: 15,
+              wait_minutes: 5,
+              catch_up: true,
+              payload: "echo hi",
+            }),
+          ],
+        }),
+    });
+
+    test.link.receive(request({ requestId: "list-1" }));
+
+    const [answer] = await waitForAnswers(test, 1);
+
+    if (answer === undefined) throw new Error("the listing was not answered");
+
+    const value = (answer["result"] as { value: Record<string, unknown>[] }).value;
+
+    expect(value[0]).toMatchObject({
+      lastRun: {
+        at: "2026-01-03T09:00:00.000Z",
+        outcome: "failed",
+        legacyOutcome: null,
+        error: "the runtime was not available",
+        failedCount: 2,
+      },
+      edit: {
+        description: "a morning digest",
+        conversationId: "conv-1",
+        recurring: true,
+        timeoutMinutes: 15,
+        waitMinutes: 5,
+        catchUp: true,
+      },
+    });
   });
 });

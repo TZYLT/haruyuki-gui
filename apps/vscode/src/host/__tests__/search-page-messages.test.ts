@@ -271,6 +271,67 @@ describe("reading the document's request", () => {
     expect(h.calls).toEqual([{ query: "", allAgents: false }]);
   });
 
+  it("forwards the date bounds a request stated, and neither when it stated none", () => {
+    const both = harness();
+
+    both.deliver({
+      ...(request("needle", "search-1") as Record<string, unknown>),
+      startDate: "2026-01-01",
+      endDate: "2026-01-31",
+    });
+
+    expect(both.calls).toEqual([
+      {
+        query: "needle",
+        allAgents: false,
+        startDate: "2026-01-01",
+        endDate: "2026-01-31",
+      },
+    ]);
+
+    const oneEnded = harness();
+
+    oneEnded.deliver({
+      ...(request("needle", "search-1") as Record<string, unknown>),
+      startDate: "2026-01-01",
+    });
+
+    expect(oneEnded.calls).toEqual([
+      { query: "needle", allAgents: false, startDate: "2026-01-01" },
+    ]);
+    expect(oneEnded.calls[0]).not.toHaveProperty("endDate");
+  });
+
+  it("treats a blank date field as no bound and refuses a non-string one", async () => {
+    const blank = harness();
+
+    blank.deliver({
+      ...(request("needle", "search-1") as Record<string, unknown>),
+      startDate: "   ",
+    });
+
+    // A blank field is a condition nobody stated; it must not travel as "".
+    expect(blank.calls).toEqual([{ query: "needle", allAgents: false }]);
+
+    for (const startDate of [20260101, ["2026-01-01"]] as const) {
+      const h = harness();
+
+      h.deliver({
+        ...(request("needle", "search-1") as Record<string, unknown>),
+        startDate,
+      });
+      await tick();
+
+      expect(h.calls).toEqual([]);
+      expect(h.sent).toHaveLength(1);
+      expect(h.sent[0]).toMatchObject({
+        kind: "search.page.failed",
+        requestId: "search-1",
+        reason: "error",
+      });
+    }
+  });
+
   it("ignores unknown members rather than refusing a newer request", () => {
     const h = harness();
 

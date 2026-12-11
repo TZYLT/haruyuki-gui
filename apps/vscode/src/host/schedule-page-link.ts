@@ -101,6 +101,7 @@ import {
   pageRunPageOf,
   pageTaskOf,
   pageTriggerOutcomeOf,
+  pageUpdateInputOf,
   pageWriteReceiptOf,
   parseCreateLine,
 } from "./schedule-page-port.js";
@@ -167,6 +168,9 @@ const STILL_PRESENT = "The engine still reports the task after the delete, so no
 /** The sentence for a delete whose outcome a re-read could not settle. */
 const DELETE_UNCONFIRMED =
   "The delete was sent, but the engine could not be re-read to confirm it.";
+
+/** The sentence for an edit whose frame does not describe an update input. */
+const UNREADABLE_UPDATE = "The edit could not be read as an update of one scheduled task.";
 
 /* ------------------------------------------------------------------------- */
 /* The link                                                                  */
@@ -570,6 +574,71 @@ export function createSchedulePageLink(deps: SchedulePageLinkDeps): SchedulePage
   }
 
   /**
+   * Apply one partial edit the document built, then read the task back.
+   *
+   * The frame is validated into the action's input before anything is sent, and
+   * the task it names is proved to be the panel's pair's before the patch leaves.
+   * A read-back that fails does not unsay the write: the engine applied it, so the
+   * receipt is forwarded and the page follows the `get` its read-back names.
+   *
+   * @param requestId the id the document minted
+   * @param binding the pair the panel shows
+   * @param raw the frame's `input`, unvalidated
+   */
+  async function runUpdate(
+    requestId: string,
+    binding: TrustedBinding,
+    raw: unknown,
+  ): Promise<void> {
+    const input = pageUpdateInputOf(raw);
+
+    if (input === null) {
+      answerFailure(requestId, binding, {
+        code: "invalid-input",
+        message: UNREADABLE_UPDATE,
+        engineText: null,
+      });
+
+      return;
+    }
+
+    const verdict = await readOwned(binding, input.taskId);
+
+    if (verdict.kind === "failed") {
+      answerFailure(requestId, binding, verdict.failure);
+
+      return;
+    }
+
+    if (verdict.kind !== "read") {
+      answerFailure(requestId, binding, {
+        code: verdict.kind === "absent" ? "not-found" : "refused",
+        message: verdict.kind === "absent" ? MISSING_TASK : FOREIGN_TASK,
+        engineText: null,
+      });
+
+      return;
+    }
+
+    const settled = await actions.update(input);
+
+    if (!settled.ok) {
+      deps.log("SCHEDULE_PAGE_UPDATE_FAILED", { code: settled.error.code });
+      answerFailure(requestId, binding, pageFailureOf(settled.error));
+
+      return;
+    }
+
+    const receipt = pageWriteReceiptOf(settled.value);
+    const read = await readBack(binding, input.taskId);
+
+    const value: SchedulePageWriteReceipt =
+      read === null ? receipt : { ...receipt, task: pageTaskOf(read) };
+
+    answer(requestId, binding, { ok: true, value });
+  }
+
+  /**
    * Pause or resume one task the panel's pair owns, then read it back.
    *
    * The write is answered with the engine's post-write state when the read-back
@@ -821,6 +890,12 @@ export function createSchedulePageLink(deps: SchedulePageLinkDeps): SchedulePage
         return;
       }
 
+      if (request.kind === "update") {
+        answerFailure(request.requestId, null, hostFailure(NO_BINDING_WRITE));
+
+        return;
+      }
+
       answerFailure(request.requestId, null, hostFailure(NO_BINDING_READ));
 
       return;
@@ -834,6 +909,12 @@ export function createSchedulePageLink(deps: SchedulePageLinkDeps): SchedulePage
 
     if (request.kind === "create") {
       void runCreate(request.requestId, binding, request.line);
+
+      return;
+    }
+
+    if (request.kind === "update") {
+      void runUpdate(request.requestId, binding, request.input);
 
       return;
     }

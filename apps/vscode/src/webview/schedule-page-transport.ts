@@ -55,6 +55,7 @@ import type {
   SchedulePageRunQuery,
   SchedulePageTask,
   SchedulePageTriggerOutcome,
+  SchedulePageUpdateInput,
   SchedulePageWriteReceipt,
 } from "@haruyuki/ui";
 
@@ -321,6 +322,7 @@ export function useSchedulePageActions(
           action,
           ...(payload.taskId === undefined ? {} : { taskId: payload.taskId }),
           ...(payload.line === undefined ? {} : { line: payload.line }),
+          ...(payload.input === undefined ? {} : { input: payload.input }),
           ...(payload.query === undefined ? {} : { query: payload.query }),
         });
       });
@@ -386,6 +388,11 @@ export function useSchedulePageActions(
       return readCreateAnswer(asked.value) ?? { state: "failed", failure: UNREADABLE };
     };
 
+    const update = async (
+      input: SchedulePageUpdateInput,
+    ): Promise<SchedulePageResult<SchedulePageWriteReceipt>> =>
+      valueOf(await ask("update", { input: { ...input } }), readWriteReceipt);
+
     const trigger = async (
       taskId: string,
     ): Promise<SchedulePageResult<SchedulePageTriggerOutcome>> =>
@@ -405,6 +412,7 @@ export function useSchedulePageActions(
       get,
       runs,
       create,
+      update,
       trigger,
       pause,
       resume,
