@@ -302,4 +302,25 @@ describe("system reminders as data", () => {
     expect(collectReminderParts(content)).toEqual([reminder("agent-only context")]);
     expect(parseUserContent(content)).toEqual([textSpan("the reader's own words")]);
   });
+
+  it("extracts passive recall reminders into recall spans and excludes them from system reminders", () => {
+    const recallReminder =
+      '<system-reminder>\n<recall-injected items="3" transcript="2" memory="1" />\nAutomatic recall body\n</system-reminder>';
+    const content = [
+      { type: "text", text: recallReminder },
+      { type: "text", text: "what did we decide?" },
+    ];
+
+    expect(collectReminderParts(content)).toEqual([]);
+    expect(parseUserContent(content)).toEqual([
+      {
+        kind: "recall",
+        items: 3,
+        transcript: 2,
+        memory: 1,
+        text: "Automatic recall body",
+      },
+      textSpan("what did we decide?"),
+    ]);
+  });
 });

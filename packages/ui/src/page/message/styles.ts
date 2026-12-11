@@ -206,6 +206,68 @@ export const MESSAGE_CSS = `
   animation: hz-reasoning-open var(--ui-motion-duration-2) var(--ui-motion-easing-3);
 }
 
+.hz-message-recall {
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-2);
+  background-color: var(--ui-color-surface-2);
+  overflow: hidden;
+}
+
+.hz-message-recall__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  width: 100%;
+  margin: var(--ui-space-0);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: none;
+  background: transparent;
+  color: var(--ui-color-neutral-2);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  font-weight: var(--ui-font-weight-2);
+  line-height: var(--ui-font-lineHeight-2);
+  text-align: start;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-message-recall__toggle:hover {
+  background-color: var(--ui-color-surface-hover);
+  color: var(--ui-color-neutral-1);
+}
+
+.hz-message-recall__chevron {
+  display: inline-flex;
+  flex-shrink: 0;
+  transform: rotate(-90deg);
+  transition: transform var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-message-recall[data-expanded="true"] .hz-message-recall__chevron {
+  transform: rotate(0deg);
+}
+
+.hz-message-recall__summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hz-message-recall__body {
+  padding: var(--ui-space-2) var(--ui-space-3) var(--ui-space-3);
+  border-top: 1px solid var(--ui-color-border-subtle);
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  animation: hz-reasoning-open var(--ui-motion-duration-2) var(--ui-motion-easing-3);
+}
+
 /* An error keeps the danger tone for the frame and the original wording for
    the body. The detail is monospace because it is usually a stack or a wire
    payload, where proportional text destroys the thing being read. */

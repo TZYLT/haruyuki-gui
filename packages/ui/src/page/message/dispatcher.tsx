@@ -29,6 +29,7 @@ import { CodeBlockView } from "./code.js";
 import { ErrorBlockView } from "./error.js";
 import { NoticeBlockView } from "./notice.js";
 import { ReasoningBlockView } from "./reasoning.js";
+import { RecallBlockView } from "./recall.js";
 import { TextBlockView } from "./text.js";
 import { ToolCallBlockView } from "./tool-call.js";
 import { SummaryBlockView } from "./summary.js";
@@ -141,6 +142,8 @@ function renderBlock(block: Block, collapse: MessageCollapseProps): ReactElement
       return <ToolCallBlockView block={block} />;
     case "reasoning":
       return <ReasoningBlockView block={block} />;
+    case "recall":
+      return <RecallBlockView block={block} />;
     case "error":
       return <ErrorBlockView block={block} />;
     case "summary":

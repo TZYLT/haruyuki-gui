@@ -23,6 +23,7 @@ export type {
   ImageSource,
   NoticeBlock,
   ReasoningBlock,
+  RecallBlock,
   SummaryBlock,
   SummaryCompactionStats,
   SummaryTrimStats,

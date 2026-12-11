@@ -25,6 +25,7 @@ import type {
   BlockId,
   ErrorBlock,
   NoticeBlock,
+  RecallBlock,
   SummaryBlock,
   SummaryCompactionStats,
   SummaryTrimStats,
@@ -38,6 +39,7 @@ import {
   collectReminderParts,
   parseUserContent,
   type NoticeSpan,
+  type RecallSpan,
   type TaskNotificationSpan,
 } from "./notice.js";
 import { appendParts, createPartsCursor } from "./parts.js";
@@ -404,6 +406,8 @@ function appendUserSpans(state: MessageState, spans: readonly NoticeSpan[]): voi
   for (const span of spans) {
     if (span.kind === "notice") {
       putState(state, userNoticeBlock(state, span));
+    } else if (span.kind === "recall") {
+      putState(state, userRecallBlock(state, span));
     } else {
       putState(state, userTextBlock(state, span.text));
     }
@@ -438,6 +442,21 @@ function userNoticeBlock(state: MessageState, span: TaskNotificationSpan): Notic
     type: "notice",
     category: "task-notification",
     title: span.title,
+    text: span.text,
+  };
+}
+
+/** Build one passive recall block for a user message. */
+function userRecallBlock(state: MessageState, span: RecallSpan): RecallBlock {
+  return {
+    id: blockIdFor(state.messageId, "recall", nextOrdinal(state, "recall")),
+    messageId: state.messageId,
+    runId: state.runId,
+    role: state.role,
+    type: "recall",
+    items: span.items,
+    transcript: span.transcript,
+    memory: span.memory,
     text: span.text,
   };
 }
@@ -652,7 +671,7 @@ function putState(state: MessageState, block: Block): void {
 }
 
 /** Take the next ordinal for one block type and count it up. */
-function nextOrdinal(state: MessageState, type: "text" | "notice"): number {
+function nextOrdinal(state: MessageState, type: "text" | "notice" | "recall"): number {
   const ordinal = state.ordinals.get(type) ?? 0;
   state.ordinals.set(type, ordinal + 1);
   return ordinal;

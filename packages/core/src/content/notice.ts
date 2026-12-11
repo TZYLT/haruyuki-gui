@@ -52,8 +52,62 @@ export type TaskNotificationSpan = {
   readonly text: string;
 };
 
+/** One passive memory recall injection, separated from user prose. */
+export type RecallSpan = {
+  readonly kind: "recall";
+  readonly items: number;
+  readonly transcript: number;
+  readonly memory: number;
+  readonly text: string;
+};
+
 /** One displayable piece of user content, in source order. */
-export type NoticeSpan = TextSpan | TaskNotificationSpan;
+export type NoticeSpan = TextSpan | TaskNotificationSpan | RecallSpan;
+
+const RECALL_MARKER_PATTERN =
+  /^<recall-injected\s+items="(\d+)"\s+transcript="(\d+)"\s+memory="(\d+)"\s*\/>/;
+
+/**
+ * Parse a `<recall-injected ... />` reminder body.
+ * Returns `null` when the inner text is a regular (non-recall) system reminder.
+ */
+export function parseRecallReminder(innerText: string): {
+  readonly items: number;
+  readonly transcript: number;
+  readonly memory: number;
+  readonly body: string;
+} | null {
+  const trimmed = innerText.trim();
+  const match = RECALL_MARKER_PATTERN.exec(trimmed);
+  if (match === null) {
+    return null;
+  }
+
+  return {
+    items: Number(match[1]),
+    transcript: Number(match[2]),
+    memory: Number(match[3]),
+    body: unescapeXml(trimmed.slice(match[0].length).trim()),
+  };
+}
+
+function extractRecallSpans(text: string): RecallSpan[] {
+  const spans: RecallSpan[] = [];
+  const pattern = /<system-reminder>([\s\S]*?)<\/system-reminder>/g;
+  for (const match of text.matchAll(pattern)) {
+    const parsed = parseRecallReminder(match[1] ?? "");
+    if (parsed !== null) {
+      spans.push({
+        kind: "recall",
+        items: parsed.items,
+        transcript: parsed.transcript,
+        memory: parsed.memory,
+        text: parsed.body,
+      });
+    }
+  }
+  return spans;
+}
 
 /**
  * The engine's reminder shape. Global and non-greedy for the same reason as the
@@ -313,7 +367,7 @@ export function extractNotifications(text: string): readonly NoticeSpan[] {
  */
 export function parseUserContent(content: unknown): readonly NoticeSpan[] {
   if (typeof content === "string") {
-    return extractNotifications(content);
+    return [...extractRecallSpans(content), ...extractNotifications(content)];
   }
 
   if (!Array.isArray(content)) {
@@ -332,8 +386,10 @@ export function parseUserContent(content: unknown): readonly NoticeSpan[] {
       continue;
     }
 
+    spans.push(...extractRecallSpans(record.text));
+
     // A part that is entirely reminder text carries agent context, not prose.
-    // Whitespace-only parts are equally empty and produce no span.
+    // Whitespace-only parts are equally empty and produce no text/notice span.
     if (stripReminders(record.text).trim().length === 0) {
       continue;
     }
@@ -437,7 +493,7 @@ export function collectReminderParts(content: unknown): readonly ReminderPart[] 
   if (typeof content === "string") {
     const part = readReminderPart(content);
 
-    return part === null ? [] : [part];
+    return part === null || parseRecallReminder(part.text) !== null ? [] : [part];
   }
 
   if (!Array.isArray(content)) {
@@ -459,7 +515,7 @@ export function collectReminderParts(content: unknown): readonly ReminderPart[] 
 
     const part = readReminderPart(record.text);
 
-    if (part !== null) {
+    if (part !== null && parseRecallReminder(part.text) === null) {
       parts.push(part);
     }
   }

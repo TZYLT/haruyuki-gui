@@ -232,6 +232,25 @@ export interface SummaryTrimStats {
   readonly foldedTopicIds?: readonly string[];
 }
 
+/**
+ * Passive memory recall injected before a user turn.
+ *
+ * Rendered as a collapsed-by-default disclosure block in the conversation
+ * stream showing how many passages were recalled from earlier conversations and
+ * memory files.
+ */
+export interface RecallBlock extends BlockBase {
+  readonly type: "recall";
+  /** Total recalled passages reported by the engine marker. */
+  readonly items: number;
+  /** Number of passages from earlier conversations. */
+  readonly transcript: number;
+  /** Number of passages from memory files. */
+  readonly memory: number;
+  /** The recalled body text with the XML marker stripped. */
+  readonly text: string;
+}
+
 /** Every block a conversation can contain. */
 export type Block =
   | TextBlock
@@ -239,6 +258,7 @@ export type Block =
   | ImageBlock
   | ToolCallBlock
   | ReasoningBlock
+  | RecallBlock
   | NoticeBlock
   | ErrorBlock
   | SummaryBlock

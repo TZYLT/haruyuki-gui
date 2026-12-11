@@ -62,6 +62,11 @@ export const component = {
   "component.transcript.retry": "Try again",
   "component.transcript.pick": "Choose a subagent run",
   "component.message.reasoningLabel": "Reasoning",
+  "component.message.recallSummary": "Recalled {items, plural, one {# passage} other {# passages}}",
+  "component.message.recallTranscript":
+    "{count, plural, one {# earlier conversation} other {# earlier conversations}}",
+  "component.message.recallMemory":
+    "{count, plural, one {# memory passage} other {# memory passages}}",
   "component.message.errorLabel": "Error",
   "component.message.errorType": "Type: {type}",
   "component.message.errorDetail": "Original detail",

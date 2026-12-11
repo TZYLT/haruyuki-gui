@@ -142,6 +142,29 @@ export function sanitizeBlock(block: Block): Block {
         text: asText(block.text),
       };
     }
+    case "recall": {
+      const base = copyBase(block);
+      return {
+        id: base.id,
+        messageId: base.messageId,
+        runId: base.runId,
+        role: base.role,
+        type: "recall",
+        items:
+          typeof block.items === "number" && Number.isFinite(block.items)
+            ? Math.max(0, Math.trunc(block.items))
+            : 0,
+        transcript:
+          typeof block.transcript === "number" && Number.isFinite(block.transcript)
+            ? Math.max(0, Math.trunc(block.transcript))
+            : 0,
+        memory:
+          typeof block.memory === "number" && Number.isFinite(block.memory)
+            ? Math.max(0, Math.trunc(block.memory))
+            : 0,
+        text: asText(block.text),
+      };
+    }
     case "notice": {
       const base = copyBase(block);
       return {
