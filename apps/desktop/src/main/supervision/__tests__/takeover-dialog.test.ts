@@ -16,14 +16,18 @@ import { describe, expect, it } from "vitest";
 
 import type { HomeLockHolder, HomeLockInspection } from "@haruyuki/core";
 import type { TakeoverResult, TakeoverSubject } from "@haruyuki/core/supervision";
+import { createTranslator } from "@haruyuki/ui/i18n/core";
 
 import {
+  TAKEOVER_DIALOG_COPY_EN,
   createTakeoverDialog,
   holderLinesOf,
   resolveTakeoverDialogLabels,
   startRecoveryOf,
   takeoverBlockOf,
+  type TakeoverDialogCopyKey,
   type TakeoverDialogDeps,
+  type TakeoverDialogTranslate,
   type TakeoverEvent,
   type TakeoverMessageBoxOptions,
   type TakeoverNotice,
@@ -32,6 +36,16 @@ import {
 const HOME = "C:\\Users\\Example\\Haruyuki";
 const STARTED_AT = Date.UTC(2026, 0, 2, 3, 4, 5);
 const HEARTBEAT_AT = STARTED_AT + 30_000;
+
+/**
+ * The two catalogues the dialog's takeover sentences come from.
+ *
+ * The assertions read the catalogue rather than pasting its English, so a
+ * sentence that moves or is reworded fails here only when the dialog stopped
+ * using the key -- not when a translator improved the wording.
+ */
+const EN = createTranslator("en");
+const ZH = createTranslator("zh-CN");
 
 /** The claim under test; every field can be replaced per case. */
 function holderOf(overrides: Partial<HomeLockHolder> = {}): HomeLockHolder {
@@ -98,6 +112,8 @@ function harness(
     readonly responses?: readonly number[];
     readonly result?: TakeoverResult;
     readonly inspection?: HomeLockInspection;
+    /** The catalogue binding; absent means the module's English defaults. */
+    readonly translate?: TakeoverDialogTranslate;
   } = {},
 ): Harness {
   const holder = options.holder === undefined ? holderOf() : options.holder;
@@ -125,6 +141,7 @@ function harness(
     notify: (notice) => {
       notices.push(notice);
     },
+    ...(options.translate === undefined ? {} : { translate: options.translate }),
   };
 
   return { deps, boxes, subjects, events, notices };
@@ -155,10 +172,12 @@ describe("the conflict dialog's facts", () => {
 
     expect(box?.message).toContain(HOME);
     expect(box?.message).toContain("Haruyuki for VS Code");
-    expect(box?.detail).toContain("loses its connection to the engine");
-    expect(box?.detail).toContain("Unsaved input");
-    expect(box?.detail).toContain("interrupted");
-    expect(box?.buttons).toEqual(["Take over", "Choose another directory", "Cancel"]);
+    expect(box?.detail).toContain(EN("error.runtimeHomeTakeOverImpact"));
+    expect(box?.buttons).toEqual([
+      EN("error.runtimeHomeTakeOver"),
+      EN("error.runtimeHomeChooseOther"),
+      EN("error.runtimeHomeTakeOverCancel"),
+    ]);
     expect(box?.defaultId).toBe(box?.cancelId);
     expect(box?.cancelId).toBe(2);
   });
@@ -181,6 +200,62 @@ describe("the conflict dialog's facts", () => {
   });
 });
 
+describe("the dialog's English fallbacks", () => {
+  it("say exactly what the English catalogue says", () => {
+    // The dialog is handed a translator in production; without one it draws these
+    // defaults. Pinning them to the catalogue is what keeps that fallback from
+    // becoming a second, slowly diverging copy of the sentences.
+    for (const key of Object.keys(TAKEOVER_DIALOG_COPY_EN) as TakeoverDialogCopyKey[]) {
+      expect(TAKEOVER_DIALOG_COPY_EN[key], key).toBe(EN(key));
+    }
+  });
+});
+
+describe("the dialog in a Chinese window", () => {
+  it("asks and confirms in Chinese through the catalogue binding", async () => {
+    const run = harness({ responses: [0, 0], translate: ZH });
+    const dialog = createTakeoverDialog(run.deps);
+
+    await dialog.show(HOME);
+
+    expect(run.boxes).toHaveLength(2);
+
+    const [first, confirmation] = run.boxes;
+
+    expect(first?.buttons).toEqual([
+      ZH("error.runtimeHomeTakeOver"),
+      ZH("error.runtimeHomeChooseOther"),
+      ZH("error.runtimeHomeTakeOverCancel"),
+    ]);
+    expect(first?.detail).toContain(ZH("error.runtimeHomeTakeOverImpact"));
+    expect(confirmation?.title).toBe(ZH("error.runtimeHomeTakeOverTitle"));
+    expect(confirmation?.buttons).toEqual([
+      ZH("error.runtimeHomeTakeOverConfirm"),
+      ZH("error.runtimeHomeTakeOverCancel"),
+    ]);
+    // The Chinese catalogue says "Agent", never 代理, and the dialog's own
+    // vocabulary (the holder fields) is still the module's English for now.
+    expect(JSON.stringify(run.boxes)).not.toContain("代理");
+  });
+
+  it("names a blind stop in Chinese", async () => {
+    const run = harness({
+      holder: holderWithoutEngine(),
+      responses: [0],
+      translate: ZH,
+    });
+    const dialog = createTakeoverDialog(run.deps);
+
+    await dialog.show(HOME);
+
+    expect(run.boxes[0]?.detail).toContain(ZH("error.runtimeHomeTakeOverNoEngine"));
+    expect(run.boxes[0]?.buttons).toEqual([
+      ZH("error.runtimeHomeChooseOther"),
+      ZH("error.runtimeHomeTakeOverCancel"),
+    ]);
+  });
+});
+
 describe("the second confirmation", () => {
   it("asks twice, then names the engine pid and calls back once", async () => {
     const run = harness({ responses: [0, 0] });
@@ -192,9 +267,12 @@ describe("the second confirmation", () => {
 
     const [, confirmation] = run.boxes;
 
-    expect(confirmation?.title).toBe("Stop the other engine and take over?");
+    expect(confirmation?.title).toBe(EN("error.runtimeHomeTakeOverTitle"));
     expect(confirmation?.message).toContain("4300");
-    expect(confirmation?.buttons).toEqual(["Stop the engine and take over", "Cancel"]);
+    expect(confirmation?.buttons).toEqual([
+      EN("error.runtimeHomeTakeOverConfirm"),
+      EN("error.runtimeHomeTakeOverCancel"),
+    ]);
     expect(confirmation?.defaultId).toBe(1);
 
     expect(run.subjects).toEqual([
@@ -253,8 +331,11 @@ describe("the blind-stop refusals", () => {
 
     expect(takeoverBlockOf(holderWithoutEngine())).toBe("no-engine-pid");
     expect(run.boxes).toHaveLength(1);
-    expect(run.boxes[0]?.buttons).toEqual(["Choose another directory", "Cancel"]);
-    expect(run.boxes[0]?.detail).toContain("records no engine process");
+    expect(run.boxes[0]?.buttons).toEqual([
+      EN("error.runtimeHomeChooseOther"),
+      EN("error.runtimeHomeTakeOverCancel"),
+    ]);
+    expect(run.boxes[0]?.detail).toContain(EN("error.runtimeHomeTakeOverNoEngine"));
     expect(run.subjects).toEqual([]);
     expect(outcome).toEqual({ outcome: "choose-directory", home: HOME });
   });
@@ -266,8 +347,11 @@ describe("the blind-stop refusals", () => {
     await dialog.show(HOME);
 
     expect(takeoverBlockOf(holderOf({ enginePid: 1200 }))).toBe("engine-pid-is-host");
-    expect(run.boxes[0]?.buttons).toEqual(["Choose another directory", "Cancel"]);
-    expect(run.boxes[0]?.detail).toContain("host process as the engine");
+    expect(run.boxes[0]?.buttons).toEqual([
+      EN("error.runtimeHomeChooseOther"),
+      EN("error.runtimeHomeTakeOverCancel"),
+    ]);
+    expect(run.boxes[0]?.detail).toContain(EN("error.runtimeHomeTakeOverEngineIsHost"));
     expect(run.subjects).toEqual([]);
   });
 
@@ -295,7 +379,7 @@ describe("the stale recovery notice", () => {
     expect(run.notices).toEqual([
       {
         kind: "stale-lock-reclaimed",
-        title: "Recovered a stale lock",
+        title: EN("error.runtimeHomeStaleRecovered"),
         detail: "The previous Haruyuki stopped responding, and its leftover claim was reclaimed.",
       },
     ]);

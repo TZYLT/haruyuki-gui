@@ -29,7 +29,10 @@ import { MAINTENANCE_RECORDS_CHANNEL } from "./maintenance-records.js";
 import { MEMORY_RUN_CHANNEL } from "./memory.js";
 import { MESSAGE_SEARCH_CHANNEL } from "./message-search.js";
 import { MOD_COMMAND_RUN_CHANNEL } from "./mod-command.js";
+import { QUOTA_CHANNELS } from "./quota.js";
+import { QUEUE_REMOVE_CHANNEL } from "./queue.js";
 import { SCHEDULE_RUN_CHANNEL } from "./schedule.js";
+import { WORKSPACE_TREE_CHANNELS } from "./workspace-tree.js";
 import { TOPIC_LIST_CHANNEL, TOPIC_MARK_CHANNEL, TOPIC_SHOW_CHANNEL } from "./topic.js";
 import { HOME_SETTINGS_CHANNELS, PREF_CHANNEL_NAMES, SETTINGS_CHANNELS } from "./settings.js";
 import { USAGE_CHANNELS } from "./usage.js";
@@ -145,6 +148,22 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // engine again. The read channel is also the push the main process sends when
   // a turn ends, which is why the page can stay current without a poll.
   ...Object.values(USAGE_CHANNELS),
+  // The plan-quota section's one read. It is a channel rather than a frame
+  // because an account's usage is asked for on demand; listed here because the
+  // preload refuses a name it cannot find, and a route that works in the main
+  // process but not from the page is exactly the silent failure this list exists
+  // to prevent.
+  ...Object.values(QUOTA_CHANNELS),
+  // The workspace data plane's pair: one depth-bounded subtree read and one file
+  // read. Two channels because the two answers are different shapes asked at
+  // different moments; listed here for the reason every name is: the preload
+  // refuses a name it cannot find.
+  ...Object.values(WORKSPACE_TREE_CHANNELS),
+  // The queue's one write: drop a parked turn from the conversation the presenting
+  // pane was verified for. Listed here because the preload refuses a name it cannot
+  // find, and a route that works in the main process and not from the page is
+  // exactly the silent failure this list exists to prevent.
+  QUEUE_REMOVE_CHANNEL,
   BRIDGE_CHANNEL_NAMES.commandInvoke,
   // The runtime-declared mod command route. A declared command is not a renderer
   // verb: the page sends the declaration it drew and the pair it holds, and the

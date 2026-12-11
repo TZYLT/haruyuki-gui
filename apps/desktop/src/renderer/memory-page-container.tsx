@@ -59,6 +59,7 @@ import type {
   MemoryReadActions,
   MemoryScope,
   MemoryTranslator,
+  MemoryVersionReader,
   MemoryWriteActions,
 } from "@haruyuki/ui";
 import { memoryLifecycleActionsOf } from "./memory-lifecycle-actions.js";
@@ -440,6 +441,49 @@ export function useMemoryPageController(options: MemoryPageContainerOptions): Me
     [transport],
   );
 
+  const versions = useMemo<MemoryVersionReader>(
+    () => ({
+      fileAtRef: async (request) => {
+        try {
+          const reply = await transport.fileAtRef({ path: request.path, ref: request.ref });
+
+          if (!reply.ok) return { ok: false, failure: memoryFailureOf(reply) };
+
+          const file = memoryFileAtRefOf(reply.reading);
+
+          return file === null
+            ? { ok: false, failure: memoryUnreadableFailure() }
+            : { ok: true, path: file.path, ref: file.ref, content: file.content };
+        } catch {
+          return { ok: false, failure: memoryTransportFailure() };
+        }
+      },
+      commitDiff: async (request) => {
+        try {
+          const readDiff = transport.commitDiff;
+
+          if (readDiff === undefined) {
+            return { ok: false, failure: memoryTransportFailure() };
+          }
+
+          const reply = await readDiff({ sha: request.sha });
+
+          if (!reply.ok) return { ok: false, failure: memoryFailureOf(reply) };
+
+          const sha = reply.reading["sha"];
+          const diff = reply.reading["diff"];
+
+          return typeof sha === "string" && typeof diff === "string"
+            ? { ok: true, sha, diff }
+            : { ok: false, failure: memoryUnreadableFailure() };
+        } catch {
+          return { ok: false, failure: memoryTransportFailure() };
+        }
+      },
+    }),
+    [transport],
+  );
+
   /*
    * The pane moved, the link changed or the transport was rebuilt.
    *
@@ -511,11 +555,15 @@ export function useMemoryPageController(options: MemoryPageContainerOptions): Me
       t,
       actions,
       writes,
+      // The two capability readers behind a selectable history row. They are the
+      // transport's own verbs, so a row opens the file as it stood at that commit
+      // and the commit's diff through the same claim every other read uses.
+      versions,
       // The store-lifecycle verbs exist only when this build's route carries
       // them; the page draws its section only then.
       ...(lifecycle === undefined ? {} : { lifecycle }),
     }),
-    [scope, link, state, t, actions, writes, lifecycle],
+    [scope, link, state, t, actions, writes, lifecycle, versions],
   );
 
   return { injection, readFileAtRef };

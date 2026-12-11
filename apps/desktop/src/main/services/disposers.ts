@@ -25,6 +25,9 @@ export interface ChannelDisposers {
   readonly claim: ChannelDisposer;
   readonly settings: ChannelDisposer;
   readonly usage: ChannelDisposer;
+  readonly quota: ChannelDisposer;
+  readonly workspaceTree: ChannelDisposer;
+  readonly queueRemove: ChannelDisposer;
   readonly contextLimit: ChannelDisposer;
   readonly conversationWrite: ChannelDisposer;
   readonly conversationModel: ChannelDisposer;
@@ -60,6 +63,9 @@ export function createChannelDisposers(): ChannelDisposers {
   const claim = createDisposer();
   const settings = createDisposer();
   const usage = createDisposer();
+  const quota = createDisposer();
+  const workspaceTree = createDisposer();
+  const queueRemove = createDisposer();
   const contextLimit = createDisposer();
   const conversationWrite = createDisposer();
   const conversationModel = createDisposer();
@@ -71,6 +77,9 @@ export function createChannelDisposers(): ChannelDisposers {
     claim,
     settings,
     usage,
+    quota,
+    workspaceTree,
+    queueRemove,
     contextLimit,
     conversationWrite,
     conversationModel,
@@ -85,6 +94,9 @@ export function createChannelDisposers(): ChannelDisposers {
       dispose(claim);
       dispose(settings);
       dispose(usage);
+      dispose(quota);
+      dispose(workspaceTree);
+      dispose(queueRemove);
       dispose(contextLimit);
       dispose(conversationWrite);
       dispose(conversationModel);

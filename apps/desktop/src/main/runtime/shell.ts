@@ -1,26 +1,26 @@
 /**
- * The composition root's runtime wiring: verify, start, and the three recovery
- * channels. Kept out of `main.ts` because that file is at its 999-line limit and
- * because none of this belongs in the window/bootstrap order.
+ * The runtime controller: the state one window's engine has, and what subscribes
+ * to it.
+ *
+ * This file owns the controller's own behaviour -- what is ready, what failed,
+ * which pair the window shows -- and delegates the four families that are their
+ * own decisions: booting a window (`runtime-boot.ts`), choosing a directory
+ * (`engine-pick.ts`), sending (`runtime-send.ts`) and the conflict a held home
+ * raises (`home-conflict-wiring.ts`). It was split when it reached the
+ * repository's size ceiling; the seams are responsibilities, not line breaks.
  *
  * D4 still owns start/stop. This module only hands it a bundle and a real
- * watchdog, then publishes status. The picker restart uses the D4
- * `restartWithSpec` seam; it never constructs a second `EngineHost`.
+ * watchdog, then publishes status. A restart uses the D4 `restartWithSpec` seam;
+ * it never constructs a second `EngineHost`.
  */
 
-import { app, dialog, shell, type BrowserWindow, type IpcMain } from "electron";
-import { existsSync } from "node:fs";
+import { dialog, shell } from "electron";
 import path from "node:path";
 
 import type { MessageAttachments } from "@haruyuki/core";
 
-import type { CrashRecord } from "../crash/records.js";
 import { classifyStartFailure, type EngineStartFailureFacts } from "../home-conflict.js";
-import { desktopPaths, buildSpawnSpec, ensurePaths } from "../host-port.js";
 import { startEngineHost, stopEngineHost, type EngineHost } from "../supervision/engine-host.js";
-import { startShellEngine, type ShellEngineDeps } from "../supervision/engine-lifecycle.js";
-import type { SupervisionLog } from "../supervision/errors.js";
-import type { QuitSupervisor } from "../supervision/quit.js";
 import { ENGINE_HOME_DIR } from "../supervision/spawn-spec.js";
 import {
   type RuntimeChannelHost,
@@ -35,101 +35,32 @@ import type {
   RuntimeSource,
   RuntimeStatus,
 } from "../../shared/runtime.js";
-import {
-  currentShellConversation,
-  rememberShellConversation,
-  type ConversationCommandInvoker,
-} from "./conversation.js";
-import { sendMessage, type SendResult } from "./conversation-send.js";
-import {
-  createConversationStarter,
-  type ConversationPair,
-  type ConversationStarter,
-} from "./conversation-start.js";
-import { openLogsDirectory } from "./log.js";
-import * as draftHome from "./draft-home-runtime.js";
 import { desktopClearSupport } from "./clear-support.js";
+import { currentShellConversation, rememberShellConversation } from "./conversation.js";
+import type { SendResult } from "./conversation-send.js";
+import type { ConversationPair } from "./conversation-start.js";
+import * as draftHome from "./draft-home-runtime.js";
 import {
-  HomeSettings,
-  homeSwitchDetail,
-  homeSwitchFailureKind,
-  type HomeRestoreOutcome,
-  type HomeStartOutcome,
-} from "./home-settings.js";
-import { computeRuntimeLayout, type RuntimeLayout } from "./layout.js";
+  pickEngineBundle,
+  pickHomeDirectory,
+  resetToBundled,
+  type EnginePickDeps,
+} from "./engine-pick.js";
+import { HomeSettings, type HomeRestoreOutcome, type HomeStartOutcome } from "./home-settings.js";
+import { createHomeConflictWiring, type HomeConflictHost } from "./home-conflict-wiring.js";
+import type { RuntimeLayout } from "./layout.js";
+import { openLogsDirectory } from "./log.js";
 import { resolveConversationWhileDialling } from "./pair-resolution.js";
-import { registerPageIpc, type PageIpcDeps } from "./page-ipc.js";
-import { showHomeDirectoryDialog } from "./settings-home-ipc.js";
+import type { RuntimeShellDeps } from "./runtime-deps.js";
+import { ConversationSender } from "./runtime-send.js";
 import { selectBundle } from "./selection.js";
+import { showHomeDirectoryDialog } from "./settings-home-ipc.js";
+import { buildSpecFor } from "./start-support.js";
 import { readRuntimeState, writeRuntimeState } from "./state.js";
 import { pushFailure, pushStatus } from "./status-push.js";
-import { prepareRuntime, type RuntimePlan } from "./startup.js";
+import { readyStatusOf, startingStatusOf, type StatusEdge } from "./status-support.js";
+import type { RuntimePlan } from "./startup.js";
 import { confirmUntestedVersion } from "./version-warning.js";
-
-/** Everything `main.ts` has to provide; no Electron reads inside the caller. */
-export interface RuntimeShellDeps {
-  readonly window: BrowserWindow;
-  readonly ipcMain: IpcMain;
-  readonly userData: string;
-  readonly appVersion: string;
-  readonly appPath: string;
-  /** `__dirname` of the built main bundle; used for the dev layout only. */
-  readonly here: string;
-  readonly logsDir: string;
-  readonly onLog: SupervisionLog;
-  readonly onCrash: (record: CrashRecord) => void;
-  readonly quitSupervisor: QuitSupervisor | null;
-  readonly onHost: (host: EngineHost | null) => void;
-  /**
-   * The command path, for the pair the shell shows.
-   *
-   * The runtime has to ask the engine which agent and conversation to read, and the
-   * command service is the one client that may: it owns the one channel pool per
-   * engine, so a second client here would be a second socket for the same agent.
-   * Absent means the composition root supplied none, and the runtime records "no
-   * conversation" rather than waiting for a client it will never get.
-   */
-  readonly commands?: ConversationCommandInvoker;
-  /**
-   * Told when an approval answer has been delivered, so the waiting row is
-   * resolved.
-   *
-   * Absent while the composition root supplied no session: the answer is still
-   * sent, and only the local bookkeeping is skipped.
-   */
-  readonly resolveApproval?: (requestId: string, approved: boolean) => boolean;
-  /** Whether an agent still needs its first verified settings bind. */
-  readonly isAgentPending?: (agentId: string) => Promise<boolean>;
-  /**
-   * The first-conversation hand-off a normal entry's new conversation needs.
-   *
-   * Absent means the composition root assembled no settings surface, and a
-   * creation keeps the behavior it had before this seam existed.
-   */
-  readonly initializeConversation?: PageIpcDeps["initializeConversation"];
-  /**
-   * Told the moment a send has bound a runtime.
-   *
-   * The live content path needs the conversation id before the first frame of the
-   * answer arrives, and it reads it from a cell the composition root owns. Waiting
-   * for the first frame would be waiting for the thing this callback exists to
-   * make possible, so the pair is published on the bind rather than on the send.
-   *
-   * Absent means no live path was assembled, and the pair stays inside the
-   * runtime.
-   */
-  readonly onConversation?: (pair: ConversationPair) => void;
-  /**
-   * The draft verbs, from the layout channel that already owns the store.
-   *
-   * Absent means the composition root assembled no layout, and a page that asks
-   * for its draft gets the refusal shape rather than a missing handler.
-   */
-  readonly drafts?: {
-    handleDraftGet(conversationId: string): Promise<{ text: string | null }>;
-    handleDraftSet(conversationId: string, text: string): Promise<unknown>;
-  };
-}
 
 /**
  * The controller behind the runtime channels.
@@ -138,22 +69,9 @@ export interface RuntimeShellDeps {
  * launched shell; the composition root still reaches it only through
  * `startRuntimeShell`.
  *
- * Why the ready status is still stored rather than pushed
- *   A failed start already pushes its failure, and the failure page's own answer is
- *   a restart, so the renderer keeps asking `status` while the runtime is not ready.
- *   Pushing readiness as well would be a second stream for a fact the status
- *   channel already carries, and the poll cannot be dropped anyway -- a window
- *   created after the engine came up has no other way to hear the current answer.
- *   `publishReady` therefore stays silent, and that is also why the pair it would
- *   carry is not worth sending: the pair is cleared before it is published, so a
- *   push from there would wipe the one a window got from its boot URL.
- *
- * What is pushed, and why
- *   Exactly the changes a window can no longer poll for, because its watch stops at
- *   the first settled answer: a pair a ready transition resolved, a pair a send
- *   bound after that answer went out, and a restart starting. All three send
- *   `statusValue` itself on `RUNTIME_CHANGED_CHANNEL`, so a pushed answer and an
- *   asked one cannot disagree.
+ * Which status is pushed and which is only stored is decided in
+ * `status-support.ts`, beside the two shapes themselves: the shapes are built
+ * there so the edges that publish them cannot drift.
  */
 export class RuntimeController implements RuntimeChannelHost {
   private statusValue: RuntimeStatus;
@@ -188,15 +106,20 @@ export class RuntimeController implements RuntimeChannelHost {
    */
   private pairFromSend = false;
   /**
-   * The runtime bind for this engine, or `null` before one became ready.
+   * The send path, and the per-engine binds it remembers.
    *
-   * Per engine, because a pair it remembers names a runtime the engine holds: a
-   * starter carried across a restart would skip the switch the new process needs.
+   * Per engine is the point: a bind carried across a restart would skip the switch
+   * the new process needs, so the sender is reset whenever the engine changes.
    */
-  private starter: ConversationStarter | null = null;
-  private readonly selectedStarters = new Map<string, ConversationStarter>();
+  private readonly sender: ConversationSender;
   private readonly layout: RuntimeLayout;
   private readonly deps: RuntimeShellDeps;
+  /**
+   * The conflict half: the claim read before a start, the native question a
+   * refusal raises, and the page's two answers. Public because the initial start
+   * reads the claim before it starts the engine, which happens outside the class.
+   */
+  readonly conflict: HomeConflictHost;
 
   constructor(layout: RuntimeLayout, deps: RuntimeShellDeps) {
     this.source = "bundled";
@@ -204,6 +127,20 @@ export class RuntimeController implements RuntimeChannelHost {
     this.deps = deps;
     this.statusValue = { phase: "starting", appVersion: deps.appVersion };
     draftHome.installDraftHomeRuntime(deps, () => this.statusValue);
+    this.sender = new ConversationSender({
+      ...(deps.commands === undefined ? {} : { invoke: deps.commands }),
+      ...(deps.isAgentPending === undefined ? {} : { isAgentPending: deps.isAgentPending }),
+      onBound: (pair) => this.publishConversation(pair),
+    });
+    this.conflict =
+      deps.homeConflict ??
+      createHomeConflictWiring({
+        window: deps.window,
+        log: deps.onLog,
+        restart: (home) => this.startAt(home),
+        currentHome: () => this.homes.current(),
+        choose: () => this.pickHome().then(() => undefined),
+      });
     this.homes = new HomeSettings({
       statePath: layout.statePath,
       defaultHome: path.join(deps.userData, ENGINE_HOME_DIR),
@@ -263,79 +200,16 @@ export class RuntimeController implements RuntimeChannelHost {
   /**
    * Send one reader turn into the conversation this runtime shows.
    *
-   * Binding happens before dispatch, so opening the window alone creates no agent.
-   * Refusals remain values the composer can show.
+   * The binding and the dispatch are in `runtime-send.ts`; this is the channel's
+   * entry point and the callback that publishes a pair a send bound.
+   *
+   * @param text the message body
+   * @param target the pair the composer is addressing, when it names one
+   * @param files attachments to send beside the text
+   * @returns the send result, refusals included
    */
-  async send(
-    text: string,
-    target?: ConversationPair,
-    files?: MessageAttachments,
-  ): Promise<SendResult> {
-    const invoke = this.deps.commands;
-
-    if (invoke === undefined) {
-      return {
-        ok: false,
-        code: "COMMAND_CHANNEL_UNAVAILABLE",
-        engineText: null,
-        detail: "the runtime was assembled without a command path",
-      };
-    }
-
-    const primary = currentShellConversation();
-    const known = target ?? primary;
-
-    // Binding a pending agent here would omit `mode` and adopt the engine
-    // default; only the settings handoff initializes it.
-    if (known !== null && (await this.deps.isAgentPending?.(known.agentId)) === true) {
-      return {
-        ok: false,
-        code: "COMMAND_CAPABILITY_UNAVAILABLE",
-        engineText: null,
-        detail: "this agent's first conversation must be opened from Settings before sending",
-      };
-    }
-
-    let starter: ConversationStarter;
-    const isDefaultTarget =
-      known === null ||
-      (known.conversationId === "default" &&
-        (target === undefined ||
-          (target.agentId === primary?.agentId &&
-            target.conversationId === primary.conversationId)));
-
-    if (isDefaultTarget) {
-      this.starter ??= createConversationStarter({ invoke });
-      starter = this.starter;
-    } else {
-      const key = JSON.stringify([known.agentId, known.conversationId]);
-      starter =
-        this.selectedStarters.get(key) ??
-        createConversationStarter({ invoke, conversationId: known.conversationId });
-      this.selectedStarters.set(key, starter);
-    }
-
-    let started = await starter.ensure(known);
-
-    // The command channel dials a freshly published host asynchronously, so the
-    // first send of a session can arrive before it opens. One more attempt is what
-    // separates "the engine is starting" from "there is no engine"; a second
-    // refusal is reported, since a retry loop here would turn a broken engine into
-    // a busy button.
-    if (!started.ok && started.code === "NOT_CONNECTED") {
-      started = await starter.ensure(known);
-    }
-
-    if (!started.ok) return started;
-
-    if (target === undefined) this.publishConversation(started.pair);
-
-    return sendMessage(invoke, {
-      agentId: started.pair.agentId,
-      conversationId: started.pair.conversationId,
-      text,
-      ...(files === undefined ? {} : { files }),
-    });
+  send(text: string, target?: ConversationPair, files?: MessageAttachments): Promise<SendResult> {
+    return this.sender.send(text, target, files);
   }
 
   /**
@@ -371,124 +245,57 @@ export class RuntimeController implements RuntimeChannelHost {
   }
 
   /**
-   * Ask for a directory, validate it, confirm an untested version, persist the
-   * pick and restart through D4's explicit seam.
+   * Ask for the engine bundle or the engine home, and start with the answer.
    *
-   * A request with `target: "home"` asks the other question this dialog can
-   * answer -- which directory the engine keeps its state in -- and does not
-   * touch the bundle selection.
+   * A request with `target: "home"` asks the other question the dialog can answer
+   * -- which directory the engine keeps its state in -- and does not touch the
+   * bundle selection. The decision itself lives in `engine-pick.ts`, because it is
+   * a table of directory questions; what stays here is the start it leads to.
    *
    * @param request which question the dialog asks; the engine bundle by default
    * @returns the pick result, including the failure the page should show
    */
   async pick(request?: RuntimePickRequest): Promise<RuntimePickResult> {
-    if (request?.target === "home") {
-      return this.pickHome();
-    }
-
-    const picked = await dialog.showOpenDialog(this.deps.window, {
-      title: "Choose an engine directory",
-      properties: ["openDirectory"],
-    });
-
-    if (picked.canceled || picked.filePaths.length === 0) {
-      return { ok: false, failureKind: "missing-bundle", detail: "No directory selected." };
-    }
-
-    const chosen = picked.filePaths[0]!;
-    const selected = await selectBundle({ bundledDir: chosen, externalDir: chosen });
-
-    if (selected.kind === "missing") {
-      return { ok: false, failureKind: "missing-bundle", detail: selected.reason };
-    }
-
-    const location = selected.location;
-
-    // The picker must never fall through to the bundled branch. Passing the
-    // chosen directory as both roots would accept an invalid external pick as
-    // "bundled" (the bundled inspection does not require package.json/name),
-    // persist it as external and then start it. Only a real external location
-    // is allowed here.
-    if (location.source !== "external") {
-      return {
-        ok: false,
-        failureKind: "external-invalid",
-        detail:
-          selected.externalInvalid?.reason ??
-          "The selected directory is not a usable external engine.",
-      };
-    }
-
-    // A version this app was not verified against may write state it cannot read,
-    // so the user is asked before the restart rather than after the damage.
-    if (!(await confirmUntestedVersion(this.deps.window, this.layout.lockPath, location.version))) {
-      return {
-        ok: false,
-        failureKind: "start-failed",
-        detail: "Cancelled at the version warning.",
-      };
-    }
-
-    const read = await readRuntimeState(this.layout.statePath);
-    const state = {
-      ...read.state,
-      externalEngineDir: location.engineDir,
-      ...(location.version === undefined ? {} : { externalEngineVersion: location.version }),
-    };
-
-    await writeRuntimeState(this.layout.statePath, state).catch(() => undefined);
-
-    const result = await this.startWith(
-      location.bundlePath,
-      location.engineDir,
-      "external",
-      location.version,
-      this.homes.current(),
-    );
-
-    if (!result.ok) {
-      return { ok: false, failureKind: result.failure.kind, detail: result.failure.detail };
-    }
-
-    return {
-      ok: true,
-      engineDir: location.engineDir,
-      ...(location.version === undefined ? {} : { engineVersion: location.version }),
-    };
+    return request?.target === "home"
+      ? pickHomeDirectory(this.pickDeps())
+      : pickEngineBundle(this.pickDeps());
   }
 
-  /**
-   * Ask for another directory and restart there; `recover` keeps the old empty
-   * directory path available, which discovery adoption alone would refuse.
-   */
+  /** Open the home dialog, for the conflict page's replacement-directory answer. */
   private async pickHome(): Promise<RuntimePickResult> {
-    const chosen = await showHomeDirectoryDialog(this.deps.window);
+    return pickHomeDirectory(this.pickDeps());
+  }
 
-    if (chosen === null) {
-      return {
-        ok: false,
-        failureKind: "home-in-use",
-        detail: "No directory selected.",
-        canceled: true,
-        ...(this.homeDir === undefined ? {} : { homeDir: this.homeDir }),
-      };
-    }
-
-    const result = await this.homes.recover(path.resolve(chosen));
-
-    if (!result.ok) {
-      return {
-        ok: false,
-        failureKind: homeSwitchFailureKind(result),
-        detail: homeSwitchDetail(result),
-        homeDir: result.home,
-      };
-    }
-
+  /** The picker's view of this runtime: its dialogs, its state and its start. */
+  private pickDeps(): EnginePickDeps {
     return {
-      ok: true,
-      engineDir: this.engineDir ?? path.dirname(this.bundlePath!),
-      homeDir: result.home,
+      window: this.deps.window,
+      currentHome: () => this.homes.current(),
+      explicitHome: () => this.homeDir,
+      engineDir: () => this.engineDir,
+      bundlePath: () => this.bundlePath,
+      start: (choice) =>
+        this.startWith(
+          choice.bundlePath,
+          choice.engineDir,
+          choice.source,
+          choice.version,
+          choice.home,
+        ),
+      recoverHome: (home) => this.homes.recover(home),
+      showEngineDialog: (window) =>
+        dialog.showOpenDialog(window, {
+          title: "Choose an engine directory",
+          properties: ["openDirectory"],
+        }),
+      inspectBundle: (directory) => selectBundle({ bundledDir: directory, externalDir: directory }),
+      confirmVersion: (version) =>
+        confirmUntestedVersion(this.deps.window, this.layout.lockPath, version),
+      showHomeDialog: (window) => showHomeDirectoryDialog(window),
+      state: {
+        read: () => readRuntimeState(this.layout.statePath),
+        write: (state) => writeRuntimeState(this.layout.statePath, state),
+      },
     };
   }
 
@@ -548,20 +355,23 @@ export class RuntimeController implements RuntimeChannelHost {
    * @returns reset result
    */
   async reset(): Promise<RuntimeResetResult> {
-    const read = await readRuntimeState(this.layout.statePath);
-    const { externalEngineDir: _dir, externalEngineVersion: _version, ...rest } = read.state;
-
-    await writeRuntimeState(this.layout.statePath, rest).catch(() => undefined);
-
-    const result = await this.startWith(
-      this.layout.bundlePath,
-      this.layout.engineDir,
-      "bundled",
-      undefined,
-      this.homes.current(),
-    );
-
-    return result.ok ? { ok: true } : { ok: false, detail: result.failure.detail };
+    return resetToBundled({
+      statePath: this.layout.statePath,
+      bundled: this.layout,
+      currentHome: () => this.homes.current(),
+      start: (choice) =>
+        this.startWith(
+          choice.bundlePath,
+          choice.engineDir,
+          choice.source,
+          choice.version,
+          choice.home,
+        ),
+      state: {
+        read: () => readRuntimeState(this.layout.statePath),
+        write: (state) => writeRuntimeState(this.layout.statePath, state),
+      },
+    });
   }
 
   /**
@@ -586,8 +396,7 @@ export class RuntimeController implements RuntimeChannelHost {
     this.settling = null;
     // The bind belonged to the engine that is gone; the next send has to start a
     // runtime in the new one.
-    this.starter = null;
-    this.selectedStarters.clear();
+    this.sender.reset();
     this.pairFromSend = false;
     rememberShellConversation(null);
 
@@ -597,16 +406,23 @@ export class RuntimeController implements RuntimeChannelHost {
       appVersion: this.deps.appVersion,
     };
     pushFailure(this.deps.window, failure);
+    // A held home is also put to the user natively: the page can explain the
+    // claim, but only a dialog can name the process a takeover would stop. Every
+    // other failure kind is the page's alone, and the wiring ignores it.
+    this.conflict.announce(failure);
   }
 
   /** Publish a host as ready and start resolving which conversation it shows. */
   ready(host: EngineHost, externalNotice?: string): void {
     this.host = host;
-    // A new engine means a new runtime: the starter's remembered bind belongs to
-    // the previous process, and reusing it would skip the switch this one needs.
-    this.starter = null;
-    this.selectedStarters.clear();
+    // A new engine means a new runtime: the remembered bind belongs to the
+    // previous process, and reusing it would skip the switch this one needs.
+    this.sender.reset();
     this.pairFromSend = false;
+
+    // The claim this start found was read before it began, so this is the only
+    // place that can tell a reclaimed stale claim from an ordinary start.
+    this.conflict.noteStart(this.homes.current());
 
     // The new engine's answer is not the previous one's, so the remembered pair is
     // cleared before the status is published: a window created while the question is in
@@ -638,27 +454,23 @@ export class RuntimeController implements RuntimeChannelHost {
    * it.
    */
   private publishStarting(): void {
-    this.statusValue = {
-      phase: "starting",
+    this.statusValue = startingStatusOf(this.statusEdge());
+    pushStatus(this.deps.window, { ...this.statusValue, ...draftHome.draftHomeStatusField() });
+  }
+
+  /** What both published edges know: the version, the source and `/clear`. */
+  private statusEdge(): StatusEdge {
+    return {
       appVersion: this.deps.appVersion,
       source: this.source,
-      ...(this.engineVersion === undefined ? {} : { engineVersion: this.engineVersion }),
+      engineVersion: this.engineVersion,
       ...desktopClearSupport(this.host),
     };
-    pushStatus(this.deps.window, { ...this.statusValue, ...draftHome.draftHomeStatusField() });
   }
 
   /** Publish the ready status, with whichever pair is known at this moment. */
   private publishReady(externalNotice?: string): void {
-    this.statusValue = {
-      phase: "ready",
-      appVersion: this.deps.appVersion,
-      source: this.source,
-      ...(this.engineVersion === undefined ? {} : { engineVersion: this.engineVersion }),
-      ...(externalNotice === undefined ? {} : { externalNotice }),
-      conversation: currentShellConversation(),
-      ...desktopClearSupport(this.host),
-    };
+    this.statusValue = readyStatusOf(this.statusEdge(), currentShellConversation(), externalNotice);
   }
 
   /**
@@ -736,6 +548,11 @@ export class RuntimeController implements RuntimeChannelHost {
     } else {
       this.engineVersion = version;
     }
+
+    // The claim this start will find has to be read before it starts: a refusal
+    // names whoever held the home, and only the read taken beforehand can tell a
+    // reclaimed stale claim from an ordinary start.
+    await this.conflict.inspectBeforeStart(home ?? this.homes.current());
 
     if (this.host !== null) {
       const spec = await this.buildSpec(bundlePath, home);
@@ -821,6 +638,9 @@ export class RuntimeController implements RuntimeChannelHost {
    *
    * The classification needs one fact D4 already has -- the home the attempted
    * spec carried -- so it is read from the result rather than recomputed here.
+   * The conflict half then attaches the holder it read before the start and, when
+   * this window was serving that same home, names the event a takeover instead of
+   * a refusal.
    *
    * @param result the failed start
    * @param engineDir the bundle's directory
@@ -830,125 +650,24 @@ export class RuntimeController implements RuntimeChannelHost {
     result: EngineStartFailureFacts,
     engineDir: string,
   ): Promise<RuntimeFailure> {
-    return classifyStartFailure(result, { engineDir, logsDir: this.layout.logsDir });
+    return this.conflict.enrich(
+      await classifyStartFailure(result, { engineDir, logsDir: this.layout.logsDir }),
+    );
   }
 
-  /** Build a spec against the real layout; `buildSpawnSpec` owns the shape. */
-  private async buildSpec(
-    bundlePath: string,
-    home: string | undefined,
-  ): Promise<
-    | { ok: true; spec: import("@haruyuki/core").EngineSpawnSpec }
-    | { ok: false; failure: RuntimeFailure }
-  > {
-    const paths = desktopPaths((name) => app.getPath(name as Parameters<typeof app.getPath>[0]));
-
-    await ensurePaths(paths);
-
-    const built = await buildSpawnSpec(
-      { bundlePath, watchdogPath: this.layout.watchdogPath },
-      paths,
-      existsSync,
-      this.deps.appPath,
+  /** Build a spec against the real layout; `start-support.ts` owns the shape. */
+  private buildSpec(bundlePath: string, home: string | undefined): ReturnType<typeof buildSpecFor> {
+    return buildSpecFor(
+      {
+        appPath: this.deps.appPath,
+        watchdogPath: this.layout.watchdogPath,
+        logsDir: this.layout.logsDir,
+      },
+      bundlePath,
       home,
     );
-
-    if (!built.ok) {
-      return {
-        ok: false,
-        failure: {
-          kind: "start-failed",
-          detail: built.reason,
-          engineDir: path.dirname(bundlePath),
-          logPath: this.layout.logsDir,
-        },
-      };
-    }
-
-    return { ok: true, spec: built.spec };
   }
 }
 
-/**
- * Wire the runtime for this window: verify, register channels, start D4.
- *
- * @param deps the shell's facts and callbacks
- */
-export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
-  const layout = computeRuntimeLayout({
-    isPackaged: app.isPackaged,
-    appPath: deps.appPath,
-    resourcesPath: process.resourcesPath,
-    here: deps.here,
-    userData: deps.userData,
-    logsDir: deps.logsDir,
-  });
-  const controller = new RuntimeController(layout, deps);
-  registerPageIpc({
-    ipc: deps.ipcMain,
-    window: deps.window,
-    runtime: controller,
-    homes: controller.homes,
-    commands: deps.commands,
-    send: (text, target, files) => controller.send(text, target, files),
-    log: deps.onLog,
-    ...(deps.initializeConversation === undefined
-      ? {}
-      : { initializeConversation: deps.initializeConversation }),
-    ...(deps.resolveApproval === undefined ? {} : { resolveApproval: deps.resolveApproval }),
-    ...(deps.drafts === undefined ? {} : { drafts: deps.drafts }),
-  });
-
-  const plan = await prepareRuntime({ layout, appVersion: deps.appVersion });
-
-  if (!plan.ok) {
-    controller.fail(plan.failure);
-    return;
-  }
-
-  controller.applyPlan(plan);
-
-  const started = await startShellEngine({
-    userData: deps.userData,
-    appVersion: deps.appVersion,
-    appPath: deps.appPath,
-    bundlePath: plan.bundlePath,
-    watchdogPath: plan.watchdogPath,
-    onLog: deps.onLog,
-    onCrash: deps.onCrash,
-    quitSupervisor: deps.quitSupervisor,
-    ...(plan.state.engineHomeDir === undefined ? {} : { engineHomeDir: plan.state.engineHomeDir }),
-    onHost: (host) => {
-      // Publication order is load-bearing. The composition root owns the command
-      // path -- it disposes the previous command service and builds the pool for
-      // this engine -- and the pair the shell shows is resolved through that path,
-      // so it has to learn about the host first. Resolving before that asks a
-      // command service that does not exist yet; the pair resolution retries while
-      // the channel reports no connection, so it would usually recover, but a first
-      // launch should not depend on that retry.
-      deps.onHost(host);
-      controller.attach(
-        host,
-        plan.externalInvalid === undefined
-          ? undefined
-          : `External engine unavailable; using the bundled engine (${plan.externalInvalid.reason}).`,
-      );
-    },
-  });
-
-  if (!started.ok) {
-    // A window on its way out is not shown a failure page for a process it
-    // deliberately stopped. Every other outcome is published the same way a
-    // restart's failure is, so a refused home looks identical however it was
-    // reached.
-    if (started.reason !== "abandoned") {
-      await controller.reportStartFailure(started, path.dirname(plan.bundlePath));
-    }
-
-    deps.onHost(null);
-    return;
-  }
-}
-
-/** Re-export for `main.ts` typing without importing D4 twice. */
-export type { ShellEngineDeps };
+/** The composition root's contract, re-exported where its consumers already look. */
+export type { RuntimeShellDeps } from "./runtime-deps.js";

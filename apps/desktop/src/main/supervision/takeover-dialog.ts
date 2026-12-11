@@ -41,6 +41,7 @@
  */
 
 import { inspectHomeLock, type HomeLockHolder, type HomeLockInspection } from "@haruyuki/core";
+import type { MessageKey } from "@haruyuki/ui/i18n/core";
 import {
   takeOverStaleHome,
   type TakeoverRefusalCode,
@@ -50,8 +51,41 @@ import {
 
 import type { Logger } from "../log.js";
 
-/** Message keys this dialog reads; the English defaults live in this module. */
-export type TakeoverDialogKey =
+/**
+ * The catalogue sentences this dialog draws, with the English defaults it falls
+ * back to.
+ *
+ * The takeover words are the same `error.*` keys the renderer's conflict page
+ * reads. Keeping the list here is what lets the main process -- which never
+ * imports the catalogue itself -- resolve them through an injected translator,
+ * and what keeps the gate able to see the keys: a key that only travels through
+ * a translator has no `t("...")` literal, so the table is registered as its
+ * reference. A misspelled key is a compile error through `Extract<MessageKey>`.
+ */
+export const TAKEOVER_DIALOG_COPY_EN = {
+  "error.runtimeHomeTakeOver": "Take over this engine directory",
+  "error.runtimeHomeTakeOverTitle": "Take over this directory?",
+  "error.runtimeHomeTakeOverImpact":
+    "Taking over disconnects the other Haruyuki from the engine, can lose unsaved input in that window, and interrupts any answer or tool run in progress.",
+  "error.runtimeHomeTakeOverConfirm": "Stop the engine and take over",
+  "error.runtimeHomeTakeOverCancel": "Cancel",
+  "error.runtimeHomeTakeOverNoEngine":
+    "The claim records no engine process, so there is no safe process to stop.",
+  "error.runtimeHomeTakeOverEngineIsHost":
+    "The claim names its host process as the engine, so a takeover could stop another application.",
+  "error.runtimeHomeStaleRecovered": "A stale claim on the engine directory was reclaimed.",
+  "error.runtimeHomeChooseOther": "Choose another directory",
+} satisfies Partial<Record<Extract<MessageKey, `error.runtime${string}`>, string>>;
+
+/** One sentence this dialog can draw from the catalogue. */
+export type TakeoverDialogCopyKey = keyof typeof TAKEOVER_DIALOG_COPY_EN;
+
+/**
+ * The dialog's own vocabulary: holder facts and the sentences no catalogue key
+ * owns yet. They are English defaults in every locale for now; the takeover
+ * itself is what this change brought into the catalogue.
+ */
+export type TakeoverDialogLabelKey =
   | "home.takeover.title"
   | "home.takeover.summary"
   | "home.takeover.home"
@@ -65,25 +99,12 @@ export type TakeoverDialogKey =
   | "home.takeover.shell.vscode"
   | "home.takeover.shell.unknown"
   | "home.takeover.notRecorded"
-  | "home.takeover.impact.disconnect"
-  | "home.takeover.impact.unsaved"
-  | "home.takeover.impact.interrupted"
-  | "home.takeover.blocked.noEnginePid"
-  | "home.takeover.blocked.enginePidIsHost"
-  | "home.takeover.button.takeOver"
-  | "home.takeover.button.choose"
-  | "home.takeover.button.cancel"
-  | "home.takeover.confirm.title"
   | "home.takeover.confirm.message"
-  | "home.takeover.confirm.detail"
-  | "home.takeover.confirm.accept"
-  | "home.takeover.confirm.cancel"
-  | "home.takeover.stale.title"
   | "home.takeover.stale.detail"
   | "home.takeover.alreadyGone";
 
-/** English defaults for {@link TakeoverDialogKey}; a translator may override any. */
-export const TAKEOVER_DIALOG_EN: Readonly<Record<TakeoverDialogKey, string>> = {
+/** English defaults for {@link TakeoverDialogLabelKey}. */
+export const TAKEOVER_DIALOG_EN: Readonly<Record<TakeoverDialogLabelKey, string>> = {
   "home.takeover.title": "This engine directory is in use",
   "home.takeover.summary": "Another Haruyuki window is using this directory.",
   "home.takeover.home": "Directory",
@@ -97,31 +118,24 @@ export const TAKEOVER_DIALOG_EN: Readonly<Record<TakeoverDialogKey, string>> = {
   "home.takeover.shell.vscode": "Haruyuki for VS Code",
   "home.takeover.shell.unknown": "Unknown shell",
   "home.takeover.notRecorded": "Not recorded",
-  "home.takeover.impact.disconnect": "The other Haruyuki loses its connection to the engine.",
-  "home.takeover.impact.unsaved": "Unsaved input in that window can be lost.",
-  "home.takeover.impact.interrupted": "Any answer or tool run in progress will be interrupted.",
-  "home.takeover.blocked.noEnginePid":
-    "The claim records no engine process, so this shell has no safe process to stop. Close the other Haruyuki, or choose another directory.",
-  "home.takeover.blocked.enginePidIsHost":
-    "The claim names its host process as the engine, so a takeover could stop another application. Choose another directory.",
-  "home.takeover.button.takeOver": "Take over",
-  "home.takeover.button.choose": "Choose another directory",
-  "home.takeover.button.cancel": "Cancel",
-  "home.takeover.confirm.title": "Stop the other engine and take over?",
   "home.takeover.confirm.message": "This stops engine process {enginePid}.",
-  "home.takeover.confirm.detail":
-    "Taking over disconnects the other Haruyuki, can lose unsaved input there, and interrupts any answer in progress. The directory can then be used by this window.",
-  "home.takeover.confirm.accept": "Stop the engine and take over",
-  "home.takeover.confirm.cancel": "Cancel",
-  "home.takeover.stale.title": "Recovered a stale lock",
   "home.takeover.stale.detail":
     "The previous Haruyuki stopped responding, and its leftover claim was reclaimed.",
   "home.takeover.alreadyGone":
     "The recorded engine is already gone; the directory can be used now.",
 };
 
-/** Resolve one key, preferring the injected translator and falling back to English. */
-export type TakeoverDialogTranslate = (key: TakeoverDialogKey) => string | undefined;
+/** Every key this dialog reads: catalogue sentences plus its own labels. */
+export type TakeoverDialogKey = TakeoverDialogLabelKey | TakeoverDialogCopyKey;
+
+/**
+ * Resolve a catalogue sentence, preferring the injected translator.
+ *
+ * The translator is the shell's binding of the catalogue to its locale; absent
+ * means every English default, which is what a unit test and a shell booted
+ * before a locale is known both get.
+ */
+export type TakeoverDialogTranslate = (key: TakeoverDialogCopyKey) => string | undefined;
 
 /** Why a claim cannot be taken over at all. */
 export type TakeoverBlockCode = "no-engine-pid" | "engine-pid-is-host";
@@ -143,7 +157,8 @@ export interface TakeoverDialogLabels {
     readonly unknown: string;
   };
   readonly notRecorded: string;
-  readonly impact: readonly string[];
+  /** The consequences paragraph, one catalogue sentence. */
+  readonly impact: string;
   readonly blocked: (code: TakeoverBlockCode) => string;
   readonly buttons: { readonly takeOver: string; readonly choose: string; readonly cancel: string };
   readonly confirm: {
@@ -166,53 +181,53 @@ export interface TakeoverDialogLabels {
 export function resolveTakeoverDialogLabels(
   translate?: TakeoverDialogTranslate,
 ): TakeoverDialogLabels {
-  const say = (key: TakeoverDialogKey): string => translate?.(key) ?? TAKEOVER_DIALOG_EN[key];
+  /** One catalogue sentence: the injected locale first, the module's English last. */
+  const say = (key: TakeoverDialogCopyKey): string =>
+    translate?.(key) ?? TAKEOVER_DIALOG_COPY_EN[key];
+  /** One label of the dialog's own vocabulary; no catalogue key owns it yet. */
+  const label = (key: TakeoverDialogLabelKey): string => TAKEOVER_DIALOG_EN[key];
 
   return {
-    title: say("home.takeover.title"),
-    summary: say("home.takeover.summary"),
-    home: say("home.takeover.home"),
-    shell: say("home.takeover.holder.shell"),
-    hostPid: say("home.takeover.holder.hostPid"),
-    enginePid: say("home.takeover.holder.enginePid"),
-    startedAt: say("home.takeover.holder.startedAt"),
-    heartbeatAt: say("home.takeover.holder.heartbeatAt"),
-    stale: say("home.takeover.holder.stale"),
+    title: label("home.takeover.title"),
+    summary: label("home.takeover.summary"),
+    home: label("home.takeover.home"),
+    shell: label("home.takeover.holder.shell"),
+    hostPid: label("home.takeover.holder.hostPid"),
+    enginePid: label("home.takeover.holder.enginePid"),
+    startedAt: label("home.takeover.holder.startedAt"),
+    heartbeatAt: label("home.takeover.holder.heartbeatAt"),
+    stale: label("home.takeover.holder.stale"),
     shellNames: {
-      desktop: say("home.takeover.shell.desktop"),
-      vscode: say("home.takeover.shell.vscode"),
-      unknown: say("home.takeover.shell.unknown"),
+      desktop: label("home.takeover.shell.desktop"),
+      vscode: label("home.takeover.shell.vscode"),
+      unknown: label("home.takeover.shell.unknown"),
     },
-    notRecorded: say("home.takeover.notRecorded"),
-    impact: [
-      say("home.takeover.impact.disconnect"),
-      say("home.takeover.impact.unsaved"),
-      say("home.takeover.impact.interrupted"),
-    ],
+    notRecorded: label("home.takeover.notRecorded"),
+    impact: say("error.runtimeHomeTakeOverImpact"),
     blocked: (code) =>
       say(
         code === "no-engine-pid"
-          ? "home.takeover.blocked.noEnginePid"
-          : "home.takeover.blocked.enginePidIsHost",
+          ? "error.runtimeHomeTakeOverNoEngine"
+          : "error.runtimeHomeTakeOverEngineIsHost",
       ),
     buttons: {
-      takeOver: say("home.takeover.button.takeOver"),
-      choose: say("home.takeover.button.choose"),
-      cancel: say("home.takeover.button.cancel"),
+      takeOver: say("error.runtimeHomeTakeOver"),
+      choose: say("error.runtimeHomeChooseOther"),
+      cancel: say("error.runtimeHomeTakeOverCancel"),
     },
     confirm: {
-      title: say("home.takeover.confirm.title"),
+      title: say("error.runtimeHomeTakeOverTitle"),
       message: (enginePid) =>
-        say("home.takeover.confirm.message").replace("{enginePid}", String(enginePid)),
-      detail: say("home.takeover.confirm.detail"),
-      accept: say("home.takeover.confirm.accept"),
-      cancel: say("home.takeover.confirm.cancel"),
+        label("home.takeover.confirm.message").replace("{enginePid}", String(enginePid)),
+      detail: say("error.runtimeHomeTakeOverImpact"),
+      accept: say("error.runtimeHomeTakeOverConfirm"),
+      cancel: say("error.runtimeHomeTakeOverCancel"),
     },
     staleNotice: {
-      title: say("home.takeover.stale.title"),
-      detail: say("home.takeover.stale.detail"),
+      title: say("error.runtimeHomeStaleRecovered"),
+      detail: label("home.takeover.stale.detail"),
     },
-    alreadyGone: say("home.takeover.alreadyGone"),
+    alreadyGone: label("home.takeover.alreadyGone"),
   };
 }
 
@@ -457,10 +472,7 @@ export function createTakeoverDialog(deps: TakeoverDialogDeps): HomeTakeoverDial
     block: TakeoverBlockCode | null,
   ): Promise<TakeoverChoice> {
     const lines = [labels.summary, `${labels.home}: ${home}`, ...holderLinesOf(holder, labels)];
-    const detail = [
-      labels.impact.join("\n"),
-      ...(block === null ? [] : [labels.blocked(block)]),
-    ].join("\n\n");
+    const detail = [labels.impact, ...(block === null ? [] : [labels.blocked(block)])].join("\n\n");
 
     const buttons =
       block === null

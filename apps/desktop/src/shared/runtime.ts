@@ -23,6 +23,12 @@ export type RuntimeSource = "bundled" | "external" | "path";
  * named. It gets its own kind rather than a `start-failed` detail because the
  * page offers a different answer for it (pick another directory, or quit) and a
  * user must not read it as a crash or a broken install.
+ *
+ * `home-taken-over` is the other end of the same event. The directory is held
+ * too, but by the process that took this window's home away: this window's
+ * engine is gone because the other instance stopped it, so the answer is
+ * reconnecting or moving elsewhere, never taking the directory back from the
+ * window that legitimately owns it now.
  */
 export type RuntimeFailureKind =
   | "missing-bundle"
@@ -30,7 +36,74 @@ export type RuntimeFailureKind =
   | "tree-mismatch"
   | "external-invalid"
   | "start-failed"
-  | "home-in-use";
+  | "home-in-use"
+  | "home-taken-over";
+
+/**
+ * The structured facts about the process that holds an engine home.
+ *
+ * A sentence naming the holder would have to be parsed to decide whether a
+ * takeover may offer anything, and a surface that parsed it would one day
+ * disagree with the lock about the same claim. The fields travel instead: the
+ * main process reads them off the claim, and the conflict page renders them
+ * without re-reading a record it does not own.
+ */
+export interface RuntimeHomeHolder {
+  /** The shell family that claimed the home, or `null` when the record names none. */
+  readonly shell: "desktop" | "vscode" | null;
+  /** The process that claimed the home and keeps its heartbeat; never a stop target. */
+  readonly hostPid: number;
+  /** The child engine that host started, or `null` when the claim records none. */
+  readonly enginePid: number | null;
+  /** `Date.now()` when the holder claimed the home. */
+  readonly startedAt: number;
+  /** The last heartbeat, or `null` when neither the file nor the record carries one. */
+  readonly heartbeatAt: number | null;
+  /** Whether the host process still existed at the moment of the read. */
+  readonly alive: boolean;
+  /** Whether the claim counted as reclaimable at the moment of the read. */
+  readonly stale: boolean;
+  /** Whether the record was written before the identity fields existed. */
+  readonly legacy: boolean;
+}
+
+/**
+ * Whether a value crossing a process boundary is a {@link RuntimeHomeHolder}.
+ *
+ * The conflict page switches on these fields to decide whether a takeover may be
+ * offered at all, so a half-read holder must be refused here rather than
+ * becoming a page that offers to stop process `undefined`.
+ *
+ * @param value whatever the bridge carried
+ * @returns whether the value is a complete holder
+ */
+export function isRuntimeHomeHolder(value: unknown): value is RuntimeHomeHolder {
+  if (typeof value !== "object" || value === null) return false;
+
+  const holder = value as Record<string, unknown>;
+
+  if (holder["shell"] !== "desktop" && holder["shell"] !== "vscode" && holder["shell"] !== null) {
+    return false;
+  }
+
+  const hostPid = holder["hostPid"];
+  const enginePid = holder["enginePid"];
+  const startedAt = holder["startedAt"];
+  const heartbeatAt = holder["heartbeatAt"];
+
+  if (typeof hostPid !== "number" || !Number.isInteger(hostPid) || hostPid <= 0) return false;
+  if (enginePid !== null && (typeof enginePid !== "number" || !Number.isInteger(enginePid))) {
+    return false;
+  }
+  if (typeof startedAt !== "number" || !Number.isFinite(startedAt)) return false;
+  if (heartbeatAt !== null && typeof heartbeatAt !== "number") return false;
+
+  return (
+    typeof holder["alive"] === "boolean" &&
+    typeof holder["stale"] === "boolean" &&
+    typeof holder["legacy"] === "boolean"
+  );
+}
 
 /** A failure the runtime error page can explain and offer actions for. */
 export interface RuntimeFailure {
@@ -46,11 +119,20 @@ export interface RuntimeFailure {
   /**
    * The engine home the failed start's spawn spec carried.
    *
-   * Set only when the failure is about that directory (`home-in-use`). The page
-   * shows it so the user knows which directory the other process owns; a shell
-   * that re-derived the home here could disagree with the spec the engine read.
+   * Set only when the failure is about that directory (`home-in-use`,
+   * `home-taken-over`). The page shows it so the user knows which directory the
+   * other process owns; a shell that re-derived the home here could disagree
+   * with the spec the engine read.
    */
   readonly homeDir?: string;
+  /**
+   * The holder facts, when the claim was present and readable.
+   *
+   * Only a home conflict carries one: the holder is the structured view of the
+   * claim, read before the start, and every other failure is about a directory
+   * or a bundle with no process to name.
+   */
+  readonly holder?: RuntimeHomeHolder;
 }
 
 /**

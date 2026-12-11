@@ -32,18 +32,30 @@
 
 import { useMemo, type ReactElement } from "react";
 import {
+  FILES_COPY_KEYS,
   FilesTreeView,
   createFilesTranslator,
   useFilesTree,
+  useLocale,
   type DockPageDefinition,
   type FilesTranslator,
   type FilesTreeStore,
   type PageProps,
 } from "@haruyuki/ui";
 
-import { createFilesSurfaceTranslator, type FilesSurfaceTranslator } from "./files-tree-copy.js";
+import { catalogueCopyOf } from "./copy-from-catalogue.js";
+import {
+  FILES_SURFACE_COPY_KEYS,
+  createFilesSurfaceTranslator,
+  type FilesSurfaceTranslator,
+} from "./files-tree-copy.js";
 import { useFilesReveal } from "./files-tree-reveal.js";
-import { FILES_PAGE_ID, filesTreeScopeKeyOf, filesTreeStoreFor } from "./files-tree-scope.js";
+import {
+  FILES_PAGE_ID,
+  filesTreePortsForScope,
+  filesTreeScopeKeyOf,
+  filesTreeStoreFor,
+} from "./files-tree-scope.js";
 import { activeWorkspaceAgentHome, activeWorkspaceAgentId } from "./stores.js";
 
 /** What the page body needs; a test can hand it a literal store. */
@@ -142,15 +154,28 @@ export function FilesPageBody(props: FilesPageBodyProps): ReactElement {
  * @returns the page body over the shared store
  */
 function DesktopFilesPage(props: PageProps): ReactElement {
-  const key = filesTreeScopeKeyOf({
+  const locale = useLocale();
+  const scope = {
     home: activeWorkspaceAgentHome(),
     agentId: activeWorkspaceAgentId(),
-  });
-  const store = useMemo(() => filesTreeStoreFor(key), [key]);
+  };
+  const key = filesTreeScopeKeyOf(scope);
+  // The rail card resolves the same ports for the same scope, so both surfaces
+  // read one project tree and one memory listing rather than two roots.
+  const ports = useMemo(() => filesTreePortsForScope(scope), [scope.home, scope.agentId]);
+  const store = useMemo(() => filesTreeStoreFor(key, ports), [key, ports]);
+  const translate = useMemo(
+    () => createFilesTranslator(catalogueCopyOf(FILES_COPY_KEYS, locale)),
+    [locale],
+  );
+  const copy = useMemo(
+    () => createFilesSurfaceTranslator(catalogueCopyOf(FILES_SURFACE_COPY_KEYS, locale)),
+    [locale],
+  );
   const path = props.params["path"];
   const revealPath = typeof path === "string" ? path : null;
 
-  return <FilesPageBody store={store} revealPath={revealPath} />;
+  return <FilesPageBody store={store} translate={translate} copy={copy} revealPath={revealPath} />;
 }
 
 /**

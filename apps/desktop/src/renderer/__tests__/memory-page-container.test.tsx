@@ -649,3 +649,88 @@ describe("the memory container's ref read", () => {
     });
   });
 });
+
+/* ------------------------------------------------------------------------- */
+/* The version reader                                                        */
+/* ------------------------------------------------------------------------- */
+
+describe("the memory container's version reader", () => {
+  /**
+   * Mount the controller.
+   *
+   * @param wire the fake transport
+   * @returns the hook result
+   */
+  function mountController(wire: FakeTransport) {
+    return renderHook<MemoryPageController, unknown>(() =>
+      useMemoryPageController({ transport: wire.transport, pane: paneOf(), t: T }),
+    );
+  }
+
+  it("injects the two readers the version panel needs", () => {
+    const wire = fakeTransport();
+    const hook = mountController(wire);
+
+    expect(hook.result.current.injection.versions).toBeDefined();
+  });
+
+  it("reads one file at the selected commit through the injected transport", async () => {
+    const wire = fakeTransport();
+    const hook = mountController(wire);
+    const versions = hook.result.current.injection.versions;
+    if (versions === undefined) throw new Error("expected the version reader");
+
+    let outcome: Awaited<ReturnType<typeof versions.fileAtRef>> | undefined;
+
+    await act(async () => {
+      outcome = await versions.fileAtRef({ path: "notes/today.md", ref: "abc1234" });
+    });
+
+    expect(wire.fileAtRef).toHaveBeenCalledWith({ path: "notes/today.md", ref: "abc1234" });
+    expect(outcome).toEqual({
+      ok: true,
+      path: "notes/today.md",
+      ref: "abc1234",
+      content: "older",
+    });
+  });
+
+  it("keeps the engine's sentence when the version read is refused", async () => {
+    const wire = fakeTransport();
+    wire.fileAtRef.mockResolvedValueOnce(refusal("not-found", "the object does not exist"));
+    const hook = mountController(wire);
+    const versions = hook.result.current.injection.versions;
+    if (versions === undefined) throw new Error("expected the version reader");
+
+    let outcome: Awaited<ReturnType<typeof versions.fileAtRef>> | undefined;
+
+    await act(async () => {
+      outcome = await versions.fileAtRef({ path: "notes/gone.md", ref: "abc1234" });
+    });
+
+    expect(outcome).toEqual({
+      ok: false,
+      failure: { kind: "not-found", message: "the object does not exist" },
+    });
+  });
+
+  it("reads one commit's diff through the injected transport", async () => {
+    const wire = fakeTransport();
+    const hook = mountController(wire);
+    const versions = hook.result.current.injection.versions;
+    if (versions === undefined) throw new Error("expected the version reader");
+
+    let outcome: Awaited<ReturnType<typeof versions.commitDiff>> | undefined;
+
+    await act(async () => {
+      outcome = await versions.commitDiff({ sha: "abc1234" });
+    });
+
+    expect(wire.commitDiff).toHaveBeenCalledWith({ sha: "abc1234" });
+    expect(outcome).toEqual({
+      ok: true,
+      sha: "abc1234",
+      diff: "diff --git a/notes.md b/notes.md",
+    });
+  });
+});

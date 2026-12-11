@@ -195,7 +195,7 @@ describe("allowlist", () => {
     // appearing, and a list that quietly grew is how that happens unnoticed.
     //
     // The dropped-file report, the three diagnostics commands, the bridge's own
-    // channels, the five runtime channels, the layout read and the command entry,
+    // channels, the runtime channels, the layout read and the command entry,
     // the two display-preference channels that are the newest pair: a read and
     // a write for the one preference the renderer may change, and the one
     // conversation-history read that carries parsed blocks instead of messages.
@@ -254,6 +254,18 @@ describe("allowlist", () => {
       // a turn ends, which is why the page stays current without a poll.
       "bridge:control.usage.state",
       "bridge:control.usage.refresh",
+      // The plan-quota section's one read. A channel rather than a push because
+      // an account's usage is asked for on demand, and listed here for the reason
+      // every name is: the preload refuses a name this table omits.
+      "bridge:control.quota.read",
+      // The workspace data plane's pair: one depth-bounded subtree read and one
+      // file read. Two channels because the answers differ in shape, and listed
+      // here because this assertion is where a channel addition is declared.
+      "bridge:control.workspace.tree",
+      "bridge:control.workspace.file",
+      // The queue's one write: drop a parked turn from the conversation the
+      // presenting pane was verified for.
+      "bridge:control.queue.remove",
       "bridge:control.command.invoke",
       // The runtime-declared mod command route. The page sends the declaration it
       // drew and the pair it holds; the main process re-checks both against the
@@ -331,6 +343,10 @@ describe("allowlist", () => {
       // later has no poll left to reach it.
       "bridge:control.runtime.changed",
       "bridge:control.runtime.log",
+      // The conflict page's two answers to a home it does not own: a takeover
+      // after its inline confirmation, and a reconnect after this window lost
+      // the home. The renderer may do neither itself.
+      "bridge:control.runtime.home-action",
       // The about window's three: the update check, the read-only facts and the
       // three legal documents. Listed here rather than assumed, for the reason
       // above -- this assertion is where a channel addition is declared.

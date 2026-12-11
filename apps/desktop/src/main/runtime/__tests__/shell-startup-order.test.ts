@@ -18,7 +18,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 
 import { RUNTIME_STATUS_CHANNEL, type RuntimeIpcMain } from "../../../shared/runtime-channels.js";
-import { startRuntimeShell, type RuntimeShellDeps } from "../shell.js";
+import { startRuntimeShell } from "../runtime-boot.js";
+import type { RuntimeShellDeps } from "../shell.js";
 
 const fakes = vi.hoisted(() => ({
   /** A verified plan, as `prepareRuntime` would return it for the dev layout. */

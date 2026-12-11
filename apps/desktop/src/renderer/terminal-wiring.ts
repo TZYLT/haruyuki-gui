@@ -38,12 +38,7 @@ import {
 import { createTerminalCommandSender } from "./terminal-command.js";
 import { createBridgeFrameSource } from "./terminal-frame-source.js";
 import { terminalNotices } from "./terminal-notices.js";
-import {
-  terminalPage,
-  terminalPageWithoutRequirement,
-  wireTerminalPage,
-  type TerminalSessionRef,
-} from "./terminal-page.js";
+import { terminalPage, wireTerminalPage, type TerminalSessionRef } from "./terminal-page.js";
 
 /**
  * The preload surface as an immutable alias.
@@ -282,12 +277,3 @@ wireTerminalPage({
 });
 
 frameRegistry.register(terminalPage);
-
-// A registry that does not advertise a terminal capability filters the page
-// above out, and the terminal entry point would be missing from a shell that
-// ships one. The definition keeps its declaration -- what this shell can do is
-// the registry's answer to give -- so the reachable registration is the same page
-// with the requirement withheld.
-if (!frameRegistry.has(terminalPage.id)) {
-  frameRegistry.register(terminalPageWithoutRequirement());
-}

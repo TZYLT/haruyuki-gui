@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { chooseLocale } from "../i18n.js";
+import { chooseLocale, launchLocaleOf } from "../i18n.js";
 import { FALLBACK_LOCALE } from "../settings.js";
 
 describe("chooseLocale", () => {
@@ -36,5 +36,19 @@ describe("chooseLocale", () => {
     // property this function can see. A stale locale must not reach the
     // catalogue as a lookup that misses.
     expect(chooseLocale("fr" as never, "zh-CN")).toBe("zh-CN");
+  });
+});
+
+describe("launchLocaleOf", () => {
+  it("reports the locale this launch resolved, not the one the OS names", () => {
+    // A copy surface deep in the runtime reads this instead of taking the locale
+    // through four constructors; a persisted choice has to win there too.
+    chooseLocale("zh-CN", "en-US");
+
+    expect(launchLocaleOf()).toBe("zh-CN");
+
+    chooseLocale(null, "en-US");
+
+    expect(launchLocaleOf()).toBe("en");
   });
 });

@@ -42,6 +42,10 @@ import { SystemReminderHost } from "./system-reminder-host.js";
 // Imported for the side effect alone: the bridge subscriptions have to be installed
 // before the first render, so no page definition ever sees a half-wired shell.
 import "./terminal-wiring.js";
+// Imported for the side effect alone: the workspace reads have to be installed
+// before the frame mounts, so the file tree's two surfaces never ask a store that
+// nobody gave a source.
+import "./workspace-tree-wiring.js";
 import { Shell } from "./shell.js";
 
 createRoot(container).render(

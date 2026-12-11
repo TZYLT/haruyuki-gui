@@ -136,6 +136,12 @@ function titleOf(failure: RuntimeFailure, t: (key: MessageKey) => string): strin
       // page; the sentence is here so the mapping stays total, and so a caller
       // that ever does render it names the right problem.
       return t("error.runtimeHomeInUse");
+    case "home-taken-over":
+      // The takeover screen is the route that draws this kind; this sentence only
+      // keeps the mapping total. It is the same catalogue sentence that screen's
+      // title comes from, so a window that ever renders this page names the event
+      // the other window drew.
+      return t("error.runtimeHomeTakenOver");
   }
 }
 

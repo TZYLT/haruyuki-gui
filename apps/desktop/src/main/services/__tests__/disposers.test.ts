@@ -33,6 +33,9 @@ describe("the channel disposers", () => {
     disposers.claim.current = () => ran.push("claim");
     disposers.settings.current = () => ran.push("settings");
     disposers.usage.current = () => ran.push("usage");
+    disposers.quota.current = () => ran.push("quota");
+    disposers.workspaceTree.current = () => ran.push("workspace-tree");
+    disposers.queueRemove.current = () => ran.push("queue-remove");
     disposers.contextLimit.current = () => ran.push("context-limit");
     disposers.conversationWrite.current = () => ran.push("conversation-write");
     disposers.conversationModel.current = () => ran.push("conversation-model");
@@ -45,6 +48,9 @@ describe("the channel disposers", () => {
       "claim",
       "settings",
       "usage",
+      "quota",
+      "workspace-tree",
+      "queue-remove",
       "context-limit",
       "conversation-write",
       "conversation-model",

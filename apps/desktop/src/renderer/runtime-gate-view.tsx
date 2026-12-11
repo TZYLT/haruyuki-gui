@@ -24,24 +24,28 @@
  *   replaced.
  */
 
-import { useEffect, useRef, useSyncExternalStore, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactElement } from "react";
 
-import { EmptyState, ErrorState, useT } from "@haruyuki/ui";
+import { EmptyState, ErrorState, useLocale, useT } from "@haruyuki/ui";
 
 import type { RuntimeFailure } from "../shared/runtime.js";
 import {
   RUNTIME_CHANGED_CHANNEL,
   RUNTIME_FAILED_CHANNEL,
+  RUNTIME_HOME_ACTION_CHANNEL,
   RUNTIME_LOG_CHANNEL,
   RUNTIME_PICK_CHANNEL,
   RUNTIME_RESET_CHANNEL,
   RUNTIME_STATUS_CHANNEL,
+  type RuntimeHomeActionRequest,
+  type RuntimeHomeActionResult,
   type RuntimePickResult,
   type RuntimeResetResult,
 } from "../shared/runtime-channels.js";
 import { DIAGNOSTICS_CHANNELS } from "../shared/bridge.js";
 import { clearSupportOfStatus, publishClearSupport } from "./clear-support-store.js";
-import { HomeConflictPage } from "./home-conflict-page.js";
+import { catalogueCopyOf } from "./copy-from-catalogue.js";
+import { HomeConflictPage, HOME_CONFLICT_COPY_KEYS } from "./home-conflict-page.js";
 import { RuntimeErrorPage } from "./runtime-error.js";
 import { asRuntimeFailure, isRuntimeLogResult } from "./runtime-values.js";
 import { createDesktopSettingsActions } from "./settings-actions.js";
@@ -390,18 +394,40 @@ function RuntimeFailureView({
   setFailure: (failure: RuntimeFailure | null) => void;
   onRetry: () => void;
 }): ReactElement {
+  // The conflict screen's sentences live in the catalogue (`error.runtimeHome*`),
+  // the same keys the main process's native dialog resolves. The projection is
+  // built here, at the route, because the page is handed copy rather than a
+  // translator: a page module that reached for the catalogue itself could not be
+  // rendered by a caller that has no locale, and a test would then assert words
+  // the product never says.
+  const locale = useLocale();
+  const conflictCopy = useMemo(() => catalogueCopyOf(HOME_CONFLICT_COPY_KEYS, locale), [locale]);
+
   // A home another process owns has a different answer set, so it gets its own
   // screen: "pick an engine folder" would relaunch into the same refusal, and the
   // user must not read this as a crash of the shell that is right in front of
   // them.
-  if (failure.kind === "home-in-use") {
+  //
+  // The taken-over end of the same event is that page in its other state: this
+  // window's engine is gone because another instance took the directory, so the
+  // answers are a reconnect or another directory. A takeover is not offered
+  // there -- the claim is legitimately the other window's now.
+  if (failure.kind === "home-in-use" || failure.kind === "home-taken-over") {
+    const takenOver = failure.kind === "home-taken-over";
+
     return (
       <HomeConflictPage
         {...(failure.homeDir === undefined ? {} : { homeDir: failure.homeDir })}
+        {...(failure.holder === undefined ? {} : { holder: failure.holder })}
+        copy={conflictCopy}
+        state={takenOver ? "taken-over" : "held"}
         onChoose={() => {
           void chooseRuntimeHome(setFailure);
         }}
         onQuit={quitApplication}
+        {...(takenOver
+          ? { onReconnect: () => void reconnectRuntime(setFailure, failure) }
+          : { onTakeOver: () => void takeOverConflictHome(setFailure, failure) })}
       />
     );
   }
@@ -480,6 +506,96 @@ function quitApplication(): void {
   if (bridge === undefined) return;
 
   void bridge.invoke(DIAGNOSTICS_CHANNELS.quit).catch(() => undefined);
+}
+
+/**
+ * Ask the shell for one of the conflict page's two answers.
+ *
+ * The renderer may neither signal a process nor start one, so the answer the page
+ * collected travels to the main process's conflict channel and comes back as a
+ * value: a refusal is what keeps the page explaining itself, never a throw.
+ *
+ * @param request the action and the directory the page is looking at
+ * @returns the shell's answer, or `null` when there is no bridge to ask
+ */
+async function invokeHomeAction(
+  request: RuntimeHomeActionRequest,
+): Promise<RuntimeHomeActionResult | null> {
+  const bridge = window.haruyuki;
+
+  if (bridge === undefined) return null;
+
+  const answer = await bridge.invoke(RUNTIME_HOME_ACTION_CHANNEL, request).catch(() => undefined);
+
+  return readHomeActionResult(answer);
+}
+
+/** Narrow the conflict channel's reply to an answer this build can act on. */
+function readHomeActionResult(value: unknown): RuntimeHomeActionResult | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const answer = value as RuntimeHomeActionResult;
+
+  return answer.ok === true || answer.ok === false ? answer : null;
+}
+
+/**
+ * Take the held home over, after the page's own confirmation.
+ *
+ * The inline confirmation already happened, so this is the only request the
+ * answer reaches: the shell stops the recorded engine, starts this window's
+ * engine in that directory, and the status that follows dismisses the page. A
+ * refusal is kept on screen as the same conflict, with the shell's reason.
+ *
+ * @param setFailure clears or replaces the conflict the gate renders
+ * @param failure the conflict the page is showing
+ */
+async function takeOverConflictHome(
+  setFailure: (failure: RuntimeFailure | null) => void,
+  failure: RuntimeFailure,
+): Promise<void> {
+  const answer = await invokeHomeAction({
+    action: "take-over",
+    ...(failure.homeDir === undefined ? {} : { home: failure.homeDir }),
+  });
+
+  if (answer === null) return;
+
+  if (answer.ok) {
+    setFailure(null);
+    return;
+  }
+
+  setFailure({ ...failure, kind: "home-in-use", detail: answer.detail });
+}
+
+/**
+ * Start this window's engine again in the home it was serving.
+ *
+ * Reconnecting is the taken-over side's only recovery that keeps the directory: a
+ * home the new holder still owns answers with the same refusal, which is the page
+ * that can then offer to move elsewhere.
+ *
+ * @param setFailure clears or replaces the conflict the gate renders
+ * @param failure the conflict the page is showing
+ */
+async function reconnectRuntime(
+  setFailure: (failure: RuntimeFailure | null) => void,
+  failure: RuntimeFailure,
+): Promise<void> {
+  const answer = await invokeHomeAction({
+    action: "reconnect",
+    ...(failure.homeDir === undefined ? {} : { home: failure.homeDir }),
+  });
+
+  if (answer === null) return;
+
+  if (answer.ok) {
+    setFailure(null);
+    return;
+  }
+
+  setFailure({ ...failure, detail: answer.detail });
 }
 
 /** Pick a directory and clear the page only when the engine actually restarted. */

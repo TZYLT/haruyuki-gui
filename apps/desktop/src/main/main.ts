@@ -87,7 +87,7 @@ import { registerMainDiagnosticsIpc } from "./diagnostics/main-ipc.js";
 import { installAboutForRoot, revealAbout, type AboutInstall } from "./about-wiring.js";
 import { getSessionDiagnosticsSource } from "./diagnostics/session.js";
 import { runBootSupervision, type StaleCandidate } from "./supervision/boot.js";
-import { startRuntimeShell } from "./runtime/shell.js";
+import { startRuntimeShell } from "./runtime/runtime-boot.js";
 import { type EngineHost } from "./supervision/engine-host.js";
 import { installQuitSupervisor, type QuitSupervisor } from "./supervision/quit.js";
 import {

@@ -94,17 +94,48 @@ describe("the desktop frame registry", () => {
       "settings",
       "context",
       ...DOMAIN_IDS,
+      // The workspace surfaces registered after the domain pages: the real
+      // project tree (which took the removed sample's catalogue id), the file
+      // viewer it opens, and the concurrent-work page.
+      "tree",
+      "viewer",
+      "concurrency",
     ]);
   });
 
   it("keeps every page a saved layout may still name", () => {
     // A page that vanished here would be a saved tab that no longer draws. The
     // list is the reading order of the shell's own pages and the samples it still
-    // places; the shared `tree` sample was removed from this shell and now follows
-    // the placeholder path asserted below.
-    for (const id of ["nav", "conversation", "patterns", "settings", "context"]) {
+    // places.
+    for (const id of [
+      "nav",
+      "conversation",
+      "patterns",
+      "settings",
+      "context",
+      "tree",
+      "viewer",
+      "concurrency",
+    ]) {
       expect(frameRegistry.has(id), id).toBe(true);
     }
+  });
+
+  it("places the workspace surfaces itself", () => {
+    for (const id of ["tree", "viewer", "concurrency"]) {
+      const page = frameRegistry.get(id);
+
+      expect(page?.id, id).toBe(id);
+      expect(page?.zone, id).toBe("main");
+      expect(page?.minWidth, id).toBe(480);
+    }
+
+    // The tree and the concurrent-work page describe one window's project and
+    // queue, so a second copy would be the same value twice; the viewer reads a
+    // path per tab and therefore may open side by side.
+    expect(frameRegistry.get("tree")?.allowMultiple).toBe(false);
+    expect(frameRegistry.get("concurrency")?.allowMultiple).toBe(false);
+    expect(frameRegistry.get("viewer")?.allowMultiple).toBe(true);
   });
 
   it("resolves every domain page the shared catalogue declares", () => {
@@ -137,12 +168,11 @@ describe("the desktop frame registry", () => {
     expect(frameRegistry.get("newer-page")).toBeUndefined();
   });
 
-  it("draws the placeholder for a saved tree tab, and keeps the tab", () => {
-    // A document written before the sample was removed can name `tree`. The id is
-    // still in the frozen catalogue, so the document stays valid; the registry no
-    // longer resolves it, and the frame's page host draws the unknown-page
-    // placeholder. Its only action hides the tab instead of closing it, so the
-    // layout keeps the tab for a build that can fill it again.
+  it("opens the real project tree for a saved tree tab", () => {
+    // The id once named a static sample, so a document written before the real
+    // tree existed still names it. Registering the real page in that place is
+    // what makes the saved tab draw files instead of the unknown-page
+    // placeholder.
     const host = hostOf();
 
     render(
@@ -154,15 +184,35 @@ describe("the desktop frame registry", () => {
     );
 
     expect(PAGE_IDS).toContain("tree");
-    expect(frameRegistry.get("tree")).toBeUndefined();
-
+    expect(frameRegistry.get("tree")?.id).toBe("tree");
     const title = en["page.frame.unknown.title"].replace("{id}", "tree");
+    expect(screen.queryByText(title)).toBeNull();
+  });
+
+  it("draws the placeholder for a page no build defines, and keeps the tab", () => {
+    // A layout tab from a newer build still has to fall into the unknown path:
+    // the registry must not become one that answers for any id. The placeholder's
+    // only action hides the tab instead of closing it, so the layout keeps the tab
+    // for a build that can fill it.
+    const host = hostOf();
+
+    render(
+      <LocaleProvider locale="en">
+        <FrameHostProvider value={host}>
+          <PageHost {...panelProps("newer-page", "newer-1")} />
+        </FrameHostProvider>
+      </LocaleProvider>,
+    );
+
+    expect(frameRegistry.get("newer-page")).toBeUndefined();
+
+    const title = en["page.frame.unknown.title"].replace("{id}", "newer-page");
 
     expect(screen.getByText(title)).toBeTruthy();
 
     screen.getByRole("button", { name: en["page.frame.unknown.hide"] }).click();
 
-    expect(host.hideTab).toHaveBeenCalledWith("tree-1");
+    expect(host.hideTab).toHaveBeenCalledWith("newer-1");
     expect(host.closeTab).not.toHaveBeenCalled();
   });
 });

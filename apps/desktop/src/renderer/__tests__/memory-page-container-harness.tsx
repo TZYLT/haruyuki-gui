@@ -213,6 +213,7 @@ export interface FakeTransport {
   readonly delete: ReturnType<typeof vi.fn>;
   readonly history: ReturnType<typeof vi.fn>;
   readonly fileAtRef: ReturnType<typeof vi.fn>;
+  readonly commitDiff: ReturnType<typeof vi.fn>;
 }
 
 /** Handlers a case may replace; every one has a harmless default below. */
@@ -239,6 +240,9 @@ export interface TransportHandlers {
     readonly path: string;
     readonly ref: string;
   }) => Promise<MemoryTransportReply<"file-at-ref">>;
+  readonly commitDiff?: (request: {
+    readonly sha: string;
+  }) => Promise<MemoryTransportReply<"commit-diff">>;
 }
 
 /**
@@ -302,14 +306,21 @@ export function fakeTransport(handlers: TransportHandlers = {}): FakeTransport {
         })),
   );
 
+  const commitDiff = vi.fn(
+    handlers.commitDiff ??
+      (async (request: { readonly sha: string }): Promise<MemoryTransportReply<"commit-diff">> =>
+        answer("commit-diff", { sha: request.sha, diff: "diff --git a/notes.md b/notes.md" })),
+  );
+
   return {
-    transport: { list, read, write, delete: remove, history, fileAtRef },
+    transport: { list, read, write, delete: remove, history, fileAtRef, commitDiff },
     list,
     read,
     write,
     delete: remove,
     history,
     fileAtRef,
+    commitDiff,
   };
 }
 

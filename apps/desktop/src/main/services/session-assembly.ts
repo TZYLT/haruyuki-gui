@@ -38,6 +38,7 @@ import type {
 } from "../runtime/conversation.js";
 import { createPaneBindingRegistry, createSenderLedger } from "../runtime/conversation.js";
 import { installConversationListStore } from "../runtime/page-channels.js";
+import { queueDeparturesFrame } from "../runtime/queue-departures.js";
 import { COMMAND_UNAVAILABLE } from "../command/lifecycle.js";
 import type { TurnEndRefresh } from "../usage/turn-refresh.js";
 import { createTurnEndRefresh } from "../usage/turn-refresh.js";
@@ -163,6 +164,17 @@ export function assembleShellSession(options: ShellSessionAssemblyOptions): Shel
     },
     onUsageAggregate: (usage) => {
       usageCell.current = usage;
+    },
+    // The queue's departures: the engine's own reason a parked row left. The store
+    // has no snapshot slot for a transition, so it reports the reading here and the
+    // shell forwards it on the frame path the renderer already listens to. A frame
+    // that cannot be sent costs the reason, not the removal.
+    onQueueDepartures: (reading) => {
+      try {
+        options.host.send(queueDeparturesFrame(reading));
+      } catch {
+        options.log("QUEUE_DEPARTURES_FORWARD_FAILED", {});
+      }
     },
   });
 

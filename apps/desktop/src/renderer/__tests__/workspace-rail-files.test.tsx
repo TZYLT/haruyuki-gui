@@ -139,7 +139,9 @@ describe("opening a file on the middle page", () => {
     fireEvent.click(await screen.findByTestId("files-row-button-src/index.ts"));
 
     expect(openPage).toHaveBeenCalledTimes(1);
-    expect(openPage).toHaveBeenCalledWith("files", { path: "src/index.ts" });
+    // A file click opens the viewer at that path: the tree picks, the middle area
+    // reads, and the page it opens is the frozen catalogue's `viewer`.
+    expect(openPage).toHaveBeenCalledWith("viewer", { path: "src/index.ts" });
     expect(screen.getByTestId("rail-files-selection").textContent).toBe("src/index.ts");
     expect(store.getSnapshot().selected).toBe("src/index.ts");
   });
@@ -346,11 +348,13 @@ describe("promotion from the card head", () => {
 
     const onCardToPage = vi.fn();
     const card: WorkspaceRailInfoCard = filesRailCard({ title: "Files" });
+    // The file tree's card starts on the right rail: that is where a project tree
+    // belongs, and the default layout says so.
     const layout = defaultWorkspaceRailLayout([card.id]);
 
     render(
       <WorkspaceRail
-        side="left"
+        side="right"
         visible
         layout={layout}
         content={{
@@ -371,8 +375,9 @@ describe("promotion from the card head", () => {
     );
 
     expect(onCardToPage).toHaveBeenCalledTimes(1);
+    // The card keeps its own rail id; the page it promotes to is the tree's.
     expect(onCardToPage.mock.calls[0]?.[0]).toBe("files");
-    expect(onCardToPage.mock.calls[0]?.[1]).toBe("files");
+    expect(onCardToPage.mock.calls[0]?.[1]).toBe("tree");
   });
 
   it("carries the params a card declares when it is promoted", () => {

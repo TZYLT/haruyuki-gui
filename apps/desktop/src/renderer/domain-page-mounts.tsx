@@ -90,6 +90,9 @@ import {
   useT,
   useTopicTranslator,
   type MemoryLink,
+  type SchedulePageResult,
+  type SchedulePageRunOpenOutcome,
+  type SchedulePageRunOpenRequest,
   type SearchPageHit,
   type TopicTranslator,
 } from "@haruyuki/ui";
@@ -400,6 +403,16 @@ export interface ScheduleDomainPageMountProps extends DomainPageMountProps {
    * a control that fails when pressed.
    */
   readonly onOpenRunLog?: (taskId: string) => void;
+  /**
+   * The host's "open that run" verb.
+   *
+   * Forwarded untouched: this mount owns no transcript and no route, so it states
+   * nothing about where a run opens. A host without one leaves the shared panel
+   * drawing no control, which is the honest answer for "this shell cannot show it".
+   */
+  readonly onOpenRun?: (
+    request: SchedulePageRunOpenRequest,
+  ) => Promise<SchedulePageResult<SchedulePageRunOpenOutcome>>;
 }
 
 /**
@@ -458,6 +471,7 @@ export function ScheduleDomainPageMount(props: ScheduleDomainPageMountProps): Re
       pane={pane}
       t={t}
       {...(props.onOpenRunLog === undefined ? {} : { onOpenRunLog: props.onOpenRunLog })}
+      {...(props.onOpenRun === undefined ? {} : { onOpenRun: props.onOpenRun })}
     />
   );
 }

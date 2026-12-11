@@ -460,8 +460,8 @@ describe("WorkspaceWindow rails", () => {
     dispatchDrag("drop", OVER_RIGHT.x, OVER_RIGHT.y);
     await flush();
 
-    expect(writtenSide(log, "right")).toEqual([STRUCTURE_CARD_ID]);
-    expect(writtenSide(log, "left")).toEqual(["context", "memory"]);
+    expect(writtenSide(log, "right")).toEqual(["files", STRUCTURE_CARD_ID]);
+    expect(writtenSide(log, "left")).toEqual(["context", "memory", "concurrency"]);
     expect(savedRails()).toEqual([{ ...DEFAULT_RAIL_VISIBILITY, rightHidden: false }]);
     expect(railVisible("right")).toBe(true);
     expect(railVisible("left")).toBe(true);
@@ -500,7 +500,7 @@ describe("WorkspaceWindow rails", () => {
     await userEvent.setup().click(screen.getByTestId("rail-fixture-move-usage"));
     await flush();
 
-    expect(writtenSide(log, "right")).toEqual(["usage"]);
+    expect(writtenSide(log, "right")).toEqual(["files", "usage"]);
     expect(savedRails()).toEqual([]);
     expect(railVisible("right")).toBe(false);
   });

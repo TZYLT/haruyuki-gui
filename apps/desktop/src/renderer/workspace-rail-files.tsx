@@ -33,18 +33,33 @@
 
 import { useMemo, type ReactElement } from "react";
 import {
+  FILES_COPY_KEYS,
   FilesTreeView,
   createFilesTranslator,
   useFilesTree,
+  useFrameHost,
+  useLocale,
   type FilesTranslator,
   type FilesTreeStore,
   type FilesTreeViewDensity,
 } from "@haruyuki/ui";
 
-import { createFilesSurfaceTranslator, type FilesSurfaceTranslator } from "./files-tree-copy.js";
+import { catalogueCopyOf } from "./copy-from-catalogue.js";
+import {
+  FILES_SURFACE_COPY_KEYS,
+  createFilesSurfaceTranslator,
+  type FilesSurfaceTranslator,
+} from "./files-tree-copy.js";
 import { useFilesReveal } from "./files-tree-reveal.js";
 import { filesTreeEntryTypeOf } from "./files-tree-source.js";
-import { FILES_PAGE_ID, filesTreeScopeKeyOf, filesTreeStoreFor } from "./files-tree-scope.js";
+import {
+  FILES_PAGE_ID,
+  FILES_RAIL_CARD_ID,
+  filesTreePortsForScope,
+  filesTreeScopeKeyOf,
+  filesTreeStoreFor,
+} from "./files-tree-scope.js";
+import { VIEWER_PAGE_ID } from "./page-ids.js";
 import { activeWorkspaceAgentHome, activeWorkspaceAgentId } from "./stores.js";
 
 /** What a host may hand the card; every field has a window default. */
@@ -83,7 +98,14 @@ export function WorkspaceFilesCard(props: WorkspaceFilesCardProps): ReactElement
   const agentId = props.agentId === undefined ? activeWorkspaceAgentId() : props.agentId;
   const key = filesTreeScopeKeyOf({ home, agentId });
 
-  const store = useMemo(() => props.store ?? filesTreeStoreFor(key), [props.store, key]);
+  // The store is keyed by the pair, so the ports are resolved for that pair: the
+  // project tree is rooted at this scope's own home rather than at one window-wide
+  // root, which is what keeps two homes' trees apart.
+  const ports = useMemo(() => filesTreePortsForScope({ home, agentId }), [home, agentId]);
+  const store = useMemo(
+    () => props.store ?? filesTreeStoreFor(key, ports),
+    [props.store, key, ports],
+  );
   const state = useFilesTree(store);
 
   const target = props.revealPath ?? null;
@@ -104,7 +126,9 @@ export function WorkspaceFilesCard(props: WorkspaceFilesCardProps): ReactElement
     if (selected === null) return;
     if (filesTreeEntryTypeOf(snapshot, selected) !== "file") return;
 
-    props.openPage?.(FILES_PAGE_ID, { path: selected });
+    // A click opens the file viewer, not the tree page: the tree is where the
+    // reader picks a file, and the middle area is where they read it.
+    props.openPage?.(VIEWER_PAGE_ID, { path: selected });
   };
 
   return (
@@ -154,9 +178,70 @@ export function WorkspaceFilesCard(props: WorkspaceFilesCardProps): ReactElement
   );
 }
 
+/**
+ * The frame host, when this card is mounted inside one.
+ *
+ * The shipped rail always is; a shell that renders the rail slots on its own (the
+ * window's own test harness does) is not. A missing host costs the card nothing: a
+ * file click then selects the row, which is the same answer it gave before the
+ * viewer existed, rather than taking the window down over a missing context.
+ *
+ * @returns the host, or `null` outside a frame
+ */
+function optionalFrameHost(): ReturnType<typeof useFrameHost> | null {
+  try {
+    return useFrameHost();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The card as the rail mounts it: the locale's copy and the frame's open verb.
+ *
+ * The card itself is prop-driven so a test can draw it with literal copy and a spy.
+ * In the shipped shell those two have to come from the window -- the catalogue for
+ * the wording, the frame host for a promotion that carries params -- and neither is
+ * reachable from the element factory, which runs outside the provider. This wrapper
+ * is the one component inside it.
+ *
+ * @param props the card's own props, plus nothing it has to know about
+ * @returns the card with the host's copy and open verb
+ */
+function FilesCardWithHost(
+  props: Omit<WorkspaceFilesCardProps, "translate" | "copy" | "openPage">,
+): ReactElement {
+  const locale = useLocale();
+  const host = optionalFrameHost();
+  const translate = useMemo(
+    () => createFilesTranslator(catalogueCopyOf(FILES_COPY_KEYS, locale)),
+    [locale],
+  );
+  const copy = useMemo(
+    () => createFilesSurfaceTranslator(catalogueCopyOf(FILES_SURFACE_COPY_KEYS, locale)),
+    [locale],
+  );
+
+  return (
+    <WorkspaceFilesCard
+      {...props}
+      translate={translate}
+      copy={copy}
+      {...(host === null
+        ? {}
+        : {
+            openPage: (pageId: string, params?: Record<string, unknown>) => {
+              host.openPage(pageId, params);
+            },
+          })}
+    />
+  );
+}
+
 /** The rail-card descriptor this shell registers for the file tree. */
 export interface FilesRailCard {
-  readonly id: typeof FILES_PAGE_ID;
+  /** The card's id in the rail layout document; stable across builds. */
+  readonly id: typeof FILES_RAIL_CARD_ID;
   readonly title: string;
   readonly content: ReactElement;
   /** The page the card's "open as page" control promotes it to. */
@@ -186,10 +271,16 @@ export function filesRailCard(options: {
 }): FilesRailCard {
   const { title, ...card } = options;
 
+  // A host that supplied its own copy or open verb gets the bare card; the
+  // shipped rail supplies neither, so it gets the wrapper that reads the window's
+  // locale and the frame's open verb.
+  const supplied =
+    options.translate !== undefined || options.copy !== undefined || options.openPage !== undefined;
+
   return {
-    id: FILES_PAGE_ID,
+    id: FILES_RAIL_CARD_ID,
     title,
-    content: <WorkspaceFilesCard {...card} />,
+    content: supplied ? <WorkspaceFilesCard {...card} /> : <FilesCardWithHost {...card} />,
     pageId: FILES_PAGE_ID,
   };
 }

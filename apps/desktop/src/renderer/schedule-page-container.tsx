@@ -58,6 +58,8 @@ import type {
   SchedulePageFailure,
   SchedulePageResult,
   SchedulePageRunPage,
+  SchedulePageRunOpenOutcome,
+  SchedulePageRunOpenRequest,
   SchedulePageRunQuery,
   SchedulePageTask,
   SchedulePageTriggerOutcome,
@@ -106,6 +108,15 @@ export interface SchedulePageContainerOptions {
   readonly autoLoad?: boolean;
   /** The host's run-records entry, when it has one. */
   readonly onOpenRunLog?: (taskId: string) => void;
+  /**
+   * The host's "open that run" verb, when it can reach a transcript.
+   *
+   * Absent means this shell has no transcript to open, and the run-history panel
+   * then draws no control rather than one that would do nothing.
+   */
+  readonly onOpenRun?: (
+    request: SchedulePageRunOpenRequest,
+  ) => Promise<SchedulePageResult<SchedulePageRunOpenOutcome>>;
   /**
    * One complete add line to show in the create form.
    *
@@ -193,7 +204,7 @@ function failed<T>(failure: SchedulePageFailure): SchedulePageResult<T> {
 export function useSchedulePageController(
   options: SchedulePageContainerOptions,
 ): SchedulePageController {
-  const { transport, pane, t, autoLoad, onOpenRunLog, createExample } = options;
+  const { transport, pane, t, autoLoad, onOpenRunLog, onOpenRun, createExample } = options;
 
   const readable = schedulePaneIsReadable(pane);
   const scope = useMemo(() => scheduleScopeOf(pane), [pane.agentId, pane.conversationId]);
@@ -355,8 +366,11 @@ export function useSchedulePageController(
               onOpenRunLog(taskId);
             },
           }),
+      // The transcript verb is forwarded untouched: which destination a run has is
+      // the host's decision, and this container has no transcript of its own.
+      ...(onOpenRun === undefined ? {} : { openRun: onOpenRun }),
     };
-  }, [transport, readable, paneKey, agentId, onOpenRunLog]);
+  }, [transport, readable, paneKey, agentId, onOpenRunLog, onOpenRun]);
 
   const injection = useMemo<SchedulePageBodyProps>(
     () => ({

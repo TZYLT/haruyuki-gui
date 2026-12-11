@@ -18,7 +18,10 @@ import {
 } from "../../../shared/channels/topic.js";
 import { WORKFLOW_RUNS_CHANNEL } from "../../../shared/channels/workflow.js";
 import { DREAM_RUN_CHANNEL } from "../../../shared/channels/dream.js";
+import { QUOTA_CHANNELS } from "../../../shared/channels/quota.js";
+import { QUEUE_REMOVE_CHANNEL } from "../../../shared/channels/queue.js";
 import { SCHEDULE_RUN_CHANNEL } from "../../../shared/channels/schedule.js";
+import { WORKSPACE_TREE_CHANNELS } from "../../../shared/channels/workspace-tree.js";
 import { AUTOSTART_RUN_CHANNEL } from "../../../shared/channels/autostart.js";
 import {
   ABOUT_INFO_CHANNEL,
@@ -75,7 +78,7 @@ describe("bridge channel names", () => {
 
   it("keeps the allowlist at exactly the channels the shipped shells register", () => {
     // The channels the list holds besides the ones this module owns: the
-    // dropped-file report, the three diagnostics commands, the five runtime
+    // dropped-file report, the three diagnostics commands, the runtime
     // channels, the layout read path and the display-preference pair, the command
     // layer's invoke channel, the conversation-history read, and the about
     // window's three. The comparison stays exact rather than "contains": an
@@ -128,6 +131,13 @@ describe("bridge channel names", () => {
         // The usage section's held reading and its one refresh action. The read
         // channel is also the main process's push when a turn ends.
         ...Object.values(USAGE_CHANNELS),
+        // The plan-quota section's one read, answered on demand from the same
+        // command client the usage pair is built over.
+        ...Object.values(QUOTA_CHANNELS),
+        // The workspace data plane's pair: one subtree read and one file read.
+        ...Object.values(WORKSPACE_TREE_CHANNELS),
+        // The queue's one write: drop a parked turn from the verified pane.
+        QUEUE_REMOVE_CHANNEL,
         BRIDGE_CHANNEL_NAMES.commandInvoke,
         // The runtime-declared mod command route: a declaration the page drew and
         // the pair it holds, re-checked against the live connection before a send.
@@ -196,6 +206,9 @@ describe("bridge channel names", () => {
         "bridge:control.runtime.pick",
         "bridge:control.runtime.reset",
         "bridge:control.runtime.status",
+        // The conflict page's two answers to a held home: a takeover after its
+        // inline confirmation, and a reconnect after this window lost the home.
+        "bridge:control.runtime.home-action",
         UPDATE_CHECK_CHANNEL,
         ABOUT_INFO_CHANNEL,
         ABOUT_OPEN_CHANNEL,

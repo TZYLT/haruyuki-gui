@@ -223,11 +223,37 @@ export function normalizeWorkspaceRailLayout(layout: WorkspaceRailLayout): Works
 }
 
 /**
- * The layout a workspace starts with: the structure group, then the caller's
- * info cards, all on the left, right rail empty.
+ * The side an info card starts on when a layout has to be built for it.
  *
- * The right rail is empty rather than populated on purpose: it is on demand, and
- * a card the user did not move there would be a card that appeared by default.
+ * The file tree is the one card whose natural home is the right edge: it is the
+ * "files of this project" column beside the conversation, and every other info card
+ * describes the conversation itself and belongs with the navigation on the left.
+ * A stored layout still wins -- this table only decides what a reader who has never
+ * moved the card sees, and what a build that added the card completes an older
+ * document with.
+ */
+export const RAIL_CARD_DEFAULT_SIDES: ReadonlyMap<string, WorkspaceRailSide> = new Map<
+  string,
+  WorkspaceRailSide
+>([["files", "right"]]);
+
+/**
+ * The side one info card starts on.
+ *
+ * @param id the card's id
+ * @returns the side it belongs on by default
+ */
+function defaultSideOf(id: string): WorkspaceRailSide {
+  return RAIL_CARD_DEFAULT_SIDES.get(id) ?? "left";
+}
+
+/**
+ * The layout a workspace starts with: the structure group, then the caller's
+ * info cards, each on its default side.
+ *
+ * A card the user never moved appears where this build placed it; the right rail
+ * is empty of everything else on purpose: it is on demand, and a card the user did
+ * not move there would be a card that appeared by default.
  *
  * @param infoCardIds the info cards the caller has real data for, in order
  * @returns a valid, normalised layout
@@ -235,10 +261,19 @@ export function normalizeWorkspaceRailLayout(layout: WorkspaceRailLayout): Works
 export function defaultWorkspaceRailLayout(
   infoCardIds: readonly string[] = [],
 ): WorkspaceRailLayout {
+  const left: WorkspaceRailCard[] = [structureCard()];
+  const right: WorkspaceRailCard[] = [];
+
+  for (const id of infoCardIds) {
+    if (id === STRUCTURE_CARD_ID) continue;
+
+    (defaultSideOf(id) === "right" ? right : left).push(infoCard(id));
+  }
+
   return normalizeWorkspaceRailLayout({
     version: WORKSPACE_RAIL_LAYOUT_VERSION,
-    left: [structureCard(), ...infoCardIds.filter((id) => id !== STRUCTURE_CARD_ID).map(infoCard)],
-    right: [],
+    left,
+    right,
     extras: {},
   });
 }
@@ -295,7 +330,7 @@ function readVersionOne(
   for (const id of infoCardIds) {
     if (id === STRUCTURE_CARD_ID || known.has(id)) continue;
     known.add(id);
-    left.push(infoCard(id));
+    (defaultSideOf(id) === "right" ? right : left).push(infoCard(id));
   }
 
   return normalizeWorkspaceRailLayout({

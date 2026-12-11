@@ -11,6 +11,11 @@
  * The taken-over state is covered here too: it is the other end of a takeover and
  * must read as a lost connection, not as a crash, with reconnect and a directory
  * change as its answers.
+ *
+ * Every sentence about the takeover itself is a catalogue key, so the assertions
+ * read the catalogue rather than pasting its words, and the Chinese cases render
+ * the projection the route injects (`catalogueCopyOf`) beside a Chinese provider
+ * -- the two together are what a Chinese window actually draws.
  */
 
 // @vitest-environment jsdom
@@ -19,15 +24,31 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 
-import { LocaleProvider } from "@haruyuki/ui";
+import { LocaleProvider, createTranslator } from "@haruyuki/ui";
 
-import { HomeConflictPage, type HomeConflictHolder } from "../home-conflict-page.js";
+import { catalogueCopyOf } from "../copy-from-catalogue.js";
+import {
+  HomeConflictPage,
+  HOME_CONFLICT_COPY_EN,
+  HOME_CONFLICT_COPY_KEYS,
+  type HomeConflictCopy,
+  type HomeConflictHolder,
+} from "../home-conflict-page.js";
 
 const STARTED_AT = Date.UTC(2026, 0, 2, 3, 4, 5);
 const HEARTBEAT_AT = STARTED_AT + 30_000;
 
+/** The English catalogue, so a reworded sentence does not fail a wiring case. */
+const EN = createTranslator("en");
+const ZH = createTranslator("zh-CN");
+
 function withProvider(node: ReactElement): ReactElement {
   return <LocaleProvider locale="en">{node}</LocaleProvider>;
+}
+
+/** The projection the conflict route injects for one locale. */
+function copyFor(locale: "en" | "zh-CN"): HomeConflictCopy {
+  return catalogueCopyOf(HOME_CONFLICT_COPY_KEYS, locale);
 }
 
 /** The holder facts under test; every field can be replaced per case. */
@@ -52,6 +73,11 @@ function holderWithoutEngine(): HomeConflictHolder {
     heartbeatAt: HEARTBEAT_AT,
     stale: false,
   };
+}
+
+/** The takeover button, by the catalogue's own name for it. */
+function takeOverButton(): HTMLElement {
+  return screen.getByRole("button", { name: EN("error.runtimeHomeTakeOver") });
 }
 
 describe("HomeConflictPage", () => {
@@ -135,9 +161,7 @@ describe("HomeConflictPage holder facts", () => {
 
     const impact = screen.getByTestId("home-conflict-impact").textContent ?? "";
 
-    expect(impact).toContain("loses its connection to the engine");
-    expect(impact).toContain("Unsaved input");
-    expect(impact).toContain("interrupted");
+    expect(impact).toBe(EN("error.runtimeHomeTakeOverImpact"));
   });
 
   it("requires a second confirmation before reporting the takeover", async () => {
@@ -156,13 +180,14 @@ describe("HomeConflictPage holder facts", () => {
       ),
     );
 
-    await user.click(screen.getByRole("button", { name: "Take over" }));
+    await user.click(takeOverButton());
 
     expect(screen.getByTestId("home-conflict-confirm")).toBeTruthy();
     expect(screen.getByText("This stops engine process 4300.")).toBeTruthy();
+    expect(screen.getByText(EN("error.runtimeHomeTakeOverTitle"))).toBeTruthy();
     expect(onTakeOver).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: "Stop the engine and take over" }));
+    await user.click(screen.getByRole("button", { name: EN("error.runtimeHomeTakeOverConfirm") }));
 
     expect(onTakeOver).toHaveBeenCalledOnce();
     expect(screen.queryByTestId("home-conflict-confirm")).toBeNull();
@@ -184,11 +209,11 @@ describe("HomeConflictPage holder facts", () => {
       ),
     );
 
-    await user.click(screen.getByRole("button", { name: "Take over" }));
-    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(takeOverButton());
+    await user.click(screen.getByRole("button", { name: EN("error.runtimeHomeTakeOverCancel") }));
 
     expect(screen.queryByTestId("home-conflict-confirm")).toBeNull();
-    expect(screen.getByRole("button", { name: "Take over" })).toBeTruthy();
+    expect(takeOverButton()).toBeTruthy();
     expect(onTakeOver).not.toHaveBeenCalled();
   });
 
@@ -205,11 +230,11 @@ describe("HomeConflictPage holder facts", () => {
       ),
     );
 
-    const button = screen.getByRole("button", { name: "Take over" }) as HTMLButtonElement;
+    const button = takeOverButton() as HTMLButtonElement;
 
     expect(button.disabled).toBe(true);
-    expect(screen.getByTestId("home-conflict-takeover-blocked").textContent).toContain(
-      "records no engine process",
+    expect(screen.getByTestId("home-conflict-takeover-blocked").textContent).toBe(
+      EN("error.runtimeHomeTakeOverNoEngine"),
     );
   });
 
@@ -226,11 +251,11 @@ describe("HomeConflictPage holder facts", () => {
       ),
     );
 
-    const button = screen.getByRole("button", { name: "Take over" }) as HTMLButtonElement;
+    const button = takeOverButton() as HTMLButtonElement;
 
     expect(button.disabled).toBe(true);
-    expect(screen.getByTestId("home-conflict-takeover-blocked").textContent).toContain(
-      "host process as the engine",
+    expect(screen.getByTestId("home-conflict-takeover-blocked").textContent).toBe(
+      EN("error.runtimeHomeTakeOverEngineIsHost"),
     );
   });
 });
@@ -254,23 +279,116 @@ describe("HomeConflictPage taken-over state", () => {
       ),
     );
 
-    expect(screen.getByText("Another Haruyuki took over this directory")).toBeTruthy();
-    expect(
-      screen.getByText(
-        /This window's engine stopped because another window took the directory over/,
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText(EN("error.runtimeHomeTakenOver"))).toBeTruthy();
+    expect(screen.getByText(EN("error.runtimeHomeTakenOverDetail"))).toBeTruthy();
     // Not the refusal sentence: this window is not asking to take anything over.
     expect(screen.queryByText("This directory is already in use by another Haruyuki.")).toBeNull();
 
     const buttons = screen.getAllByRole("button").map((button) => button.textContent);
 
-    expect(buttons).toEqual(["Reconnect", "Choose another directory"]);
+    expect(buttons).toEqual([EN("error.runtimeHomeReconnect"), EN("error.runtimeHomeChooseOther")]);
 
-    await user.click(screen.getByRole("button", { name: "Reconnect" }));
-    await user.click(screen.getByRole("button", { name: "Choose another directory" }));
+    await user.click(screen.getByRole("button", { name: EN("error.runtimeHomeReconnect") }));
+    await user.click(screen.getByRole("button", { name: EN("error.runtimeHomeChooseOther") }));
 
     expect(onReconnect).toHaveBeenCalledOnce();
     expect(onChoose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("HomeConflictPage English fallbacks", () => {
+  it("say exactly what the English catalogue says", () => {
+    // The screen draws these when no projection was injected. If a sentence moves
+    // in the catalogue and not here, the two surfaces disagree in exactly the
+    // window that has no locale -- so the defaults are pinned to the catalogue.
+    for (const key of HOME_CONFLICT_COPY_KEYS) {
+      expect(HOME_CONFLICT_COPY_EN[key], key).toBe(EN(key));
+    }
+  });
+});
+
+describe("HomeConflictPage in a Chinese window", () => {
+  /** Render the screen the way the route does: Chinese provider, Chinese projection. */
+  function renderChinese(node: ReactElement): void {
+    render(<LocaleProvider locale="zh-CN">{node}</LocaleProvider>);
+  }
+
+  it("draws the refusal, the answers and the confirmation in Chinese", async () => {
+    const user = userEvent.setup();
+    const onTakeOver = vi.fn();
+
+    renderChinese(
+      <HomeConflictPage
+        homeDir="C:/home"
+        holder={holderOf()}
+        copy={copyFor("zh-CN")}
+        onChoose={vi.fn()}
+        onQuit={vi.fn()}
+        onTakeOver={onTakeOver}
+      />,
+    );
+
+    expect(screen.getByText(ZH("error.runtimeHomeInUse"))).toBeTruthy();
+    expect(screen.getByTestId("home-conflict-impact").textContent).toBe(
+      ZH("error.runtimeHomeTakeOverImpact"),
+    );
+
+    await user.click(screen.getByRole("button", { name: ZH("error.runtimeHomeTakeOver") }));
+
+    expect(screen.getByText(ZH("error.runtimeHomeTakeOverTitle"))).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: ZH("error.runtimeHomeTakeOverConfirm") }),
+    ).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: ZH("error.runtimeHomeTakeOverCancel") }));
+
+    expect(screen.queryByTestId("home-conflict-confirm")).toBeNull();
+    expect(onTakeOver).not.toHaveBeenCalled();
+  });
+
+  it("names a blind stop in Chinese", () => {
+    renderChinese(
+      <HomeConflictPage
+        homeDir="C:/home"
+        holder={holderWithoutEngine()}
+        copy={copyFor("zh-CN")}
+        onChoose={vi.fn()}
+        onQuit={vi.fn()}
+        onTakeOver={vi.fn()}
+      />,
+    );
+
+    const button = screen.getByRole("button", {
+      name: ZH("error.runtimeHomeTakeOver"),
+    }) as HTMLButtonElement;
+
+    expect(button.disabled).toBe(true);
+    expect(screen.getByTestId("home-conflict-takeover-blocked").textContent).toBe(
+      ZH("error.runtimeHomeTakeOverNoEngine"),
+    );
+  });
+
+  it("draws the taken-over end in Chinese", async () => {
+    const user = userEvent.setup();
+    const onReconnect = vi.fn();
+
+    renderChinese(
+      <HomeConflictPage
+        homeDir="C:/home"
+        holder={holderOf({ shell: "desktop", stale: false })}
+        state="taken-over"
+        copy={copyFor("zh-CN")}
+        onChoose={vi.fn()}
+        onQuit={vi.fn()}
+        onReconnect={onReconnect}
+      />,
+    );
+
+    expect(screen.getByText(ZH("error.runtimeHomeTakenOver"))).toBeTruthy();
+    expect(screen.getByText(ZH("error.runtimeHomeTakenOverDetail"))).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: ZH("error.runtimeHomeReconnect") }));
+
+    expect(onReconnect).toHaveBeenCalledOnce();
   });
 });

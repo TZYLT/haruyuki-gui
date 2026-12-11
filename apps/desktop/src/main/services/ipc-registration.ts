@@ -38,6 +38,9 @@ import { registerContextPendingIpc } from "../runtime/context-pending.js";
 import { registerMessageSearchWiring } from "../runtime/message-search-wiring.js";
 import { registerMemoryTopicWiring } from "../runtime/memory-topic-wiring.js";
 import { registerUsageIpc } from "../usage/ipc.js";
+import { registerQuotaIpc } from "../runtime/quota-ipc.js";
+import { registerQueueRemoveIpc } from "../runtime/queue-remove-ipc.js";
+import { registerWorkspaceTreeIpc } from "../runtime/workspace-tree-ipc.js";
 import { USAGE_CHANNELS } from "../../shared/bridge.js";
 import type { ShellCommandPath } from "./lifecycle.js";
 import type { ChannelDisposers } from "./disposers.js";
@@ -212,6 +215,34 @@ export function registerShellIpc(options: ShellIpcOptions): ShellIpcSurface {
   disposers.contextPending.current = registerContextPendingIpc({
     ipc: options.ipc,
     invoke: (call) => command.invoke(call),
+  });
+
+  // The plan-quota section's read. Registered beside the usage pair because it is
+  // the same kind of provider: an engine-backed aggregate the page draws, asked
+  // for on demand rather than pushed. A request that arrives before the engine
+  // answers comes back as a classified failure the section can show.
+  disposers.quota.current = registerQuotaIpc({
+    ipc: options.ipc,
+    invoke: (call) => command.invoke(call),
+  });
+
+  // The workspace data plane's subtree and file reads. The file tree and the file
+  // viewer both read through this one pair, so the route is registered with the
+  // other command-backed handlers rather than beside either surface.
+  disposers.workspaceTree.current = registerWorkspaceTreeIpc({
+    ipc: options.ipc,
+    invoke: (call) => command.invoke(call),
+  });
+
+  // The queue's one write: drop a parked turn from the pane that presents it. It
+  // is registered here rather than beside the memory route because the claim it
+  // verifies is a pane binding, and this file is where the binding registry and
+  // the sender ledger are already in scope.
+  disposers.queueRemove.current = registerQueueRemoveIpc({
+    ipc: options.ipc,
+    invoke: (call) => command.invoke(call),
+    bindings,
+    ledger,
   });
 
   return {

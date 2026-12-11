@@ -115,3 +115,28 @@ describe("the structure card's hidden state", () => {
     expect(setWorkspaceRailCardHidden(read.layout, "usage", false).left[1]?.hidden).toBe(false);
   });
 });
+
+describe("where an info card starts", () => {
+  it("places the file tree on the right and the conversation cards on the left", () => {
+    const start = defaultWorkspaceRailLayout(["context", "files", "usage"]);
+
+    expect(start.left.map((card) => card.id)).toEqual([STRUCTURE_CARD_ID, "context", "usage"]);
+    expect(start.right.map((card) => card.id)).toEqual(["files"]);
+  });
+
+  it("completes an older document with the new card on its default side", () => {
+    // A layout written before the file tree existed names only the older cards.
+    // Reading it completes the known set, and the new card lands on the right
+    // rather than being appended to the navigation column.
+    const written = writeWorkspaceRailLayout({}, layout([structure(), info("usage")]));
+    expect(written.status).toBe("written");
+    if (written.status !== "written") return;
+
+    const read = readWorkspaceRailLayout(written.extras, ["usage", "files"]);
+    expect(read.status).toBe("ok");
+    if (read.status !== "ok") return;
+
+    expect(read.layout.left.map((card) => card.id)).toEqual([STRUCTURE_CARD_ID, "usage"]);
+    expect(read.layout.right.map((card) => card.id)).toEqual(["files"]);
+  });
+});

@@ -32,6 +32,7 @@ import { DesktopPageScope, DraftShareBoundary } from "./boundaries.js";
 import { shellBridge } from "./boot.js";
 import { DEFAULT_LAYOUT } from "./default-layout.js";
 import { frameRegistry } from "./frame-registry.js";
+import { promoteRailCard } from "./rail-promotion.js";
 import { runtimeGate } from "./runtime-wiring.js";
 import {
   openDomainPage,
@@ -72,6 +73,8 @@ import {
 import { WorkspaceAgentSwitcher, type AgentSwitcherCopy } from "./workspace-agent-header.js";
 import { WorkspaceMemfsCard } from "./workspace-rail-memfs.js";
 import { WorkspaceContextTurnCard } from "./workspace-rail-context-turn.js";
+import { filesRailCard } from "./workspace-rail-files.js";
+import { concurrencyRailCard } from "./workspace-rail-concurrency.js";
 import { WorkspaceOverlays, type WorkspaceOverlay } from "./workspace-overlays.js";
 import {
   sameWorkspaceFirstRunStatus,
@@ -117,7 +120,14 @@ interface WorkspaceWindowProps {
  */
 const WORKSPACE_INPUT_SELECTOR = "textarea.hz-composer__input";
 
-const RAIL_INFO_CARD_IDS = ["context", "memory"] as const;
+/**
+ * The info cards the rail can draw, in reading order.
+ *
+ * The file tree and the concurrent-work card are the two surfaces the rail gained
+ * once their pages had real data behind them: a card no page can promote into was
+ * a promise the shell did not keep.
+ */
+const RAIL_INFO_CARD_IDS = ["context", "memory", "files", "concurrency"] as const;
 
 /**
  * Whether a keystroke would land in an element.
@@ -762,12 +772,28 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
                             />
                           ),
                         },
+                        // The project tree. It is handed no scope on purpose: the
+                        // card asks the window for the same home and agent its page
+                        // does, so the two surfaces share one store rather than
+                        // showing two trees that disagree about the selection.
+                        filesRailCard({ title: t("page.tree.title") }),
+                        // The two figures a reader glances at before opening the
+                        // concurrent-work page: the window's own conversation, so
+                        // the card and the page describe the same queue.
+                        concurrencyRailCard({
+                          title: t("page.workspace.sidebar.concurrency"),
+                          conversationId: railConversationId,
+                        }),
                       ],
                     }}
                     onVisibilityChange={(requestedSide, next) => {
                       if (visible[requestedSide] !== next) void prefs.toggle(requestedSide);
                     }}
-                    onCardToPage={actions.openPage}
+                    onCardToPage={(cardId, pageId) => {
+                      // The rail names the page a card promotes to; the frame's
+                      // one-argument open verb takes it from there.
+                      promoteRailCard(actions.openPage, cardId, pageId);
+                    }}
                     onLayoutChange={(next) => {
                       const result = writeWorkspaceRailLayout(doc.extras, next);
                       if (result.status !== "written") return;

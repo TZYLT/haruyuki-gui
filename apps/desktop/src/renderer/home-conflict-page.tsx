@@ -16,11 +16,19 @@
  *   and offers to reconnect or to move to another directory instead of a stack
  *   trace and a retry button.
  *
- * The heading and the two basic answers are catalogue sentences; the holder
- * fields, the consequence paragraph and the second confirmation are domain keys
- * with English defaults (see {@link HOME_CONFLICT_EN}), resolved through an
- * injected translator so a shell that has one can supply it and a test can read
- * the same words the page renders.
+ * ## Where the words come from
+ *
+ * Every sentence about the takeover itself is a catalogue key in the `error.*`
+ * namespace, the same sentences the main process's native dialog resolves. The
+ * screen receives them as `copy`, a projection a host builds with
+ * `catalogueCopyOf` over {@link HOME_CONFLICT_COPY_KEYS}; the defaults in
+ * {@link HOME_CONFLICT_COPY_EN} are drawn when no copy was injected, so a unit
+ * test, a shell that has no catalogue, or a key the catalogue has not copied yet
+ * still renders the whole screen in English rather than a blank surface.
+ *
+ * The holder field labels are the screen's own vocabulary and stay here: no
+ * catalogue key owns them yet, and inventing one per label before the wording
+ * settles would be a second place to translate.
  *
  * A takeover is offered only when the claim names a child engine. A claim with no
  * engine pid, or one whose engine pid is the host pid, cannot be stopped safely:
@@ -31,7 +39,7 @@
 
 import { useState, type CSSProperties, type ReactElement } from "react";
 
-import { Button, ErrorState, useT } from "@haruyuki/ui";
+import { Button, ErrorState, useT, type MessageKey } from "@haruyuki/ui";
 
 /** The shell families a claim can name. */
 export type HomeConflictShell = "desktop" | "vscode" | null;
@@ -54,71 +62,60 @@ export interface HomeConflictHolder {
 /** Whether this window is looking at another holder, or at its own lost home. */
 export type HomeConflictState = "held" | "taken-over";
 
-/** Message keys this screen reads; English defaults live in {@link HOME_CONFLICT_EN}. */
-export type HomeConflictKey =
-  | "home.conflict.holder.shell"
-  | "home.conflict.holder.hostPid"
-  | "home.conflict.holder.enginePid"
-  | "home.conflict.holder.startedAt"
-  | "home.conflict.holder.heartbeatAt"
-  | "home.conflict.holder.stale"
-  | "home.conflict.shell.desktop"
-  | "home.conflict.shell.vscode"
-  | "home.conflict.shell.unknown"
-  | "home.conflict.notRecorded"
-  | "home.conflict.impact.title"
-  | "home.conflict.impact.disconnect"
-  | "home.conflict.impact.unsaved"
-  | "home.conflict.impact.interrupted"
-  | "home.conflict.action.takeOver"
-  | "home.conflict.action.confirmTakeOver"
-  | "home.conflict.action.back"
-  | "home.conflict.action.cancel"
-  | "home.conflict.action.reconnect"
-  | "home.conflict.confirm.title"
-  | "home.conflict.confirm.message"
-  | "home.conflict.confirm.detail"
-  | "home.conflict.blocked.noEnginePid"
-  | "home.conflict.blocked.enginePidIsHost"
-  | "home.conflict.takenOver.title"
-  | "home.conflict.takenOver.detail";
-
-/** English defaults for {@link HomeConflictKey}; a translator may override any. */
-export const HOME_CONFLICT_EN: Readonly<Record<HomeConflictKey, string>> = {
-  "home.conflict.holder.shell": "Shell",
-  "home.conflict.holder.hostPid": "Host process",
-  "home.conflict.holder.enginePid": "Engine process",
-  "home.conflict.holder.startedAt": "Started",
-  "home.conflict.holder.heartbeatAt": "Last heartbeat",
-  "home.conflict.holder.stale": "The holder stopped responding; its claim can be reclaimed.",
-  "home.conflict.shell.desktop": "Haruyuki for desktop",
-  "home.conflict.shell.vscode": "Haruyuki for VS Code",
-  "home.conflict.shell.unknown": "Unknown shell",
-  "home.conflict.notRecorded": "Not recorded",
-  "home.conflict.impact.title": "What taking over will do",
-  "home.conflict.impact.disconnect": "The other Haruyuki loses its connection to the engine.",
-  "home.conflict.impact.unsaved": "Unsaved input in that window can be lost.",
-  "home.conflict.impact.interrupted": "Any answer or tool run in progress will be interrupted.",
-  "home.conflict.action.takeOver": "Take over",
-  "home.conflict.action.confirmTakeOver": "Stop the engine and take over",
-  "home.conflict.action.back": "Back",
-  "home.conflict.action.cancel": "Cancel",
-  "home.conflict.action.reconnect": "Reconnect",
-  "home.conflict.confirm.title": "Take over this directory?",
-  "home.conflict.confirm.message": "This stops engine process {enginePid}.",
-  "home.conflict.confirm.detail":
-    "The other Haruyuki will be disconnected, unsaved input there can be lost, and any answer in progress will be interrupted.",
-  "home.conflict.blocked.noEnginePid":
-    "The claim records no engine process, so this window has no safe process to stop.",
-  "home.conflict.blocked.enginePidIsHost":
+/**
+ * The catalogue keys this screen draws, with the English defaults it falls back
+ * to.
+ *
+ * The keys are spelled out rather than derived from `MessageKey` so a host reads
+ * the same list the screen uses: {@link HOME_CONFLICT_COPY_KEYS} is the list a
+ * host hands to `catalogueCopyOf`, and the keys are registered as references for
+ * the i18n gate, which cannot see a key that only ever travels through a
+ * projection. `Partial<Record<Extract<MessageKey, "error.runtime...">>>` is what
+ * makes a misspelled key a compile error here.
+ */
+export const HOME_CONFLICT_COPY_EN = {
+  "error.runtimeHomeTakenOver": "Another Haruyuki took over this directory.",
+  "error.runtimeHomeTakenOverDetail":
+    "This window disconnected from that directory when another Haruyuki took it over. Reconnect, or choose another directory.",
+  "error.runtimeHomeTakeOver": "Take over this engine directory",
+  "error.runtimeHomeTakeOverTitle": "Take over this directory?",
+  "error.runtimeHomeTakeOverImpact":
+    "Taking over disconnects the other Haruyuki from the engine, can lose unsaved input in that window, and interrupts any answer or tool run in progress.",
+  "error.runtimeHomeTakeOverConfirm": "Stop the engine and take over",
+  "error.runtimeHomeTakeOverCancel": "Cancel",
+  "error.runtimeHomeTakeOverNoEngine":
+    "The claim records no engine process, so there is no safe process to stop.",
+  "error.runtimeHomeTakeOverEngineIsHost":
     "The claim names its host process as the engine, so a takeover could stop another application.",
-  "home.conflict.takenOver.title": "Another Haruyuki took over this directory",
-  "home.conflict.takenOver.detail":
-    "This window's engine stopped because another window took the directory over. Reconnect, or choose another directory.",
-};
+  "error.runtimeHomeChooseOther": "Choose another directory",
+  "error.runtimeHomeReconnect": "Reconnect",
+} satisfies Partial<Record<Extract<MessageKey, `error.runtime${string}`>, string>>;
 
-/** Resolve one key, preferring the injected translator and falling back to English. */
-export type HomeConflictTranslate = (key: HomeConflictKey) => string | undefined;
+/** One sentence this screen can draw from the catalogue. */
+export type HomeConflictCopyKey = keyof typeof HOME_CONFLICT_COPY_EN;
+
+/** The keys {@link HOME_CONFLICT_COPY_EN} declares, in reading order. */
+export const HOME_CONFLICT_COPY_KEYS = Object.keys(
+  HOME_CONFLICT_COPY_EN,
+) as readonly HomeConflictCopyKey[];
+
+/** The catalogue copy a host injects; a missing key falls back to the default. */
+export type HomeConflictCopy = Partial<Record<HomeConflictCopyKey, string>>;
+
+/** The screen's own labels: holder fields and the directory picker's message. */
+export const HOME_CONFLICT_LABELS = {
+  shell: "Shell",
+  hostPid: "Host process",
+  enginePid: "Engine process",
+  startedAt: "Started",
+  heartbeatAt: "Last heartbeat",
+  stale: "The holder stopped responding; its claim can be reclaimed.",
+  shellDesktop: "Haruyuki for desktop",
+  shellVscode: "Haruyuki for VS Code",
+  shellUnknown: "Unknown shell",
+  notRecorded: "Not recorded",
+  confirmMessage: "This stops engine process {enginePid}.",
+} as const;
 
 /** Props of {@link HomeConflictPage}. */
 export interface HomeConflictPageProps {
@@ -138,8 +135,8 @@ export interface HomeConflictPageProps {
   readonly onTakeOver?: () => void;
   /** Open a new connection after this window was taken over. */
   readonly onReconnect?: () => void;
-  /** Optional translator over the domain keys; English defaults otherwise. */
-  readonly translate?: HomeConflictTranslate;
+  /** Catalogue sentences over {@link HOME_CONFLICT_COPY_KEYS}; defaults otherwise. */
+  readonly copy?: HomeConflictCopy;
 }
 
 /** Why the takeover button is disabled. */
@@ -186,38 +183,37 @@ function instantText(at: number | null, notRecorded: string): string {
 /** The rows the holder block shows, in reading order. */
 function holderRowsOf(
   holder: HomeConflictHolder,
-  say: (key: HomeConflictKey) => string,
 ): readonly { readonly label: string; readonly value: string }[] {
   const shell =
     holder.shell === "desktop"
-      ? say("home.conflict.shell.desktop")
+      ? HOME_CONFLICT_LABELS.shellDesktop
       : holder.shell === "vscode"
-        ? say("home.conflict.shell.vscode")
-        : say("home.conflict.shell.unknown");
-  const notRecorded = say("home.conflict.notRecorded");
+        ? HOME_CONFLICT_LABELS.shellVscode
+        : HOME_CONFLICT_LABELS.shellUnknown;
+  const notRecorded = HOME_CONFLICT_LABELS.notRecorded;
 
   return [
-    { label: say("home.conflict.holder.shell"), value: shell },
-    { label: say("home.conflict.holder.hostPid"), value: String(holder.hostPid) },
+    { label: HOME_CONFLICT_LABELS.shell, value: shell },
+    { label: HOME_CONFLICT_LABELS.hostPid, value: String(holder.hostPid) },
     {
-      label: say("home.conflict.holder.enginePid"),
+      label: HOME_CONFLICT_LABELS.enginePid,
       value:
         holder.enginePid === undefined || holder.enginePid === null
           ? notRecorded
           : String(holder.enginePid),
     },
     {
-      label: say("home.conflict.holder.startedAt"),
+      label: HOME_CONFLICT_LABELS.startedAt,
       value: instantText(holder.startedAt, notRecorded),
     },
     {
-      label: say("home.conflict.holder.heartbeatAt"),
+      label: HOME_CONFLICT_LABELS.heartbeatAt,
       value: instantText(holder.heartbeatAt, notRecorded),
     },
   ];
 }
 
-/** A small label/value list; the labels are already translated by the caller. */
+/** A small label/value list; the labels are already resolved by the caller. */
 function HolderRows({
   rows,
   stale,
@@ -262,40 +258,47 @@ export function HomeConflictPage({
   onCancel,
   onTakeOver,
   onReconnect,
-  translate,
+  copy,
 }: HomeConflictPageProps): ReactElement {
   const t = useT();
-  const say = (key: HomeConflictKey): string => translate?.(key) ?? HOME_CONFLICT_EN[key];
+
+  /**
+   * One catalogue sentence, preferring the injected projection.
+   *
+   * The fallback is the module's English default rather than the key: a screen
+   * that reads a key to the user is a screen that failed.
+   */
+  const say = (key: HomeConflictCopyKey): string => copy?.[key] ?? HOME_CONFLICT_COPY_EN[key];
 
   /** Whether the second confirmation is showing instead of the first answer row. */
   const [confirming, setConfirming] = useState(false);
 
   const cancel = onCancel ?? onQuit;
   const cancelLabel =
-    onCancel === undefined ? t("error.runtimeHomeQuit") : say("home.conflict.action.cancel");
+    onCancel === undefined ? t("error.runtimeHomeQuit") : say("error.runtimeHomeTakeOverCancel");
 
   if (state === "taken-over") {
     return (
       <div className="runtime-error" data-testid="home-conflict-page" data-state="taken-over">
         <ErrorState
-          title={say("home.conflict.takenOver.title")}
-          detail={say("home.conflict.takenOver.detail")}
+          title={say("error.runtimeHomeTakenOver")}
+          detail={say("error.runtimeHomeTakenOverDetail")}
         />
 
         {holder === undefined ? null : (
           <HolderRows
-            rows={holderRowsOf(holder, say)}
+            rows={holderRowsOf(holder)}
             stale={holder.stale}
-            staleNote={say("home.conflict.holder.stale")}
+            staleNote={HOME_CONFLICT_LABELS.stale}
           />
         )}
 
         <div className="ui-state__actions" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {onReconnect === undefined ? null : (
-            <Button onClick={onReconnect}>{say("home.conflict.action.reconnect")}</Button>
+            <Button onClick={onReconnect}>{say("error.runtimeHomeReconnect")}</Button>
           )}
           <Button variant="secondary" onClick={onChoose}>
-            {t("error.runtimeHomeChoose")}
+            {say("error.runtimeHomeChooseOther")}
           </Button>
         </div>
       </div>
@@ -304,9 +307,9 @@ export function HomeConflictPage({
 
   const block = homeConflictBlockOf(holder);
   const enginePid = holder?.enginePid ?? null;
-  const confirmationMessage = say("home.conflict.confirm.message").replace(
+  const confirmationMessage = HOME_CONFLICT_LABELS.confirmMessage.replace(
     "{enginePid}",
-    enginePid === null ? say("home.conflict.notRecorded") : String(enginePid),
+    enginePid === null ? HOME_CONFLICT_LABELS.notRecorded : String(enginePid),
   );
 
   return (
@@ -318,29 +321,27 @@ export function HomeConflictPage({
 
       {holder === undefined ? null : (
         <HolderRows
-          rows={holderRowsOf(holder, say)}
+          rows={holderRowsOf(holder)}
           stale={holder.stale}
-          staleNote={say("home.conflict.holder.stale")}
+          staleNote={HOME_CONFLICT_LABELS.stale}
         />
       )}
 
       {holder === undefined ? null : (
-        <div
+        <p
           data-testid="home-conflict-impact"
-          style={{ display: "flex", flexDirection: "column", gap: 2 }}
+          className="ui-state__description"
+          style={{ margin: 0 }}
         >
-          <span style={{ fontWeight: 600 }}>{say("home.conflict.impact.title")}</span>
-          <span>{say("home.conflict.impact.disconnect")}</span>
-          <span>{say("home.conflict.impact.unsaved")}</span>
-          <span>{say("home.conflict.impact.interrupted")}</span>
-        </div>
+          {say("error.runtimeHomeTakeOverImpact")}
+        </p>
       )}
 
       {confirming ? (
         <div
           data-testid="home-conflict-confirm"
           role="alertdialog"
-          aria-label={say("home.conflict.confirm.title")}
+          aria-label={say("error.runtimeHomeTakeOverTitle")}
           style={
             {
               display: "flex",
@@ -352,9 +353,9 @@ export function HomeConflictPage({
             } satisfies CSSProperties
           }
         >
-          <span style={{ fontWeight: 600 }}>{say("home.conflict.confirm.title")}</span>
+          <span style={{ fontWeight: 600 }}>{say("error.runtimeHomeTakeOverTitle")}</span>
           <span>{confirmationMessage}</span>
-          <span>{say("home.conflict.confirm.detail")}</span>
+          <span>{say("error.runtimeHomeTakeOverImpact")}</span>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <Button
               onClick={() => {
@@ -362,10 +363,10 @@ export function HomeConflictPage({
                 onTakeOver?.();
               }}
             >
-              {say("home.conflict.action.confirmTakeOver")}
+              {say("error.runtimeHomeTakeOverConfirm")}
             </Button>
             <Button variant="secondary" onClick={() => setConfirming(false)}>
-              {say("home.conflict.action.back")}
+              {say("error.runtimeHomeTakeOverCancel")}
             </Button>
           </div>
         </div>
@@ -378,7 +379,7 @@ export function HomeConflictPage({
                 setConfirming(true);
               }}
             >
-              {say("home.conflict.action.takeOver")}
+              {say("error.runtimeHomeTakeOver")}
             </Button>
           )}
           <Button variant="secondary" onClick={onChoose}>
@@ -398,8 +399,8 @@ export function HomeConflictPage({
         >
           {say(
             block === "no-engine-pid"
-              ? "home.conflict.blocked.noEnginePid"
-              : "home.conflict.blocked.enginePidIsHost",
+              ? "error.runtimeHomeTakeOverNoEngine"
+              : "error.runtimeHomeTakeOverEngineIsHost",
           )}
         </p>
       ) : null}

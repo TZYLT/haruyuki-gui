@@ -33,6 +33,16 @@ export const RUNTIME_FAILED_CHANNEL = "bridge:control.runtime.failed" as const;
 export const RUNTIME_CHANGED_CHANNEL = "bridge:control.runtime.changed" as const;
 /** Open the log directory; failure is a value, not a silent success. */
 export const RUNTIME_LOG_CHANNEL = "bridge:control.runtime.log" as const;
+/**
+ * The conflict page's two answers to a home it does not own.
+ *
+ * A takeover stops another window's engine, and a reconnect starts this window's
+ * engine again in the home it was serving. Both need the main process -- the
+ * renderer may neither signal a process nor spawn one -- and both are asked only
+ * after the page's own inline confirmation, so this one channel carries the
+ * question the confirmation already answered.
+ */
+export const RUNTIME_HOME_ACTION_CHANNEL = "bridge:control.runtime.home-action" as const;
 
 /** Every runtime channel, frozen so a renderer cannot push into the allowlist. */
 export const RUNTIME_CHANNELS = Object.freeze([
@@ -42,6 +52,7 @@ export const RUNTIME_CHANNELS = Object.freeze([
   RUNTIME_FAILED_CHANNEL,
   RUNTIME_CHANGED_CHANNEL,
   RUNTIME_LOG_CHANNEL,
+  RUNTIME_HOME_ACTION_CHANNEL,
 ]) as readonly string[];
 
 /**
@@ -79,6 +90,69 @@ export type RuntimePickResult =
 /** What resetting to the bundled engine reports back. */
 export type RuntimeResetResult =
   { readonly ok: true } | { readonly ok: false; readonly detail: string };
+
+/** Which conflict-page answer is being asked for. */
+export type RuntimeHomeAction = "take-over" | "reconnect";
+
+/** The payload of the home-action channel. */
+export interface RuntimeHomeActionRequest {
+  readonly action: RuntimeHomeAction;
+  /**
+   * The directory the page is looking at, when the failure named one.
+   *
+   * Sent rather than trusted: the main process falls back to the home it would
+   * use itself when this is absent or not an absolute path, because a renderer
+   * that named a relative directory could make the shell start somewhere it
+   * never meant to.
+   */
+  readonly home?: string;
+}
+
+/** Why a conflict-page answer did not produce a running engine. */
+export type RuntimeHomeActionRefusal =
+  | "no-home"
+  | "no-holder"
+  | "no-engine-pid"
+  | "engine-pid-is-host"
+  | "identity-not-proven"
+  | "kill-failed"
+  | "start-failed";
+
+/** What the conflict page's answer did. */
+export type RuntimeHomeActionResult =
+  | {
+      readonly ok: true;
+      /** `killed`/`already-gone` for a takeover, `restarted` for a reconnect. */
+      readonly outcome: "killed" | "already-gone" | "restarted";
+    }
+  | {
+      readonly ok: false;
+      readonly code: RuntimeHomeActionRefusal;
+      readonly detail: string;
+    };
+
+/**
+ * Narrow the home-action payload.
+ *
+ * An unknown action is refused rather than defaulted: the two actions differ in
+ * whether a process is stopped, and a reader that guessed would either kill
+ * something nobody confirmed or reconnect when a takeover was meant.
+ *
+ * @param raw the second IPC argument
+ * @returns the request, or `null` when it names no action this build knows
+ */
+export function readRuntimeHomeAction(raw: unknown): RuntimeHomeActionRequest | null {
+  if (typeof raw !== "object" || raw === null) return null;
+
+  const record = raw as { action?: unknown; home?: unknown };
+
+  if (record.action !== "take-over" && record.action !== "reconnect") return null;
+
+  return {
+    action: record.action,
+    ...(typeof record.home === "string" && record.home.trim() !== "" ? { home: record.home } : {}),
+  };
+}
 
 /** The payload accepted by the status channel; `full` asks for a tree check. */
 export interface RuntimeStatusRequest {

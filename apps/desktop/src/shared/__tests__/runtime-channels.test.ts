@@ -43,7 +43,7 @@ function fakeIpc(): {
 const READY: RuntimeStatus = { phase: "ready", appVersion: "0.1.0", source: "bundled" };
 
 describe("runtime channels", () => {
-  it("declares exactly the six channels, frozen", () => {
+  it("declares exactly the seven channels, frozen", () => {
     expect(RUNTIME_CHANNELS).toEqual([
       "bridge:control.runtime.status",
       "bridge:control.runtime.pick",
@@ -51,6 +51,7 @@ describe("runtime channels", () => {
       "bridge:control.runtime.failed",
       "bridge:control.runtime.changed",
       "bridge:control.runtime.log",
+      "bridge:control.runtime.home-action",
     ]);
     expect(Object.isFrozen(RUNTIME_CHANNELS)).toBe(true);
   });

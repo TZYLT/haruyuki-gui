@@ -36,7 +36,31 @@ import {
 export const APP_NAME = "Haruyuki";
 
 /**
- * Pick the locale for this launch.
+ * The locale this launch resolved, or `null` before one was resolved.
+ *
+ * `chooseLocale` is the one place a launch decides which catalogue it speaks, so
+ * it records the answer here. A copy surface deep in the runtime -- the native
+ * question about a directory another process holds -- then reads the launch's own
+ * decision instead of carrying the value through the four constructors between the
+ * composition root and that dialog. `null` is a test, or a module loaded on its
+ * own; the fallback is the whole answer then, never a thrown format.
+ */
+let launchLocale: Locale | null = null;
+
+/**
+ * The locale this launch is speaking.
+ *
+ * Not the same question as `resolveLocale`: this is the *chosen* locale, with the
+ * resolution order {@link chooseLocale} documents already applied.
+ *
+ * @returns the launch's locale, or the fallback before one was resolved
+ */
+export function launchLocaleOf(): Locale {
+  return launchLocale ?? FALLBACK_LOCALE;
+}
+
+/**
+ * Pick the locale for this launch, and remember it.
  *
  * @param persisted the value from settings: a validated locale, or `null` when
  *   the user has never chosen one
@@ -51,8 +75,14 @@ export function chooseLocale(persisted: Locale | null, systemLocale: string): Lo
   // by hand is re-read on every launch, and "validated earlier" is not a property
   // this function can see.
   if (persisted !== null && (SUPPORTED_LOCALES as readonly string[]).includes(persisted)) {
+    launchLocale = persisted;
+
     return persisted;
   }
 
-  return resolveLocale(systemLocale) || FALLBACK_LOCALE;
+  const resolved = resolveLocale(systemLocale) || FALLBACK_LOCALE;
+
+  launchLocale = resolved;
+
+  return resolved;
 }

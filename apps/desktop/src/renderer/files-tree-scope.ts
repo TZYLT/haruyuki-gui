@@ -41,11 +41,18 @@ import {
   type FilesWorkspaceRead,
 } from "./files-tree-source.js";
 
-/** The rail card's stable id, and the page id it promotes to. */
+/** The rail card's stable id, and the page it promotes to. */
 export const FILES_RAIL_CARD_ID = "files";
 
-/** The middle-area page's id; the card's "open as page" control names it. */
-export const FILES_PAGE_ID = "files";
+/**
+ * The middle-area page's id.
+ *
+ * The frozen page catalogue already names this surface `tree`: it was the static
+ * sample's id before the sample was removed, and the real project tree now takes
+ * that place. Reusing it is what lets a layout a reader saved with the old sample
+ * open the real page instead of the unknown-page placeholder.
+ */
+export const FILES_PAGE_ID = "tree";
 
 /** One project source: the absolute root the engine resolves, and the read port. */
 export interface FilesProjectPort {
@@ -107,6 +114,27 @@ export function createFilesTreeSources(ports: FilesTreePorts): FilesTreeSources 
 /** The ports currently installed for surfaces that do not bring their own. */
 let installed: FilesTreePorts = {};
 
+/**
+ * The project read a host installed, or `null` when this build has no route.
+ *
+ * Separate from {@link installFilesTreePorts} because the root is a fact about a
+ * scope rather than about the window: two engine homes in one layout are two
+ * project trees, and a single absolute root installed once would show one home's
+ * files under the other's heading. The read is installed once, the root comes
+ * from the scope the store is being built for.
+ */
+let projectRead: FilesWorkspaceRead | null = null;
+
+/**
+ * The memory listing factory a host installed, or `null` when this build has none.
+ *
+ * A factory rather than a value for the same reason the project read carries no
+ * root: the memory repository is addressed per agent, and the claim it needs is
+ * issued for one agent and one conversation. The factory is asked for the scope a
+ * store is being built for, and answers a listing bound to that scope.
+ */
+let memoryListOf: ((scope: FilesTreeScope) => FilesMemoryList | null) | null = null;
+
 /** The stores already built, by scope key. */
 const stores = new Map<string, FilesTreeStore>();
 
@@ -132,6 +160,75 @@ export function installFilesTreePorts(ports: FilesTreePorts): () => void {
 /** @returns the ports a new scope would read through right now */
 export function installedFilesTreePorts(): FilesTreePorts {
   return installed;
+}
+
+/**
+ * Install the project read every scope's store should use.
+ *
+ * The root is not installed with it: a store is created for one home and one
+ * agent, so the tree is rooted at that scope's own home, which is the directory
+ * the engine resolved for it. A host with no route installs `null`, and the tree
+ * then draws its "not connected" source rather than a click that fails.
+ *
+ * @param read the channel-backed read, or `null` when this build has none
+ * @returns a disposer that restores the previous read
+ */
+export function installFilesProjectRead(read: FilesWorkspaceRead | null): () => void {
+  const previous = projectRead;
+  projectRead = read;
+
+  return () => {
+    projectRead = previous;
+  };
+}
+
+/**
+ * The ports one scope's store should read through.
+ *
+ * An explicitly installed project port wins: a test or an embedder that stated a
+ * root and a read is the authority on that tree. Otherwise the installed read is
+ * paired with the scope's home, which is the one root this shell can justify
+ * without inventing a path.
+ *
+ * @param scope the home and agent the tree describes
+ * @returns the ports for a store created for that scope
+ */
+export function filesTreePortsForScope(scope: FilesTreeScope): FilesTreePorts {
+  const explicitProject = installed.project;
+  const explicitMemory = installed.memory;
+
+  const project =
+    explicitProject ??
+    (projectRead !== null && scope.home !== null
+      ? { root: scope.home, read: projectRead }
+      : undefined);
+
+  const memory = explicitMemory ?? memoryListOf?.(scope) ?? undefined;
+
+  if (project === explicitProject && memory === explicitMemory) return installed;
+
+  return {
+    ...installed,
+    ...(project === undefined ? {} : { project }),
+    ...(memory === undefined ? {} : { memory }),
+  };
+}
+
+/**
+ * Install the memory listing factory every scope's store should use.
+ *
+ * @param factory the scope-to-listing builder, or `null` when this build has none
+ * @returns a disposer that restores the previous factory
+ */
+export function installFilesMemoryList(
+  factory: ((scope: FilesTreeScope) => FilesMemoryList | null) | null,
+): () => void {
+  const previous = memoryListOf;
+  memoryListOf = factory;
+
+  return () => {
+    memoryListOf = previous;
+  };
 }
 
 /**

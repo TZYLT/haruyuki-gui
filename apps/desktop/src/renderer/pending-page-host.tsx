@@ -74,7 +74,9 @@ import { holdMessageAnchor, openAtMessage, type SearchHitOpenOutcome } from "./o
 import { pinnedPairOf, type PageParams } from "./page-pins.js";
 import { claimPane, releasePane } from "./reload-command.js";
 import { engineReady } from "./runtime-wiring.js";
-import { useWorkspaceSelection } from "./workspace-selection.js";
+import { createScheduleRunOpen } from "./schedule-run-open.js";
+import { readSettingsContext } from "./settings-actions.js";
+import { readWorkspaceSelection, useWorkspaceSelection } from "./workspace-selection.js";
 import { readConversationHistory } from "./workspace-session-command-transport.js";
 import { workspaceAgentLayoutFence } from "./stores.js";
 
@@ -381,8 +383,55 @@ function DesktopSearchPage(props: PageProps): ReactElement {
  */
 function DesktopSchedulePage(props: PageProps): ReactElement {
   const host = useDesktopDomainHost(props.instanceId, props.params);
+  const openPage = props.openPage;
 
-  return <ScheduleDomainPageMount bridge={host.bridge} pane={host.pane} claimOf={host.claimOf} />;
+  /**
+   * The run-history panel's "open that run" verb.
+   *
+   * The transcript destination is the host's: an ordinary conversation opens as a
+   * conversation tab pinned to its pair, and a hidden record -- which the history
+   * route refuses by design -- opens the settings page's read-only reader. The
+   * read-only decision is not this file's: the opener asks the engine's hidden
+   * reader whether the record is one, and states which destination it reached.
+   */
+  const openRun = useMemo(() => {
+    let token = 0;
+
+    return createScheduleRunOpen({
+      bridge: shellBridge ?? null,
+      currentAgentId: () => readWorkspaceSelection().agentId,
+      generation: async () => {
+        const context = await readSettingsContext(shellBridge);
+        return context.generation > 0 ? context.generation : null;
+      },
+      openConversation: (target) => {
+        openPage("conversation", {
+          agentId: target.agentId,
+          conversationId: target.conversationId,
+          followsWindow: false,
+          title: target.runId === null ? target.conversationId : target.runId,
+        });
+      },
+      openHiddenRecords: () => {
+        token += 1;
+        const id = openPage("settings", {
+          section: "records",
+          request: `schedule-run-${String(token)}`,
+        });
+
+        return typeof id === "string" && id !== "";
+      },
+    });
+  }, [openPage]);
+
+  return (
+    <ScheduleDomainPageMount
+      bridge={host.bridge}
+      pane={host.pane}
+      claimOf={host.claimOf}
+      onOpenRun={openRun}
+    />
+  );
 }
 
 /**

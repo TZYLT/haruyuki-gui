@@ -25,7 +25,11 @@
  *   thing it was trying to report.
  */
 
-import type { RuntimeFailure, RuntimeLogResult } from "../shared/runtime.js";
+import {
+  isRuntimeHomeHolder,
+  type RuntimeFailure,
+  type RuntimeLogResult,
+} from "../shared/runtime.js";
 
 /**
  * Narrow one bridge reply to a {@link RuntimeFailure}, or refuse it.
@@ -54,7 +58,8 @@ export function asRuntimeFailure(value: unknown): RuntimeFailure | null {
     kind !== "tree-mismatch" &&
     kind !== "external-invalid" &&
     kind !== "start-failed" &&
-    kind !== "home-in-use"
+    kind !== "home-in-use" &&
+    kind !== "home-taken-over"
   ) {
     return null;
   }
@@ -73,6 +78,10 @@ export function asRuntimeFailure(value: unknown): RuntimeFailure | null {
       : {}),
     ...(typeof candidate["logPath"] === "string" ? { logPath: candidate["logPath"] } : {}),
     ...(typeof candidate["homeDir"] === "string" ? { homeDir: candidate["homeDir"] } : {}),
+    // The conflict page switches on the holder to decide whether a takeover may
+    // be offered, so a half-read one is left out rather than passed on as a page
+    // that would offer to stop an unnamed process.
+    ...(isRuntimeHomeHolder(candidate["holder"]) ? { holder: candidate["holder"] } : {}),
   };
 }
 
