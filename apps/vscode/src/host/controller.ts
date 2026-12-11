@@ -10,10 +10,8 @@
  * The panel and sidebar share its status and start failures.
  */
 
-import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import { listConversationPage } from "@haruyuki/core";
-import { decideHomeSelection, type HomeDiscovery } from "@haruyuki/core/engine";
 
 import { createControllerPanelLink } from "./controller-panel-link.js";
 import { openSearchHit } from "./search-hit-open.js";
@@ -31,21 +29,13 @@ import { createConversationChannel } from "./conversation-channel.js";
 import { createConversationFeed } from "./conversation-feed.js";
 import { createControllerChats } from "./controller-chats.js";
 import { createPanelDrafts } from "./panel-drafts.js";
-import {
-  CoreProcessHost,
-  type CoreHost,
-  type LogListener,
-  type StatusListener,
-} from "./core-host.js";
+import { CoreProcessHost, type CoreHost } from "./core-host.js";
 import { createPanelDraftSync } from "./draft-sync.js";
 import { createPanelWindowSyncs } from "./window-syncs.js";
-import { homeRefusalOf } from "./engine-failure.js";
-import { isHomeClaimed, waitForHomeRelease } from "./home-claim.js";
 import { createVSCodeHostPort, defaultEngineHome } from "./host-port.js";
 import {
   storedDisplayPrefs,
   type DisplayPrefsPublished,
-  type ReportedFailure,
   type StatusMessage,
 } from "./panel-messages.js";
 import type { PageId } from "@haruyuki/ui";
@@ -53,11 +43,12 @@ import type { PageId } from "@haruyuki/ui";
 import type {
   Controller,
   ControllerOptions,
-  HomeSelectionOutcome,
   WorkspaceConnection,
   WorkspaceController,
 } from "./controller-contract.js";
-import { createControllerStart } from "./controller-start.js";
+import { createCoreReportListeners } from "./controller-core-status.js";
+import { createEntryStart, type ControllerPhase } from "./controller-entry-start.js";
+import { createHomeSelection, type HomeSelectionRuntime } from "./controller-home-selection.js";
 import type { PanelHost, PanelLink, PanelLinkFactory } from "./panel.js";
 import { createPanelPrefsStore } from "./prefs.js";
 import {
@@ -72,7 +63,6 @@ import {
   createCoreModCommandAsk,
   createPanelModCommandWiring,
 } from "./panel-mod-command-wiring.js";
-import { clearSupportOf, decideLocalClear } from "./local-backend-clear.js";
 import type { CoreStatusSnapshot } from "../core/ipc.js";
 
 export type {
@@ -86,81 +76,67 @@ export type {
 /** Where the built core child sits, relative to the installed extension root. */
 const CORE_ENTRY_RELATIVE = join("dist", "core.mjs");
 
-/** Where the assembly is in its own lifecycle. */
-type Phase = "idle" | "started" | "closed";
-
 export function createController(options: ControllerOptions): WorkspaceController {
   const { log } = options;
 
   /** The next child's home; start paths read it at use, never capture it. */
   const defaultHome = defaultEngineHome(options.storageRoot);
-  let activeHome = defaultHome;
-  let initialHome = defaultHome;
 
-  /** The home a trial is probing, before adoption and while status reports it. */
-  let trialHome: string | null = null;
-  /** Whether a home selection owns the core through trial and rollback. */
-  let homeTransition = false;
-  /** Serializes confirmed selections even after the settings panel is replaced. */
-  let homeSelecting = false;
+  /** Whether a child is running; `phase` only records that a start was attempted. */
+  let coreStarted = false;
+  /** The start this assembly is waiting on, joined by every later entry. */
+  let starting: Promise<void> | null = null;
 
-  /** The home the running child actually serves: the trial before adoption. */
-  const servedHome = (): string => trialHome ?? activeHome;
+  /**
+   * The two start facts the home cursor reads and writes.
+   *
+   * The home sequence stops a child, starts another and rolls back; each of those
+   * changes the answer to "is a child running" and "is a start in flight". Both
+   * cells stay here, and the cursor reaches them through this pair of getters and
+   * setters rather than keeping a copy that could disagree.
+   */
+  const homeRuntime: HomeSelectionRuntime = {
+    started: () => coreStarted,
+    setStarted: (value) => {
+      coreStarted = value;
+    },
+    starting: () => starting,
+    setStarting: (value) => {
+      starting = value;
+    },
+  };
 
-  /** One persisted-choice read per activation; cached even on failure. */
-  let homeLoad: Promise<void> | null = null;
-
-  /** Read and validate the persisted choice. Nothing is written here. */
-  async function loadHomeSetting(): Promise<void> {
-    const store = options.homeSettings;
-
-    if (store === undefined) return;
-
-    let stored: string | undefined;
-
-    try {
-      stored = await store.read();
-    } catch (error) {
-      // The default is still a usable home, so the start proceeds. The log line
-      // is what tells a user why their saved choice was not honoured.
-      log.failure("HOST_HOME_READ_FAILED", error);
-
-      return;
-    }
-
-    if (stored === undefined) return;
-
-    // A relative path would be resolved against two different working
-    // directories by the host and the child. Ignoring it here keeps the default
-    // reproducible; the setting itself is left untouched for the user to fix.
-    if (!isAbsolute(stored)) {
-      log.event("HOST_HOME_SETTING_IGNORED", {});
-
-      return;
-    }
-
-    activeHome = stored;
-  }
-
-  /** @returns a promise that settles once the persisted choice was read */
-  function ensureHomeLoaded(): Promise<void> {
-    homeLoad ??= loadHomeSetting().then(() => {
-      initialHome = activeHome;
-    });
-
-    return homeLoad;
-  }
-
-  /** Write the default as empty, since its storage root can move. */
-  async function persistHome(home: string): Promise<void> {
-    const store = options.homeSettings;
-
-    if (store === undefined) {
-      throw new Error("no persisted home store is wired");
-    }
-
-    await store.write(home === defaultHome ? "" : home);
-  }
+  /**
+   * The home cursor: the chosen home, the trial home and the one confirmed move
+   * between two homes.
+   *
+   * The sequence itself lives in `./controller-home-selection.js`, because it is
+   * a state machine with its own rollback order and this function is already the
+   * longest assembly in the shell. Its ports are the effects below, so nothing is
+   * reached for that the assembly does not already own.
+   */
+  const home = createHomeSelection({
+    log,
+    store: options.homeSettings,
+    defaultHome,
+    inspectHomes: (picked) => start.inspectHomes(picked),
+    startOnce: (target) => start.startOnce(target),
+    stopCore: () => core.stop(),
+    isClosed,
+    markStartAttempted: () => {
+      phase = "started";
+    },
+    statusDetail: () => lastStatus?.failure?.detail,
+    closeConversationPage: () => {
+      panel?.closePage?.("conversation");
+    },
+    resetChats: () => chats.reset(),
+    abandonPendingCommands: () => windowSyncs.failAll(),
+    resetSettingsSubject: () => settingsSession.clear(),
+    notifyWorkspace: () => workspace.notify(),
+    notifySettings: () => settings.notify(),
+    runtime: homeRuntime,
+  });
 
   // The port is built once: it holds the secret store and the shutdown callbacks
   // for the whole session, and a second one would be a second store.
@@ -171,7 +147,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     toFileUri: options.toFileUri,
     // Read at spawn time rather than captured: an adopted or trial home has to
     // reach the child that is started after the decision.
-    engineHome: () => trialHome ?? activeHome,
+    engineHome: () => home.served(),
     log: (line) => {
       log.write(line);
     },
@@ -214,16 +190,16 @@ export function createController(options: ControllerOptions): WorkspaceControlle
 
   const drafts = createPanelDrafts({
     globalStorage: options.storageRoot,
-    home: () => initialHome,
+    home: home.initial,
     log: (code, detail) => log.event(code, detail),
   });
 
   const draftActivation = () => ({
-    home: canonicalHomeKey(servedHome()),
+    home: canonicalHomeKey(home.served()),
     generation: settings.context().generation,
   });
   const draftSync = createPanelDraftSync(drafts, (code) => log.event(code, {}), {
-    activation: () => (homeTransition ? null : draftActivation()),
+    activation: () => (home.transitioning() ? null : draftActivation()),
   });
   const actionFence = createWorkspaceActionFence({
     scope: () => (workspaceConnection().phase === "connected" ? draftActivation() : null),
@@ -234,10 +210,10 @@ export function createController(options: ControllerOptions): WorkspaceControlle
   const { reload: reloadSync } = windowSyncs;
 
   const firstTiers = createFirstTierBank(options.storageRoot);
-  const firstTier = firstTiers.follow(() => servedHome());
+  const firstTier = firstTiers.follow(() => home.served());
   const verifyMode = createTierVerifier(core, () => settings.context().generation);
   const bindFence = createBindFence(
-    () => servedHome(),
+    () => home.served(),
     () => settings.context().generation,
   );
 
@@ -249,20 +225,19 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     verifyMode,
     fence: bindFence,
     conversation,
-    servedHome,
+    servedHome: home.served,
     drafts,
     log: (code, detail) => log.event(code, detail),
   });
 
-  let phase: Phase = "idle";
-  let starting: Promise<void> | null = null;
+  let phase: ControllerPhase = "idle";
 
   /** The settings page's subject: the conversation pane it was opened from. */
   const settingsSession = createSettingsSession({
     connection: workspaceConnection,
     canonicalHome: canonicalHomeKey,
     windowIdentity: () => conversation.identity,
-    unavailable: () => homeTransition || homeWithoutLiveCore,
+    unavailable: () => home.unavailable(),
     notify: () => settings.notify(),
   });
 
@@ -271,11 +246,6 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     identity: settingsSession.identity,
     prefs,
   });
-
-  /** Whether a child is running; `phase` only records that a start was attempted. */
-  let coreStarted = false;
-  /** A rollback that could not restart the previous child leaves no scope to bind. */
-  let homeWithoutLiveCore = false;
 
   /** Whether teardown has run; a function so each `await` re-reads the truth. */
   function isClosed(): boolean {
@@ -298,7 +268,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
   const workspace = createWorkspaceRuntime({
     connection: workspaceConnection,
     connect: startForEntry,
-    available: () => !homeTransition && !isClosed(),
+    available: () => !home.transitioning() && !isClosed(),
     core,
     log,
   });
@@ -313,7 +283,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
   // sentence rather than opening a tab nothing can be moved in.
   const searchHits = createSearchHitWiring({
     workspace,
-    home: servedHome,
+    home: home.served,
     invoke: (call) => core.invoke(call),
     generation: () => settings.context().generation,
     confirm: (text) => options.editor?.confirmSearchHit?.(text) ?? Promise.resolve(false),
@@ -377,71 +347,44 @@ export function createController(options: ControllerOptions): WorkspaceControlle
   /** The child's last status snapshot, for the `/clear` proof; read when asked. */
   let lastCoreStatus: CoreStatusSnapshot | undefined;
 
-  const start = createControllerStart({
-    options: {
-      ...options,
-      onStarted(host, dir) {
-        coreStarted = true;
-        options.onStarted?.(host, dir);
-        workspace.notify();
-      },
-    },
+  /** The start gate: one start at a time, joined by every later entry. */
+  const entry = createEntryStart({
+    log,
+    options,
     core,
     conversation,
     paths: port.paths,
-    home: () => servedHome(),
-    env: options.env ?? process.env,
-    osHomeDir: options.homeDir ?? homedir(),
     capabilities: port.capabilities,
-    log,
-    isClosed,
+    home,
+    runtime: {
+      phase: () => phase,
+      setPhase: (value) => {
+        phase = value;
+      },
+      starting: () => starting,
+      setStarting: (value) => {
+        starting = value;
+      },
+      coreStarted: () => coreStarted,
+      setCoreStarted: (value) => {
+        coreStarted = value;
+      },
+    },
     nextGeneration: settings.nextGeneration,
+    generation: settings.generation,
     postStatus,
     lastStatus: () => lastStatus,
+    isClosed,
+    notifyWorkspace: () => workspace.notify(),
   });
+  const start = entry.start;
 
   function startForEntry(retry = false): Promise<void> {
-    if (phase === "closed") return Promise.resolve();
-    if (starting !== null) return starting;
-    const state = options.status.state;
-    if (phase === "started" && (!retry || (state !== "failed" && state !== "disconnected"))) {
-      return Promise.resolve();
-    }
-
-    phase = "started";
-    log.event("HOST_START_BEGIN", {});
-    starting = ensureHomeLoaded()
-      .then(() => (state === "disconnected" ? core.stop() : undefined))
-      .then(() => start.startOnce())
-      .then(async (started) => {
-        const heldHome = lastStatus?.failure?.homeInUse?.homeDir;
-        if (
-          !started &&
-          heldHome !== undefined &&
-          (await waitForHomeRelease(
-            heldHome,
-            () => !isClosed() && !homeTransition && heldHome === servedHome(),
-          ))
-        )
-          started = await start.startOnce();
-        coreStarted = started;
-      })
-      .finally(() => {
-        starting = null;
-      });
-
-    return starting;
+    return entry.startForEntry(retry);
   }
 
   function workspaceConnection(): WorkspaceConnection {
-    const detail = lastStatus?.failure?.detail;
-    const state = options.status.state;
-    return {
-      home: canonicalHomeKey(activeHome),
-      generation: settings.generation(),
-      phase: homeTransition || (state === "connected" && !coreStarted) ? "starting" : state,
-      ...(homeTransition || detail === undefined ? {} : { detail }),
-    };
+    return entry.workspaceConnection();
   }
 
   /**
@@ -475,7 +418,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
           }
         }
 
-        return !homeTransition && phase === "started" && options.status.state === "connected";
+        return !home.transitioning() && phase === "started" && options.status.state === "connected";
       },
     },
     settings.context,
@@ -490,14 +433,15 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     settingsSession.follow,
   );
 
-  settingsBackend.currentHome = () => servedHome();
+  settingsBackend.currentHome = () => home.served();
   // The same cell the page's scope comes from, so a stale pane cannot stamp a
   // live connection the page is not looking at.
   settingsBackend.compactionScope = () => settingsSession.compactionScope();
-  settingsBackend.createdAgent = (id, home) => firstTiers.forHome(home ?? servedHome()).add(id);
+  settingsBackend.createdAgent = (id, homeDir) =>
+    firstTiers.forHome(homeDir ?? home.served()).add(id);
   settingsBackend.permissionModeLocked = async (id) =>
-    (await firstTiers.forHome(servedHome()).state(id)) !== "configured";
-  settingsBackend.conversationAvailable = () => !homeTransition && phase !== "closed";
+    (await firstTiers.forHome(home.served()).state(id)) !== "configured";
+  settingsBackend.conversationAvailable = () => !home.transitioning() && phase !== "closed";
 
   const settingsDeps = createControllerSettingsDeps({
     settings: settingsBackend,
@@ -523,7 +467,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
       lastStatus = message;
     },
     handleAction: start.handleAction,
-    servedHome,
+    servedHome: home.served,
     generation: () => settings.context().generation,
     draftSync,
     draftActivation,
@@ -542,71 +486,26 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     memoryResetBackup: createMemoryResetBackupHost(options.storageRoot),
   });
 
-  /** One status snapshot from the child, to both sinks. */
-  const onStatus: StatusListener = (snapshot) => {
-    lastCoreStatus = snapshot;
-
-    if (snapshot.phase === "failed") {
+  /** The two listeners that turn the child's reports into the shell's facts. */
+  const reports = createCoreReportListeners({
+    log,
+    status: options.status,
+    servedHome: home.served,
+    rememberSnapshot: (snapshot) => {
+      lastCoreStatus = snapshot;
+    },
+    lastSnapshot: () => lastCoreStatus,
+    markStopped: () => {
       coreStarted = false;
-      chats.reset();
-    }
+    },
+    resetChats: () => chats.reset(),
+    abandonPendingCommands: () => windowSyncs.failAll(),
+    notifySettings: () => settings.notify(),
+    postStatus,
+  });
 
-    // A stopped child is gone too. It is not a failure the user must see, but
-    // the next start still owes a clean state and no stop call.
-    if (snapshot.phase === "stopped") coreStarted = false;
-
-    // Every command waiting on the child that just ended is now unanswerable, and
-    // the panels must stop showing it as running. A settled result is left alone:
-    // it is a fact about a process that already answered, not a request.
-    if (snapshot.phase === "failed" || snapshot.phase === "stopped") windowSyncs.failAll();
-
-    // A ready edge changes the generation; a failure or stop changes what the
-    // next start will answer. Either way an open settings document must not keep
-    // drawing the previous connection until its reader clicks something.
-    settings.notify();
-
-    // The status bar owns the phase-to-word mapping, so nothing here repeats it.
-    options.status.apply(snapshot);
-
-    // A phase change is the only warning this host gets that the child is gone.
-    log.event("CORE_STATUS", {
-      phase: snapshot.phase,
-      ...(snapshot.failure === undefined ? {} : { kind: snapshot.failure.kind }),
-    });
-
-    // The child's own failure is forwarded whole. It is the crash and
-    // start-failed case, and the panel has to be able to render it: the phase
-    // alone would leave the error surface with a heading and no facts.
-    //
-    // The one thing added here is the held-home name. A refused home arrives as
-    // a plain start failure because the frozen engine taxonomy has no code for
-    // it; the panel can only name the cause if this process says which failure
-    // it was, and the evidence is on disk rather than in the sentence.
-    const refusalHome = trialHome ?? activeHome;
-
-    const failure: ReportedFailure | undefined =
-      snapshot.failure === undefined
-        ? undefined
-        : {
-            ...snapshot.failure,
-            ...homeRefusalOf(snapshot.failure, refusalHome, isHomeClaimed(refusalHome)),
-          };
-
-    postStatus({
-      kind: "status",
-      phase: options.status.state,
-      clear: clearSupportOf(decideLocalClear(lastCoreStatus)),
-      ...(failure === undefined ? {} : { failure }),
-    });
-  };
-
-  /** One log line from the child, tagged so a pasted log names its source. */
-  const onLog: LogListener = (entry) => {
-    log.write(`[core] ${entry.line}`);
-  };
-
-  installed.push({ dispose: core.onStatus(onStatus) });
-  installed.push({ dispose: core.onLog(onLog) });
+  installed.push({ dispose: core.onStatus(reports.onStatus) });
+  installed.push({ dispose: core.onLog(reports.onLog) });
   installed.push({ dispose: conversation.subscribe(settings.notify) });
 
   const controllerHandle: WorkspaceController = {
@@ -615,259 +514,23 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     onConversationChanged: conversation.subscribe,
     activeConversation: () => panel?.activeConversation?.(),
     panelHost: () => (panel ??= options.createPanel(link)),
-    openConversationSettings(home, agentId, conversationId) {
-      if (homeTransition || isClosed() || home !== workspace.connection().home) return;
+    openConversationSettings(targetHome, agentId, conversationId) {
+      if (home.transitioning() || isClosed() || targetHome !== workspace.connection().home) return;
 
       // The band names one conversation in this home, already checked live.
-      settingsSession.follow({ home, agentId, conversationId });
+      settingsSession.follow({ home: targetHome, agentId, conversationId });
       controllerHandle.open("settings");
     },
 
-    homePath: () => activeHome,
+    homePath: () => home.path(),
     loadedHomePath: async () => {
-      await ensureHomeLoaded();
-      return activeHome;
+      await home.ensureLoaded();
+
+      return home.path();
     },
 
-    async inspectHomes(pickedHome?: string): Promise<HomeDiscovery> {
-      await ensureHomeLoaded();
-
-      const picked = typeof pickedHome === "string" ? pickedHome.trim() : "";
-
-      if (picked !== "" && !isAbsolute(picked)) {
-        throw new TypeError(`a picked home must be absolute: ${picked}`);
-      }
-
-      // Read-only by construction: the discovery probes directories and returns
-      // a view. No child is started and no setting is written here.
-      return start.inspectHomes(picked === "" ? undefined : picked);
-    },
-
-    async selectHome(home: string): Promise<HomeSelectionOutcome> {
-      if (phase === "closed") {
-        return { kind: "kept", reason: "closed", home: activeHome };
-      }
-
-      if (homeSelecting) {
-        return { kind: "kept", reason: "busy", home: activeHome };
-      }
-
-      homeSelecting = true;
-
-      try {
-        // Answer with the home the shell would start in, not the cell default.
-        await ensureHomeLoaded();
-
-        const candidate = typeof home === "string" ? home.trim() : "";
-
-        // A dismissed picker answers nothing; the entry simply does not call this
-        // method. An empty string is kept as the same no-op so a caller that does
-        // call it cannot accidentally adopt the process's working directory.
-        if (candidate === "") {
-          return { kind: "kept", reason: "cancelled", home: activeHome };
-        }
-
-        if (!isAbsolute(candidate)) {
-          return { kind: "kept", reason: "not-offered", home: activeHome };
-        }
-
-        if (options.homeSettings === undefined) {
-          return { kind: "kept", reason: "not-configured", home: activeHome };
-        }
-
-        // A start already running is the current selection's start. Let it settle
-        // before deciding whether the old child has to be stopped.
-        if (starting !== null) {
-          try {
-            await starting;
-          } catch {
-            // The start path reports its own refusal; this call only waits for it.
-          }
-        }
-
-        if (isClosed()) {
-          return { kind: "kept", reason: "closed", home: activeHome };
-        }
-
-        const discovery = await start.inspectHomes(candidate);
-        const decision = decideHomeSelection(discovery, { kind: "confirm", path: candidate });
-
-        if (isClosed()) {
-          return { kind: "kept", reason: "closed", home: activeHome };
-        }
-
-        if (decision.kind !== "adopted") {
-          return {
-            kind: "kept",
-            reason: decision.kind === "refused" ? decision.refusal : "cancelled",
-            home: activeHome,
-          };
-        }
-
-        const target = decision.selection.path;
-        const previous = activeHome;
-        const hadChild = coreStarted;
-
-        homeTransition = true;
-        workspace.notify();
-        settings.notify();
-
-        try {
-          phase = "started";
-
-          if (hadChild) {
-            try {
-              await core.stop();
-            } catch (error) {
-              // The old child may still be alive. Its home is different from the
-              // candidate's, so the trial start is still safe, but the failure is
-              // kept rather than hidden.
-              log.failure("HOST_HOME_STOP_FAILED", error);
-            }
-
-            coreStarted = false;
-
-            // A new child resolves its own conversation. Drop the old pair's chat
-            // and any receipt that was waiting on the old command channel.
-            chats.reset();
-            windowSyncs.failAll();
-          }
-
-          if (isClosed()) {
-            activeHome = previous;
-
-            return { kind: "kept", reason: "closed", home: activeHome };
-          }
-
-          // Old-home tabs must be gone before candidate frames; settings stays.
-          panel?.closePage?.("conversation");
-
-          let candidateStarted = false;
-
-          trialHome = target;
-          starting = start.startOnce(target).then((started) => {
-            candidateStarted = started;
-            coreStarted = started;
-
-            if (started) homeWithoutLiveCore = false;
-          });
-
-          try {
-            await starting;
-          } catch (error) {
-            // `startOnce` answers refusals as `false`; a throw here would be a bug
-            // above it, and the trial still has to restore the previous selection.
-            log.failure("HOST_HOME_START_FAILED", error);
-            coreStarted = false;
-          } finally {
-            starting = null;
-            trialHome = null;
-          }
-
-          if (!candidateStarted) {
-            const detail = lastStatus?.failure?.detail;
-
-            activeHome = previous;
-
-            // Put the engine back where it was: the user tried another home, and a
-            // failed trial must not leave them without the sessions they had.
-            if (hadChild && !isClosed()) {
-              try {
-                coreStarted = await start.startOnce(previous);
-              } catch (error) {
-                log.failure("HOST_HOME_RESTORE_FAILED", error);
-                coreStarted = false;
-                homeWithoutLiveCore = true;
-              }
-
-              if (!coreStarted) log.event("HOST_HOME_RESTORE_FAILED", {});
-              else homeWithoutLiveCore = false;
-            }
-
-            return {
-              kind: "kept",
-              reason: "start-failed",
-              home: activeHome,
-              ...(detail === undefined ? {} : { detail }),
-            };
-          }
-
-          activeHome = target;
-
-          // The old panels were opened against the previous home's agent ids; the
-          // settings subject was captured in that home and is dropped with them.
-          settingsSession.clear();
-          chats.reset();
-
-          // A close that landed while the trial child was booting must not let this
-          // method write a setting into a shell that is already going away.
-          if (isClosed()) {
-            try {
-              await core.stop();
-            } catch (error) {
-              log.failure("HOST_HOME_STOP_FAILED", error);
-            }
-
-            coreStarted = false;
-            activeHome = previous;
-
-            return { kind: "kept", reason: "closed", home: activeHome };
-          }
-
-          try {
-            // Persistence is part of the decision, not a formality: a home the next
-            // activation will not read is not adopted, even though this child is
-            // already running in it.
-            await persistHome(target);
-          } catch (error) {
-            log.failure("HOST_HOME_SAVE_FAILED", error);
-
-            try {
-              await core.stop();
-            } catch (stopError) {
-              log.failure("HOST_HOME_STOP_FAILED", stopError);
-            }
-
-            coreStarted = false;
-            activeHome = previous;
-
-            // Best effort: the failed write may have left the previous value
-            // untouched, or may have written nothing at all. Writing it back is the
-            // only restoration this process can attempt.
-            try {
-              await persistHome(previous);
-            } catch (restoreError) {
-              log.failure("HOST_HOME_SAVE_RESTORE_FAILED", restoreError);
-            }
-
-            if (hadChild && !isClosed()) {
-              try {
-                coreStarted = await start.startOnce(previous);
-              } catch (restoreError) {
-                log.failure("HOST_HOME_RESTORE_FAILED", restoreError);
-                coreStarted = false;
-                homeWithoutLiveCore = true;
-              }
-
-              if (coreStarted) homeWithoutLiveCore = false;
-            }
-
-            return { kind: "kept", reason: "save-failed", home: activeHome };
-          }
-
-          return { kind: "adopted", home: activeHome };
-        } finally {
-          homeTransition = false;
-
-          if (!isClosed()) {
-            settings.notify();
-            workspace.notify();
-          }
-        }
-      } finally {
-        homeSelecting = false;
-      }
-    },
+    inspectHomes: (pickedHome?: string) => home.inspect(pickedHome),
+    selectHome: (targetHome: string) => home.select(targetHome),
 
     open(
       pageId: PageId = "conversation",
@@ -880,7 +543,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
       // conversation opened now would outlive the candidate home and receive the
       // next child's frames; settings stays open so the user can still see the
       // selection and status.
-      if (homeTransition && pageId === "conversation") return;
+      if (home.transitioning() && pageId === "conversation") return;
 
       const host = controllerHandle.panelHost();
 
@@ -890,10 +553,12 @@ export function createController(options: ControllerOptions): WorkspaceControlle
         const pair = selectedConversation(params);
 
         // A tab opened while the stored home is loading must not capture the default.
-        const home = workspaceConnection().phase === "connected" ? servedHome() : undefined;
+        const scopeHome = workspaceConnection().phase === "connected" ? home.served() : undefined;
 
         settingsSession.follow(
-          pair === null ? null : { ...(home === undefined ? {} : { home }), ...pair },
+          pair === null
+            ? null
+            : { ...(scopeHome === undefined ? {} : { home: scopeHome }), ...pair },
         );
       } else if (pageId === "settings") {
         // The pane the request came from is the subject. Read before the settings
@@ -903,7 +568,8 @@ export function createController(options: ControllerOptions): WorkspaceControlle
         if (pane !== null) settingsSession.follow(pane);
       }
 
-      const openHome = pageId === "conversation" || pageId === "context" ? servedHome() : undefined;
+      const openHome =
+        pageId === "conversation" || pageId === "context" ? home.served() : undefined;
 
       host.open(pageId, params, column, openHome);
 

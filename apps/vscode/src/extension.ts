@@ -8,7 +8,7 @@
  * The panel is installed here, built elsewhere
  *   Opening the panel is a `WebviewPanel`, a document and a CSP, and those live
  *   in `./host/panel.ts`. This file declares the seam it arrives through --
- *   {@link setPanelOpener} -- installs the host during activation and calls it.
+ *   `setPanelOpener` -- installs the host during activation and calls it.
  *   Constructing the host starts nothing: it joins two URIs and reads no
  *   document, so the panel itself is still created only when a command or a tree
  *   item asks for it. A build that installs no opener would say so in the log
@@ -23,42 +23,63 @@ import { homedir } from "node:os";
 
 import * as vscode from "vscode";
 
-import type { AgentPersonalityPreset, BackgroundProcessStopConfirmation } from "@haruyuki/core";
 import { createTranslator, type PageId } from "@haruyuki/ui";
 
-import {
-  createAgentCommandAssembly,
-  type AgentCommandAssembly,
-} from "./host/agent-command-assembly.js";
-import type { AgentCommandConfirmation } from "./host/agent-command-dispatch.js";
+import { createAgentCommandAssembly } from "./host/agent-command-assembly.js";
 import { installVSCodeAutostart } from "./host/autostart-wiring.js";
 import { createController, type ControllerEditor } from "./host/controller.js";
 import { createConversationTree } from "./host/conversation-tree.js";
 import { registerDomainCommands } from "./host/domain-commands.js";
 import { createDreamCommand } from "./host/dream-command.js";
+import {
+  confirmAgentCommand,
+  confirmMaintenanceRecompile,
+  confirmMaintenanceStop,
+  pickAgentPreset,
+} from "./host/editor-dialogs.js";
 import { createVSCodeEngineSettings } from "./host/engine-source.js";
+import {
+  currentMaintenancePanelCommands,
+  currentPanelCommandDispatch,
+  currentRecallCommandDispatch,
+  currentSessionDispatcher,
+  currentSessionPanelCommands,
+  currentShellLog,
+  currentStatusBar,
+  forgetActivationHandles,
+  setAgentCommandAssembly,
+  setCoreHost,
+  setMaintenancePanelCommands,
+  setPanelCommandDispatch,
+  setRecallCommandDispatch,
+  setSessionDispatcher,
+  setSessionPanelCommands,
+  setShellLog,
+  setStatusBar,
+  takeCoreHost,
+} from "./host/extension-state.js";
 import { createVSCodeHomeSettings } from "./host/home-settings.js";
-import { createLifecycle, type Lifecycle, type LifecycleCoreHost } from "./host/lifecycle.js";
-import { createShellLog, type ShellLog } from "./host/log.js";
-import type { MaintenanceCommandConfirmation } from "./host/maintenance-command-dispatch.js";
+import { createLifecycle, type Lifecycle } from "./host/lifecycle.js";
+import { createShellLog } from "./host/log.js";
 import {
   createMaintenanceCommandWiring,
-  maintenanceRecompileQuestion,
-  maintenanceStopQuestion,
   type MaintenanceCommandWiring,
 } from "./host/maintenance-command-wiring.js";
 import { createRecordsEntry, type RecordsEntry } from "./host/maintenance-records-entry.js";
 import { createMaintenanceRefresh } from "./host/maintenance-refresh.js";
+import { createPanelActionEditor } from "./host/panel-action-editor.js";
 import { createPanelCommandChain } from "./host/panel-command-chain.js";
+import { createPanelCommandOwnerList } from "./host/panel-command-owners.js";
 import { createPanelHost, type PanelLinkFactory, type PanelTitles } from "./host/panel.js";
 import {
-  createRecallCommandDispatch,
-  type RecallCommandDispatch,
-} from "./host/recall-command-dispatch.js";
-import { createPanelActionEditor } from "./host/panel-action-editor.js";
-import { createPanelCommandOwnerList } from "./host/panel-command-owners.js";
+  currentPanelOpener,
+  setPanelOpener,
+  takePanelOpener,
+  type PanelOpener,
+} from "./host/panel-entry.js";
+import { createRecallCommandDispatch } from "./host/recall-command-dispatch.js";
 import { createSearchCommand } from "./host/search-command.js";
-import { createStatusBar, type StatusBar } from "./host/status.js";
+import { createStatusBar } from "./host/status.js";
 import { createWorkspaceFeature } from "./host/workspace-feature.js";
 import { createConversationTreeCommands } from "./host/workspace-conversation-tree-commands.js";
 import {
@@ -77,116 +98,15 @@ import { COMMAND_OPEN_DREAM, COMMAND_OPEN_SEARCH, OUTPUT_CHANNEL_NAME } from "./
 import { PANEL_PAGE_DECLARATIONS } from "./shared/panel-pages.js";
 import { APP_VERSION } from "./shared/version.js";
 
-/**
- * What this file needs in order to open the panel.
- *
- * Deliberately one required method: an opener that also knew how to close would
- * be a lifetime owner, and the panel's lifetime -- the `WebviewPanel`, its frame
- * path, its command path -- belongs to the module that creates it. `close` is
- * optional for the same reason: a shell that has nothing to tear down at
- * deactivation has nothing to implement.
- */
-export interface PanelOpener {
-  /** Create the panel, or focus it when it is already there. Must be idempotent. */
-  open(): void;
-  /**
-   * Create one named instance of a page, or focus it when it is already open.
-   *
-   * Separate from {@link open} because the two answer different requests. `open`
-   * is "show me the panel", which every entry point in this shell means and which
-   * therefore names no instance: it reveals whatever the page's default view is.
-   * This one is "show me *that* view", and the params are what the panel host
-   * reads its instance key out of -- so a caller that wants a second view of the
-   * same conversation asks for one instead of hoping a bare open will produce it.
-   *
-   * Optional so a build with a simpler host still satisfies this seam; a caller
-   * that finds it absent says so in the log rather than opening the wrong thing.
-   *
-   * @param pageId the page to show
-   * @param params the instance to show, in the page's own vocabulary
-   */
-  openInstance?(
-    pageId: PageId,
-    params: Readonly<Record<string, unknown>>,
-    column?: number,
-    home?: string,
-  ): void;
-  activeConversation?(): Readonly<Record<string, unknown>> | undefined;
-  /** Release the panel and everything it owns. Called once, from `deactivate`. */
-  close?(): Promise<void>;
-}
-
-/**
- * The seam the panel arrives through.
- *
- * The panel implementation (its document, its CSP, its frame path, its command
- * path) installs itself here. It is a module-level variable rather than a
- * parameter because `activate` is called by VS Code with an argument this shell
- * does not choose, and the panel module is loaded by the extension host, not by
- * this one.
- */
-let panelOpener: PanelOpener | undefined;
-
-/** The log the entry writes to; retained so `deactivate` can report itself. */
-let shellLog: ShellLog | undefined;
-
-/** The status bar, retained so `deactivate` can return it to idle. */
-let statusBar: StatusBar | undefined;
-
-/**
- * The one session-command dispatcher this activation built, if it got that far.
- *
- * Kept here rather than inside the workspace feature because the palette's
- * commands are registered from this file, and a second instance built for the
- * panel would be a second answer to "which conversation is the window on". The
- * panel's command channel reads it through {@link sessionPanelCommands}; a
- * surface that has not been given it stays silent rather than guessing.
- */
-let sessionDispatcher: WorkspaceSessionDispatcher | undefined;
-
-/** The panel channel's view of {@link sessionDispatcher}, kept beside it. */
-let sessionPanelDispatch: SessionPanelDispatch | undefined;
-
-/**
- * The one agent command assembly this activation built, if it got that far.
- *
- * Kept at module level for the same reason as the session dispatcher: the panel
- * channel reads the composed dispatcher lazily, and `deactivate` must release
- * the frame subscription and any pending engine read this assembly owns.
- */
-let agentCommandAssembly: AgentCommandAssembly | undefined;
-
-/**
- * The one maintenance command wiring this activation built, if it got that far.
- *
- * Kept at module level for the same reason as the agent assembly: the panel
- * channel reads it lazily through {@link maintenancePanelCommands}, and
- * `deactivate` must release the frame subscription it holds and fail every
- * reading still waiting on the child.
- */
-let maintenanceCommandWiring: MaintenanceCommandWiring | undefined;
-
-/**
- * The panel channel's dispatcher: the agent paths first, then the session paths,
- * then the maintenance paths.
- *
- * A single composed object rather than three installs, because the controller's
- * option is one function and a path must resolve to exactly one dispatcher. It
- * is read lazily, so a panel opened before activation finished still reaches the
- * dispatcher built moments later; the session and maintenance owners are read
- * the same way, from this module's own handles.
- */
-let panelCommandDispatch: ReturnType<typeof createPanelCommandChain> | undefined;
-
-/**
- * The recall commands this activation built, if it got that far.
- *
- * Registered as a domain owner rather than joined by name, because the chain's
- * three named owners are historical: a domain that arrives later declares its
- * rows and its owner, and the chain resolves the id the rows name. It holds no
- * subscription, so teardown only forgets the handle.
- */
-let recallCommandDispatch: RecallCommandDispatch | undefined;
+export type { PanelOpener } from "./host/panel-entry.js";
+export {
+  openPanel,
+  openPanelBeside,
+  openPanelPage,
+  openSettingsPanel,
+  setPanelOpener,
+} from "./host/panel-entry.js";
+export { setCoreHost } from "./host/extension-state.js";
 
 /**
  * The session commands this activation built.
@@ -197,7 +117,7 @@ let recallCommandDispatch: RecallCommandDispatch | undefined;
  * @returns the dispatcher, or `undefined` before activation or after teardown
  */
 export function sessionCommandDispatcher(): WorkspaceSessionDispatcher | undefined {
-  return sessionDispatcher;
+  return currentSessionDispatcher();
 }
 
 /**
@@ -209,7 +129,7 @@ export function sessionCommandDispatcher(): WorkspaceSessionDispatcher | undefin
  * @returns the dispatcher, or `undefined` before activation or after teardown
  */
 export function sessionPanelCommands(): SessionPanelDispatch | undefined {
-  return sessionPanelDispatch;
+  return currentSessionPanelCommands();
 }
 
 /**
@@ -223,80 +143,7 @@ export function sessionPanelCommands(): SessionPanelDispatch | undefined {
  * @returns the dispatcher, or `undefined` before activation or after teardown
  */
 export function maintenancePanelCommands(): MaintenanceCommandWiring | undefined {
-  return maintenanceCommandWiring;
-}
-
-/**
- * Ask the reader to confirm one agent write in a modal dialog.
- *
- * The dispatcher ships the structural request and the shell owns the sentence,
- * exactly as it does for the home confirmation. Only the affirmative button
- * answers `true`; dismissing the modal is a cancel.
- *
- * @param request what the reader is being asked to approve
- * @returns whether the reader confirmed
- */
-async function confirmAgentCommand(request: AgentCommandConfirmation): Promise<boolean> {
-  const prompt =
-    request.kind === "profile-save"
-      ? "Save this agent as a profile?"
-      : "Rewrite this agent's personality?";
-
-  const detail =
-    request.kind === "profile-save"
-      ? `The agent will be renamed to "${request.name}" and pinned.`
-      : `The agent's memory repository will be rewritten with the "${request.preset}" preset.`;
-
-  const answer = await vscode.window.showWarningMessage(prompt, { modal: true, detail }, "Apply");
-
-  return answer === "Apply";
-}
-
-/**
- * Ask the reader to approve one recompile in a modal dialog.
- *
- * The structural request is the dispatcher's; the sentence is this shell's,
- * built by {@link maintenanceRecompileQuestion} so the target, the cost and the
- * two buttons are stated once. Only the accept label answers `true`; dismissing
- * the modal is a cancel, and the dispatcher sends nothing on a cancel.
- *
- * @param request what the reader is being asked to approve
- * @returns whether the reader confirmed
- */
-async function confirmMaintenanceRecompile(
-  request: MaintenanceCommandConfirmation,
-): Promise<boolean> {
-  const question = maintenanceRecompileQuestion(request);
-  const answer = await vscode.window.showWarningMessage(
-    question.message,
-    { modal: true, detail: question.detail },
-    question.accept,
-  );
-
-  return answer === question.accept;
-}
-
-/**
- * Ask the reader before one background process is stopped.
- *
- * The row is the engine's own last statement, and the sentence names the process
- * and what stopping it ends. The dispatcher sends nothing when the reader
- * cancels, so a dismissal is a zero-signal answer rather than a retry.
- *
- * @param request the process the maintenance route is about to stop
- * @returns whether the reader confirmed
- */
-async function confirmMaintenanceStop(
-  request: BackgroundProcessStopConfirmation,
-): Promise<boolean> {
-  const question = maintenanceStopQuestion(request);
-  const answer = await vscode.window.showWarningMessage(
-    question.message,
-    { modal: true, detail: question.detail },
-    question.accept,
-  );
-
-  return answer === question.accept;
+  return currentMaintenancePanelCommands();
 }
 
 /**
@@ -325,52 +172,6 @@ function createSettingsRecordsEntry(controller: ReturnType<typeof createControll
 }
 
 /**
- * Offer the personality presets in the editor's own picker.
- *
- * The label is the preset the engine names, so the reader picks the value that
- * is sent rather than a translation of it. Dismissing the picker is `undefined`.
- *
- * @param presets the presets the engine offers
- * @returns the picked preset, or `undefined` when the reader cancelled
- */
-async function pickAgentPreset(
-  presets: readonly AgentPersonalityPreset[],
-): Promise<AgentPersonalityPreset | undefined> {
-  const items = presets.map((preset) => ({ label: preset, preset }));
-  const picked = await vscode.window.showQuickPick(items, {
-    placeHolder: "Choose an agent personality preset",
-  });
-
-  return picked?.preset;
-}
-
-/**
- * The core child this activation started, and where its token went.
- *
- * Both are `undefined` until something opens the panel: activation itself starts
- * nothing (see the file comment). The opener that does start the child hands it
- * over through {@link setCoreHost}, so teardown never has to guess a path or
- * reach into another module's state.
- */
-let coreHost: LifecycleCoreHost | undefined;
-let tokenDir: string | undefined;
-
-/**
- * Record the core child this activation owns.
- *
- * Called by whatever starts the child -- the controller -- so `deactivate` knows
- * what to stop and which single directory holds the token file. Passing
- * `undefined` forgets it, which is what a test does to leave no state behind.
- *
- * @param host the running child, or `undefined` when none was started
- * @param dir the directory the engine wrote its capability token into
- */
-export function setCoreHost(host: LifecycleCoreHost | undefined, dir?: string): void {
-  coreHost = host;
-  tokenDir = dir;
-}
-
-/**
  * The panel actions that need an editor surface.
  *
  * The ones that only move the controller's own state never reach here; what does
@@ -381,6 +182,8 @@ export function setCoreHost(host: LifecycleCoreHost | undefined, dir?: string): 
  * @param action the action the panel sent
  */
 function handlePanelAction(action: string): void {
+  const log = currentShellLog();
+
   switch (action) {
     case "openSettings":
       void vscode.commands.executeCommand("workbench.action.openSettings", "haruyuki.enginePath");
@@ -388,12 +191,12 @@ function handlePanelAction(action: string): void {
       return;
 
     case "openLogs":
-      shellLog?.show();
+      log?.show();
 
       return;
 
     default:
-      shellLog?.event("PANEL_ACTION_UNHANDLED", { action });
+      log?.event("PANEL_ACTION_UNHANDLED", { action });
   }
 }
 
@@ -405,117 +208,6 @@ function handlePanelAction(action: string): void {
  * line in the file every command also grows.
  */
 const panelActionEditor: ControllerEditor = createPanelActionEditor();
-
-/**
- * Install the panel opener.
- *
- * Passing `undefined` removes the current one, which is what a test does to
- * leave no seam behind between cases. Replacing an opener is allowed: a second
- * activation of the same window is not a case VS Code produces.
- *
- * @param opener the panel implementation, or `undefined` to remove it
- */
-export function setPanelOpener(opener: PanelOpener | undefined): void {
-  panelOpener = opener;
-}
-
-/**
- * Open the panel.
- *
- * This is the whole of what the command does. It is a named export so the
- * status-bar click, the tree item and the command palette all reach one
- * function rather than three copies of the same three lines.
- */
-export function openPanel(): void {
-  // Logged before the seam: when the opener is missing this line is the only
-  // thing that tells the user the click was received.
-  shellLog?.event("PANEL_OPEN_REQUESTED", { appVersion: APP_VERSION });
-
-  if (panelOpener === undefined) {
-    shellLog?.write(
-      "the panel is not wired in this build: no panel opener is installed, so the command did nothing",
-    );
-
-    return;
-  }
-
-  try {
-    panelOpener.open();
-  } catch (error) {
-    // The one call that turns a thrown panel failure into a log line: the
-    // summary drops the stack and the redaction still runs before the append.
-    shellLog?.failure("PANEL_OPEN_FAILED", error);
-
-    statusBar?.set("failed");
-  }
-}
-
-/**
- * Open the settings page through the installed panel opener.
- *
- * The opener's instance verb reaches the controller's `open("settings")`, so
- * this command starts nothing at activation and creates only the one page.
- */
-export function openSettingsPanel(): void {
-  shellLog?.event("PANEL_SETTINGS_REQUESTED", { appVersion: APP_VERSION });
-
-  if (panelOpener?.openInstance === undefined) {
-    shellLog?.write(
-      "the settings panel is not wired in this build: no panel opener is installed, so the command did nothing",
-    );
-
-    return;
-  }
-
-  try {
-    panelOpener.openInstance("settings", {});
-  } catch (error) {
-    shellLog?.failure("PANEL_OPEN_FAILED", error);
-    statusBar?.set("failed");
-  }
-}
-
-/**
- * Open one named page through the installed panel opener.
- *
- * The one implementation the palette, the page picker, the sidebar row and a
- * page's own request share. The command has already checked that the id is one
- * this build offers; what is left is to say what the click meant and let the
- * seam decide whether that is a new tab or a reveal of the one already open.
- *
- * The params travel with the page because a request can name a place inside it
- * -- the usage section of the context page -- and the panel host reads them for
- * both of its decisions: which instance this is, and what the document is shown
- * with.
- *
- * A build with no instance-aware opener logs the refusal instead of falling back
- * to {@link openPanel}: the default page is the conversation, which would put a
- * different page behind the requested name.
- *
- * @param pageId the page to show
- * @param params the instance and the place inside it, as the page reads them
- */
-export function openPanelPage(
-  pageId: PageId,
-  params: Readonly<Record<string, unknown>> = {},
-): void {
-  shellLog?.event("PANEL_PAGE_REQUESTED", { page: pageId, appVersion: APP_VERSION });
-
-  if (panelOpener?.openInstance === undefined) {
-    shellLog?.write(
-      "the page is not wired in this build: no instance-aware panel opener is installed, so the command did nothing",
-    );
-
-    return;
-  }
-
-  try {
-    panelOpener.openInstance(pageId, params);
-  } catch (error) {
-    shellLog?.failure("PANEL_OPEN_FAILED", error);
-    statusBar?.set("failed");
-  }
-}
 
 /**
  * The tab title of every page this build draws.
@@ -536,89 +228,6 @@ function panelTitles(locale: string): PanelTitles {
 }
 
 /**
- * The page a second panel shows.
- *
- * The conversation, because that is the only page this shell can show twice: its
- * contracts name an instance key, and the split it declares is exactly "the same
- * conversation, a second view". Any other page is one tab by construction, so
- * asking for a second view of one would focus the tab that is already open.
- */
-const BESIDE_PAGE_ID: PageId = "conversation";
-
-/**
- * The split this shell asks for when it opens a second panel.
- *
- * The label is the conversation page's own vocabulary: `split` marks the second
- * view and `splitOf` gives it the stable name that keeps the instance key the
- * same across reopenings. `"right"` is what the desktop frame uses for "the pane
- * on the right", so a reader who learns the mark in one shell finds it in the
- * other. It is not a column index: VS Code places the panel in the column this
- * side asks for, and the key is only an identity.
- */
-const BESIDE_SPLIT = { split: true, splitOf: "right" } as const;
-
-/**
- * The instance a second panel asks for.
- *
- * The conversation's own id is deliberately NOT named here. Two panels of the
- * same conversation must share it, and the pair the shell resolved is the only
- * answer to "which conversation" this process has -- but reaching into the feed
- * from this file would make the entry a second reader of the resolution rule. A
- * view that names no conversation follows the window's, which is the same
- * conversation the first panel shows, so {@link BESIDE_SPLIT} is the whole
- * difference and the two panels agree on everything else.
- *
- * @param pageId the page being opened beside
- * @returns the params for that page's second view
- */
-function besideParams(pageId: PageId): Readonly<Record<string, unknown>> {
-  return pageId === BESIDE_PAGE_ID ? { ...BESIDE_SPLIT } : {};
-}
-
-/**
- * Open a second panel of the conversation, in a column of its own.
- *
- * The editor's own split command creates the column: `createWebviewPanel` is
- * always called with `ViewColumn.Active`, and a panel host that guessed a column
- * number would be wrong as soon as the user rearranged theirs. Splitting the
- * active group first makes the newly created panel land beside the first one
- * instead of on top of it, which is the whole point of the command.
- *
- * The split command is awaited before the panel is asked for, because the order
- * is the feature: opening first and splitting afterwards would create the panel
- * in the old group and then move the reader's focus away from it.
- */
-export async function openPanelBeside(): Promise<void> {
-  shellLog?.event("PANEL_BESIDE_REQUESTED", { appVersion: APP_VERSION });
-
-  if (panelOpener?.openInstance === undefined) {
-    shellLog?.write(
-      "the panel cannot open beside itself in this build: no instance-aware panel opener is installed, so the command did nothing",
-    );
-
-    return;
-  }
-
-  try {
-    const selected = panelOpener.activeConversation?.();
-
-    if (selected === undefined) {
-      await vscode.commands.executeCommand("workbench.action.splitEditorRight");
-      panelOpener.openInstance(BESIDE_PAGE_ID, besideParams(BESIDE_PAGE_ID));
-    } else {
-      await vscode.commands.executeCommand("workbench.action.newGroupRight");
-      panelOpener.openInstance(
-        BESIDE_PAGE_ID,
-        { ...selected, ...BESIDE_SPLIT },
-        vscode.window.tabGroups.activeTabGroup.viewColumn,
-      );
-    }
-  } catch (error) {
-    shellLog?.failure("PANEL_BESIDE_FAILED", error);
-  }
-}
-
-/**
  * Activate the extension.
  *
  * Everything it does is registration: no child process, no port, no engine
@@ -630,7 +239,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const channel = vscode.window.createOutputChannel(OUTPUT_CHANNEL_NAME);
   const log = createShellLog({ channel });
 
-  shellLog = log;
+  setShellLog(log);
   log.event("EXTENSION_ACTIVATED", { appVersion: APP_VERSION });
 
   // The diagnostic sink every wiring's log half receives; the handle is not a call.
@@ -645,7 +254,7 @@ export function activate(context: vscode.ExtensionContext): void {
     log: report,
   });
 
-  statusBar = status;
+  setStatusBar(status);
 
   // The assembly itself. Built here but started later: constructing it builds a
   // host port, a secret store and two subscriptions, and starts no process, so
@@ -700,7 +309,7 @@ export function activate(context: vscode.ExtensionContext): void {
     // A page's command runs go to the one composed dispatcher this activation
     // builds, read lazily: the dispatcher is built below, and reading it at link
     // creation is what keeps a panel opened later from binding an older one.
-    conversationCommands: () => panelCommandDispatch,
+    conversationCommands: () => currentPanelCommandDispatch(),
     editor: panelActionEditor,
   });
 
@@ -744,7 +353,7 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   const commands = createWorkspaceCommands({
     locale: vscode.env.language,
-    panel: () => panelOpener,
+    panel: () => currentPanelOpener(),
     connection: controller.workspace.connection,
     // The context row names no conversation, so it reads the one this window can
     // vouch for: `focused()` answers only when the connection and the selection
@@ -753,8 +362,8 @@ export function activate(context: vscode.ExtensionContext): void {
     recentConversation: () => workspace.scopes.focused(),
     conversations: {
       normalOpen() {
-        if (panelOpener === installedOpener) return workspace.normalOpen();
-        panelOpener?.open();
+        if (currentPanelOpener() === installedOpener) return workspace.normalOpen();
+        currentPanelOpener()?.open();
         return Promise.resolve({ kind: "handled" });
       },
       async create() {
@@ -834,7 +443,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // entry above is the create seam, the tree's write verbs are the same actions
   // instance, and the panel's command channel reads the panel half through the
   // accessor below. Building it once is what keeps a repeated trigger one run.
-  sessionDispatcher = createWorkspaceSessionCommandWiring({
+  const session = createWorkspaceSessionCommandWiring({
     runtime: controller.workspace,
     actions: workspace.actions,
     scopes: workspace.scopes,
@@ -842,13 +451,14 @@ export function activate(context: vscode.ExtensionContext): void {
     locale: vscode.env.language,
     log: report,
   });
-  sessionPanelDispatch = createSessionPanelDispatch(sessionDispatcher, controller.workspace);
+  setSessionDispatcher(session);
+  setSessionPanelCommands(createSessionPanelDispatch(session, controller.workspace));
 
   // The agent verbs are bound to the same workspace runtime the session verbs
   // read: the owner's connection fence, the preference file this activation
   // owns, and the child's own settings/session wire. The native ports are the
   // editor's surfaces, which only this file may bind.
-  agentCommandAssembly = createAgentCommandAssembly({
+  const agentAssembly = createAgentCommandAssembly({
     source: controller.workspace,
     preferences: controller.prefs,
     sessionRequest: (home, payload) => controller.workspace.sessionRequest(home, payload),
@@ -876,6 +486,7 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     log: report,
   });
+  setAgentCommandAssembly(agentAssembly);
 
   // The maintenance verbs are the third path owner. They read the same live
   // runtime, the same child session wire and the same frame pipe as the agent
@@ -884,7 +495,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // the editor's modal confirms a recompile or a stop before anything is sent.
   const settingsRecordsEntry = createSettingsRecordsEntry(controller);
 
-  maintenanceCommandWiring = createMaintenanceCommandWiring({
+  const maintenanceWiring = createMaintenanceCommandWiring({
     source: controller.workspace,
     sessionRequest: (home, payload) => controller.workspace.sessionRequest(home, payload),
     onFrame: (listener) =>
@@ -895,25 +506,30 @@ export function activate(context: vscode.ExtensionContext): void {
     refresh: createMaintenanceRefresh({ scopes: workspace.scopes, log }),
     log: report,
   });
+  setMaintenancePanelCommands(maintenanceWiring);
 
-  recallCommandDispatch = createRecallCommandDispatch({
-    source: controller.workspace,
-    log: report,
-  });
+  setRecallCommandDispatch(
+    createRecallCommandDispatch({
+      source: controller.workspace,
+      log: report,
+    }),
+  );
   // One channel, three named owners and the registered domains; the session and
   // maintenance owners are readers, so a link built before activation still works.
-  panelCommandDispatch = createPanelCommandChain({
-    agent: agentCommandAssembly.dispatch,
-    session: sessionPanelCommands,
-    maintenance: maintenancePanelCommands,
-    owners: createPanelCommandOwnerList({
-      source: controller.workspace,
-      context,
-      log,
-      report,
-      recall: () => recallCommandDispatch,
+  setPanelCommandDispatch(
+    createPanelCommandChain({
+      agent: agentAssembly.dispatch,
+      session: currentSessionPanelCommands,
+      maintenance: currentMaintenancePanelCommands,
+      owners: createPanelCommandOwnerList({
+        source: controller.workspace,
+        context,
+        log,
+        report,
+        recall: () => currentRecallCommandDispatch(),
+      }),
     }),
-  });
+  );
 
   const tree = createConversationTree({
     navigation: workspace.scopes.navigation,
@@ -945,8 +561,8 @@ export function activate(context: vscode.ExtensionContext): void {
     firstConversation,
     ...tree.disposables,
     ...treeCommands,
-    ...(agentCommandAssembly === undefined ? [] : [agentCommandAssembly]),
-    ...(maintenanceCommandWiring === undefined ? [] : [maintenanceCommandWiring]),
+    agentAssembly,
+    maintenanceWiring,
   );
 }
 
@@ -966,29 +582,18 @@ export function activate(context: vscode.ExtensionContext): void {
  * @returns a promise that settles once the teardown is over, within its budget
  */
 export async function deactivate(): Promise<void> {
-  const log = shellLog;
-  const opener = panelOpener;
-  const host = coreHost;
-  const dir = tokenDir;
+  const log = currentShellLog();
+  const opener = takePanelOpener();
+  const { host, dir } = takeCoreHost();
 
-  panelOpener = undefined;
-  sessionDispatcher = undefined;
-  sessionPanelDispatch = undefined;
-  agentCommandAssembly?.dispose();
-  agentCommandAssembly = undefined;
-  maintenanceCommandWiring?.dispose();
-  maintenanceCommandWiring = undefined;
-  recallCommandDispatch = undefined;
-  panelCommandDispatch = undefined;
-  coreHost = undefined;
-  tokenDir = undefined;
+  forgetActivationHandles();
 
   const lifecycle: Lifecycle = createLifecycle({
     panel: opener,
     coreHost: host,
     tokenDir: dir,
     log,
-    status: statusBar,
+    status: currentStatusBar(),
   });
 
   await lifecycle.dispose();
