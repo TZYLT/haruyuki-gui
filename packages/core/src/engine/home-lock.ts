@@ -101,6 +101,7 @@ import {
 } from "./home-lock-files";
 import { startHeartbeat, stopHeartbeat } from "./home-lock-heartbeat";
 import { recordEnginePid, settleWrites } from "./home-lock-record";
+import type { EngineClaimFacts } from "./home-lock-record";
 import {
   positive,
   readSnapshot,
@@ -129,6 +130,8 @@ export const ENGINE_HOME_ENV = "HARUYUKI_HOME";
  */
 export { HOME_LOCK_DIR_NAME } from "./home-lock-files";
 export type { HomeLockHolder, HomeLockIdentity, HomeLockShell } from "./home-lock-holder";
+export type { EngineClaimFacts } from "./home-lock-record";
+export { isEngineHomeClaimed, isEngineHomeClaimedSync } from "./home-lock-presence";
 export { HOME_LOCK_HELD, HomeLockHeldError, isHomeLockHeldError } from "./home-lock-contract";
 export type {
   HomeLockHandle,
@@ -265,7 +268,8 @@ function handleFor(claim: ProcessClaim, mode: "owner" | "reentry"): HomeLockHand
     get reclaimed(): HomeLockReclaimEvent | null {
       return claim.reclaimed;
     },
-    recordEnginePid: (enginePid: number): Promise<boolean> => recordEnginePid(claim, enginePid),
+    recordEnginePid: (enginePid: number, facts?: EngineClaimFacts): Promise<boolean> =>
+      recordEnginePid(claim, enginePid, facts),
     release: (): Promise<void> => {
       if (released) {
         return claim.releasing ?? Promise.resolve();

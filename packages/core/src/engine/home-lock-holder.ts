@@ -18,6 +18,14 @@
  * `pid` mirrors `hostPid` so a build from before the split keeps reading the
  * record correctly.
  *
+ * The engine's own identity arrived later: `engineExePath` is the image the host
+ * actually spawned and `engineStartedAt` is when it appeared. A takeover needs
+ * them to prove the recorded pid is still that engine (a pid alone is reused
+ * freely), so they are written at spawn time, in the same atomic rewrite as
+ * `enginePid`. Absence means "not recorded", never "no engine": a claim written
+ * by an older build carries no identity, and a takeover that needs one refuses
+ * instead of guessing.
+ *
  * Writing is atomic (a sibling temporary file, then a rename over the target)
  * because the record is refreshed while other processes are reading it: a
  * half-written JSON file would turn a live claim into "no holder" for a reader.
@@ -57,6 +65,20 @@ export type HomeLockHolder = {
   readonly hostPid: number;
   /** Child engine of that host; absent when the claim records none yet. */
   readonly enginePid?: number;
+  /**
+   * Image path of the engine the host spawned; `undefined` when not recorded.
+   *
+   * A takeover reads it as the one fact it must compare against the operating
+   * system, so `undefined` is a fact it does not have - never a wildcard.
+   */
+  readonly engineExePath?: string;
+  /**
+   * Epoch ms (`Date.now()`) at which the host spawned the engine, or `undefined`
+   * when the record does not carry it. Epoch, not ISO, for the same reason
+   * {@link startedAt} is: the record's instants are numbers and a reader
+   * compares them as such.
+   */
+  readonly engineStartedAt?: number;
   /** Shell family, or `null` when the record does not name one. */
   readonly shell: HomeLockShell | null;
   /** `Date.now()` when the holder claimed the home. */
@@ -86,6 +108,21 @@ export type HolderRecord = {
   readonly hostPid?: number;
   /** Child engine of the host; absent until the host records it. */
   readonly enginePid?: number;
+  /**
+   * Image path of that engine, recorded at spawn time.
+   *
+   * Absent in a record written before the field existed and in one whose host
+   * could not name the image; both read as "not recorded", which keeps a
+   * takeover conservative instead of letting it guess an identity.
+   */
+  readonly engineExePath?: string;
+  /**
+   * Epoch ms (`Date.now()`) at spawn, the same unit as `startedAt` and
+   * `heartbeatAt`. It is the instant the OS creation time is compared with; the
+   * claim's `startedAt` is the slightly earlier moment the host claimed the
+   * home, so it stays as the fallback for records that carry no engine identity.
+   */
+  readonly engineStartedAt?: number;
   /** Shell family; absent in a legacy record and in one that did not say. */
   readonly shell?: HomeLockShell;
   /** Mirror of the last beat; the heartbeat file's mtime stays authoritative. */
@@ -122,6 +159,17 @@ export function isUsablePid(value: unknown): value is number {
 /** True for a finite `Date.now()`-comparable instant. */
 export function isUsableInstant(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+/**
+ * True for a path string that names something.
+ *
+ * The record never writes an empty path: an empty image would compare unequal to
+ * every measured image while still looking recorded, which is the shape of a
+ * silent mis-identification. Blank input is therefore treated as "not recorded".
+ */
+export function isUsableExePath(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
 }
 
 /**
@@ -185,6 +233,10 @@ export function parseHolderRecord(text: string): HolderRecord | null {
 
   const hostPid = isUsablePid(record.hostPid) ? record.hostPid : undefined;
   const enginePid = isUsablePid(record.enginePid) ? record.enginePid : undefined;
+  const engineExePath = isUsableExePath(record.engineExePath) ? record.engineExePath : undefined;
+  const engineStartedAt = isUsableInstant(record.engineStartedAt)
+    ? record.engineStartedAt
+    : undefined;
   const shell = isHomeLockShell(record.shell) ? record.shell : undefined;
   const heartbeatAt = isUsableInstant(record.heartbeatAt) ? record.heartbeatAt : undefined;
 
@@ -194,6 +246,8 @@ export function parseHolderRecord(text: string): HolderRecord | null {
     startedAt: record.startedAt,
     ...(hostPid === undefined ? {} : { hostPid }),
     ...(enginePid === undefined ? {} : { enginePid }),
+    ...(engineExePath === undefined ? {} : { engineExePath }),
+    ...(engineStartedAt === undefined ? {} : { engineStartedAt }),
     ...(shell === undefined ? {} : { shell }),
     ...(heartbeatAt === undefined ? {} : { heartbeatAt }),
   };
@@ -203,7 +257,9 @@ export function parseHolderRecord(text: string): HolderRecord | null {
  * True when the record predates the host/engine/shell fields.
  *
  * A new build always writes `hostPid`, even when it knows no engine yet, so the
- * absence of all three fields identifies an old record unambiguously.
+ * absence of all three fields identifies an old record unambiguously. The engine
+ * identity fields do not participate: a record that carries them necessarily
+ * carries `hostPid` too, so they can never make an old record look new.
  */
 export function isLegacyHolderRecord(record: HolderRecord): boolean {
   return (
@@ -224,11 +280,15 @@ export function isLegacyHolderRecord(record: HolderRecord): boolean {
 export function holderView(record: HolderRecord, facts: HolderFacts): HomeLockHolder {
   const hostPid = record.hostPid ?? record.pid;
   const enginePid = record.enginePid;
+  const engineExePath = record.engineExePath;
+  const engineStartedAt = record.engineStartedAt;
 
   return {
     pid: hostPid,
     hostPid,
     ...(enginePid === undefined ? {} : { enginePid }),
+    ...(engineExePath === undefined ? {} : { engineExePath }),
+    ...(engineStartedAt === undefined ? {} : { engineStartedAt }),
     shell: record.shell ?? null,
     startedAt: record.startedAt,
     heartbeatAt: facts.heartbeatAt ?? record.heartbeatAt ?? null,

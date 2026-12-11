@@ -261,15 +261,24 @@ export * from "./supervision/index.js";
  * can be built without parsing prose. The only primitive allowed to kill the
  * recorded engine is `takeOverStaleHome` in `./supervision`, which refuses when
  * the evidence does not identify that pid.
+ *
+ * `isEngineHomeClaimed` is the separate, smaller question a shell asks first:
+ * is the claim directory still there? It is exported so the claim's directory
+ * name has one owner instead of one copy per shell; `inspectHomeLock` answers
+ * the structured version of the same question.
  */
 export {
   acquireHomeLock,
+  HOME_LOCK_DIR_NAME,
   HOME_LOCK_HELD,
   HomeLockHeldError,
   inspectHomeLock,
+  isEngineHomeClaimed,
+  isEngineHomeClaimedSync,
   isHomeLockHeldError,
 } from "./engine/home-lock.js";
 export type {
+  EngineClaimFacts,
   HomeLockHandle,
   HomeLockHolder,
   HomeLockIdentity,

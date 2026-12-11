@@ -104,6 +104,19 @@ function engineHomeOf(spec: EngineSpawnSpec): string | null {
   return home !== undefined && home.length > 0 ? home : null;
 }
 
+/**
+ * The image path the claim records for the child, or `undefined` when the spec
+ * names none.
+ *
+ * `assertSpawnSpec` already rejects an empty path, so production always has one.
+ * The helper exists so the write path states that fallback instead of implying an
+ * empty string is a recorded fact: a takeover treats an unrecorded image as a
+ * fact it does not have and refuses, which is the safe reading.
+ */
+function engineImageOf(spec: EngineSpawnSpec): string | undefined {
+  return spec.exePath.trim().length > 0 ? spec.exePath : undefined;
+}
+
 type StateListener = (state: EngineState) => void;
 type ErrorListener = (error: EngineError) => void;
 type FrameListener = (at: number) => void;
@@ -367,15 +380,27 @@ export class Engine {
       const tokenFile = await this.tokens.write(options.tokenDir, token);
       this.tokens.noteAcl(tokenFile, this.tokenHost);
 
+      // The instant the child is created. A later takeover compares it with the
+      // OS creation time, so it is taken immediately before `spawn`, the closest
+      // the host gets to the moment the process appears.
+      const engineStartedAt = Date.now();
       const child = this.children.spawn(options.spawnSpec, tokenFile.path);
       this.children.watch(child, fault, this.childHost);
       this.watchdog.watch(child, options.spawnSpec);
 
-      // The claim now names the child. `enginePid` is the only pid a later forced
-      // takeover may kill, so leaving it unrecorded would strand a crashed host's
-      // claim with no safe target while the engine keeps writing the home.
+      // The claim now names the child and which engine it is. `enginePid` is the
+      // only pid a later forced takeover may kill, and the image path plus spawn
+      // instant are the facts that let that takeover prove the pid is still this
+      // engine; all three land in one atomic rewrite, so the claim never names a
+      // pid without them. An image the host cannot name is left unrecorded (and
+      // the takeover then refuses) rather than written as an empty path.
       if (this.homeLock !== null && child.pid !== undefined) {
-        await this.homeLock.recordEnginePid(child.pid);
+        const engineExePath = engineImageOf(options.spawnSpec);
+
+        await this.homeLock.recordEnginePid(child.pid, {
+          ...(engineExePath === undefined ? {} : { engineExePath }),
+          engineStartedAt,
+        });
       }
 
       if (child.stdout === null) {

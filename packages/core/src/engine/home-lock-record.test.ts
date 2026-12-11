@@ -123,6 +123,69 @@ describe("recordEnginePid", () => {
   });
 });
 
+describe("engine identity", () => {
+  it("writes the image and the spawn instant in the same record as the pid", async () => {
+    const { home, claim } = await fixture();
+    const engineStartedAt = Date.now();
+
+    expect(
+      await recordEnginePid(claim, 4_242, {
+        engineExePath: "/opt/haruyuki/node",
+        engineStartedAt,
+      }),
+    ).toBe(true);
+
+    // One atomic rewrite carries all three facts, so a reader never sees a pid
+    // that names no engine.
+    expect(await readHolder(lockDirectory(home))).toMatchObject({
+      enginePid: 4_242,
+      engineExePath: "/opt/haruyuki/node",
+      engineStartedAt,
+    });
+    expect(claim.holder.engineExePath).toBe("/opt/haruyuki/node");
+    expect(claim.holder.engineStartedAt).toBe(engineStartedAt);
+  });
+
+  it("drops an image and an instant it cannot record instead of writing them", async () => {
+    const { home, claim } = await fixture();
+
+    expect(
+      await recordEnginePid(claim, 4_242, { engineExePath: "  ", engineStartedAt: Number.NaN }),
+    ).toBe(true);
+
+    const record = await readHolder(lockDirectory(home));
+    expect(record?.enginePid).toBe(4_242);
+    expect(record?.engineExePath).toBeUndefined();
+    expect(record?.engineStartedAt).toBeUndefined();
+  });
+
+  it("completes the identity of a pid it already recorded, and never rewrites a fact", async () => {
+    const { claim } = await fixture();
+
+    expect(await recordEnginePid(claim, 4_242, { engineExePath: "/first/node" })).toBe(true);
+    expect(
+      await recordEnginePid(claim, 4_242, {
+        engineExePath: "/second/node",
+        engineStartedAt: 999,
+      }),
+    ).toBe(true);
+
+    expect(claim.holder.engineExePath).toBe("/first/node");
+    expect(claim.holder.engineStartedAt).toBe(999);
+  });
+
+  it("records no identity for a pid the claim has already given to another engine", async () => {
+    const { home, claim } = await fixture();
+
+    expect(await recordEnginePid(claim, 4_242)).toBe(true);
+    expect(await recordEnginePid(claim, 4_243, { engineExePath: "/other/node" })).toBe(false);
+
+    const record = await readHolder(lockDirectory(home));
+    expect(record?.enginePid).toBe(4_242);
+    expect(record?.engineExePath).toBeUndefined();
+  });
+});
+
 describe("write queue", () => {
   it("runs tasks in order and does not let a failure block the next one", async () => {
     const order: string[] = [];

@@ -15,6 +15,7 @@
 
 import { holderConflictMessage } from "./home-lock-holder";
 import type { HomeLockHolder, HomeLockIdentity } from "./home-lock-holder";
+import type { EngineClaimFacts } from "./home-lock-record";
 
 /** Stable code carried by {@link HomeLockHeldError}. */
 export const HOME_LOCK_HELD = "HOME_LOCK_HELD";
@@ -57,7 +58,8 @@ export type HomeLockHandle = {
   /** What this acquire reclaimed, or `null` when it created a fresh claim. */
   readonly reclaimed: HomeLockReclaimEvent | null;
   /**
-   * Record the spawn pid of the child engine on this claim.
+   * Record the spawn pid of the child engine on this claim, together with the
+   * identity facts a later takeover compares against the operating system.
    *
    * The claim exists before the child does, so the engine pid arrives later. The
    * file is rewritten atomically, and ownership is verified first: a handle whose
@@ -65,8 +67,14 @@ export type HomeLockHandle = {
    * pid recorded wins, because one claim holds one engine tree; a second engine
    * in the same process joins the same claim without changing who a takeover
    * would target.
+   *
+   * `facts` is optional because a caller may not be able to name the image or
+   * the spawn instant; an omitted fact is left unrecorded, and a takeover then
+   * refuses rather than guesses. Recording the two in this same call is what
+   * keeps "the claim names an engine" and "the claim names which engine" from
+   * ever being different moments on disk.
    */
-  recordEnginePid(enginePid: number): Promise<boolean>;
+  recordEnginePid(enginePid: number, facts?: EngineClaimFacts): Promise<boolean>;
   release(): Promise<void>;
 };
 

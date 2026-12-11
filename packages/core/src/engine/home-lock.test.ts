@@ -306,6 +306,163 @@ describe("holder identity", () => {
   });
 });
 
+describe("recorded engine identity", () => {
+  it("carries the image and the spawn instant through the read side", async () => {
+    const home = await makeDir(await makeRoot(), "home");
+    const lock = await acquireHomeLock(home);
+    const engineStartedAt = Date.now();
+
+    expect(
+      await lock.recordEnginePid(55_555, {
+        engineExePath: process.execPath,
+        engineStartedAt,
+      }),
+    ).toBe(true);
+
+    const record = await readHolderRecord(lockDirectory(home));
+    expect(record.engineExePath).toBe(process.execPath);
+    expect(record.engineStartedAt).toBe(engineStartedAt);
+
+    const inspection = await inspectHomeLock(home);
+    expect(inspection.holder?.enginePid).toBe(55_555);
+    expect(inspection.holder?.engineExePath).toBe(process.execPath);
+    expect(inspection.holder?.engineStartedAt).toBe(engineStartedAt);
+
+    await lock.release();
+  });
+
+  it("reads a claim written before the identity fields as legacy without one", async () => {
+    const home = await makeDir(await makeRoot(), "home");
+    await writeForeignClaim(home, { pid: 999_999, startedAt: 1_000, heartbeatAt: Date.now() });
+
+    const inspection = await inspectHomeLock(home);
+    expect(inspection.holder?.legacy).toBe(true);
+    expect(inspection.holder?.engineExePath).toBeUndefined();
+    expect(inspection.holder?.engineStartedAt).toBeUndefined();
+  });
+
+  it("treats a malformed identity field as unrecorded instead of rejecting the claim", async () => {
+    const home = await makeDir(await makeRoot(), "home");
+    const directory = lockDirectory(home);
+
+    // The record's instants are epoch milliseconds, so an ISO string is not one;
+    // a blank image path names nothing. Both are dropped, and the claim stays
+    // readable - a damaged optional field can only make a takeover stricter.
+    await mkdir(directory, { recursive: true });
+    await writeFile(
+      path.join(directory, HOLDER_FILE),
+      JSON.stringify({
+        nonce: "malformed-identity",
+        pid: process.pid,
+        hostPid: process.pid,
+        enginePid: 900_002,
+        startedAt: Date.now(),
+        engineExePath: "   ",
+        engineStartedAt: new Date().toISOString(),
+      }),
+      "utf8",
+    );
+    await writeFile(path.join(directory, HEARTBEAT_FILE), "", "utf8");
+
+    const inspection = await inspectHomeLock(home);
+    expect(inspection.present).toBe(true);
+    expect(inspection.holder?.enginePid).toBe(900_002);
+    expect(inspection.holder?.engineExePath).toBeUndefined();
+    expect(inspection.holder?.engineStartedAt).toBeUndefined();
+  });
+
+  it("hands the recorded identity to the takeover, which kills only the proven engine", async () => {
+    const home = await makeDir(await makeRoot(), "home");
+    const lock = await acquireHomeLock(home);
+    const engineStartedAt = Date.now() - 500;
+
+    expect(
+      await lock.recordEnginePid(31_338, { engineExePath: process.execPath, engineStartedAt }),
+    ).toBe(true);
+
+    // The holder itself is the takeover subject: no translation layer, and no
+    // caller-supplied image, because the claim now records both facts.
+    const holder = lock.holder;
+
+    if (holder === null || holder.enginePid === undefined) {
+      throw new Error("expected the claim to report its engine");
+    }
+
+    const killed: number[] = [];
+    const result = await takeOverStaleHome(holder, {
+      collect: (marker) =>
+        Promise.resolve(
+          evidenceFor({
+            pid: marker.pid,
+            imagePath: process.execPath,
+            createdAt: new Date(engineStartedAt).toISOString(),
+          }),
+        ),
+      kill: (marker) => {
+        killed.push(marker.pid);
+        return Promise.resolve({ ok: true });
+      },
+    });
+
+    expect(result.outcome).toBe("killed");
+    expect(killed).toEqual([31_338]);
+    await lock.release();
+  });
+
+  it("refuses an engine whose claim records no identity, even while the pid is alive", async () => {
+    const home = await makeDir(await makeRoot(), "home");
+    const directory = lockDirectory(home);
+    const startedAt = Date.now() - 1_000;
+
+    await mkdir(directory, { recursive: true });
+    await writeFile(
+      path.join(directory, HOLDER_FILE),
+      JSON.stringify({
+        nonce: "older-build",
+        pid: process.pid,
+        hostPid: process.pid,
+        enginePid: 900_001,
+        startedAt,
+      }),
+      "utf8",
+    );
+    await writeFile(path.join(directory, HEARTBEAT_FILE), "", "utf8");
+
+    const inspection = await inspectHomeLock(home);
+    const holder = inspection.holder;
+
+    if (holder === null || holder.enginePid !== 900_001) {
+      throw new Error("expected the older claim to name its engine");
+    }
+
+    // Not a legacy record - it names its host and engine - but it predates the
+    // engine identity, so the takeover must refuse instead of guessing.
+    expect(holder.legacy).toBe(false);
+    expect(holder.engineExePath).toBeUndefined();
+    expect(holder.engineStartedAt).toBeUndefined();
+
+    const killed: number[] = [];
+    const result = await takeOverStaleHome(holder, {
+      collect: (marker) =>
+        Promise.resolve(
+          evidenceFor({
+            pid: marker.pid,
+            imagePath: process.execPath,
+            createdAt: new Date(startedAt).toISOString(),
+          }),
+        ),
+      kill: (marker) => {
+        killed.push(marker.pid);
+        return Promise.resolve({ ok: true });
+      },
+    });
+
+    expect(result.outcome).toBe("refused");
+    expect(result.code).toBe("identity-not-proven");
+    expect(killed).toEqual([]);
+  });
+});
+
 describe("stale claim observability", () => {
   it("reports the claim it replaced as a value", async () => {
     const home = await makeDir(await makeRoot(), "home");
@@ -614,6 +771,8 @@ type HolderRecord = {
   startedAt: number;
   hostPid?: number;
   enginePid?: number;
+  engineExePath?: string;
+  engineStartedAt?: number;
   shell?: string;
   heartbeatAt?: number;
 };

@@ -144,12 +144,13 @@ describe("Engine.start and the home lock", () => {
     const stub = await startHandshakeStub();
     const engine = startTracking();
     const hostPid = process.pid;
+    const spec = withHome(
+      fakeEngineSpec(fakeEngineSource(stub.url, path.join(root, "engine.pid")), root),
+      home,
+    );
 
     await engine.start({
-      spawnSpec: withHome(
-        fakeEngineSpec(fakeEngineSource(stub.url, path.join(root, "engine.pid")), root),
-        home,
-      ),
+      spawnSpec: spec,
       tokenDir,
       identity: { shell: "desktop", hostPid },
       portTimeoutMs: 5_000,
@@ -171,6 +172,14 @@ describe("Engine.start and the home lock", () => {
     });
     expect(engine.pid).not.toBeNull();
     expect(inspection.holder?.enginePid).toBe(engine.pid);
+
+    // The claim also says which engine that pid is: the image the spec actually
+    // spawned and the instant it appeared, recorded with the pid in one write.
+    expect(inspection.holder?.engineExePath).toBe(spec.exePath);
+    expect(inspection.holder?.engineStartedAt).toEqual(expect.any(Number));
+    expect(inspection.holder?.engineStartedAt ?? 0).toBeGreaterThanOrEqual(
+      inspection.holder?.startedAt ?? 0,
+    );
 
     await engine.stopGraceful(1_000);
     expect((await inspectHomeLock(home)).present).toBe(false);

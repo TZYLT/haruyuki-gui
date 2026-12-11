@@ -35,10 +35,14 @@ export type TakeoverShell = "desktop" | "vscode";
  * What a takeover is asked to act on.
  *
  * A `HomeLockHolder` from the engine-home lock satisfies this shape, so a caller
- * can pass the holder straight through and add only the two evidence fields the
- * lock cannot carry: the engine image path the host spawned and the engine token
- * file. `startedAt` is the host's claim time; the evidence comparison tolerates
- * the spawn delay between that instant and the engine's own creation time.
+ * can pass the holder straight through. For a claim written by a build that
+ * records the engine identity, that holder already carries `engineExePath` and
+ * `engineStartedAt`; a claim from an older build carries neither, and the marker
+ * then falls back to the host's claim time and an empty image path - which the
+ * reclaim rule can rescue only through its token-file branch. `tokenFile` is the
+ * one fact the lock cannot carry, so a caller adds it when it knows where the
+ * engine token lives; `startedAt` is the host's claim time and stays as the
+ * fallback for the engine's own creation time.
  */
 export type TakeoverSubject = {
   /** The host that claimed the home; never a kill target. */
@@ -51,6 +55,16 @@ export type TakeoverSubject = {
   readonly shell?: TakeoverShell | null;
   /** Expected engine image path; omit only when another fact identifies it. */
   readonly engineExePath?: string | null;
+  /**
+   * `Date.now()` when the host spawned the engine, from the claim's recorded
+   * engine identity.
+   *
+   * When present it is the instant the OS creation time is compared with, which
+   * is tighter than the host's claim time; an older claim that records none
+   * falls back to {@link startedAt}, and the default tolerance covers the spawn
+   * delay between the two.
+   */
+  readonly engineStartedAt?: number | null;
   /** Engine token file; a third fact used when an identity fact is unavailable. */
   readonly tokenFile?: string | null;
 };
@@ -113,13 +127,17 @@ export type TakeoverOptions = {
  *
  * The synthetic fields are constants on purpose: a takeover has no bundle, run
  * token or port to correlate, and claiming otherwise would be a fabricated fact.
- * `exePath` is empty when the caller does not know it, which can only make the
- * comparison stricter.
+ * `exePath` is empty and `tokenFile` is null when the caller does not provide
+ * them, which can only make the comparison stricter: an empty exe path never
+ * equals a measured image, so an identity comparison that needs the image stays
+ * `ambiguous`. The creation time is the engine's own spawn instant when the claim
+ * recorded one, and the host's claim time otherwise - the same fallback a claim
+ * from an older build needs.
  */
 export function takeoverMarker(subject: TakeoverSubject, enginePid: number): EngineMarker {
   return {
     pid: enginePid,
-    startedAt: new Date(subject.startedAt).toISOString(),
+    startedAt: new Date(markerInstantOf(subject)).toISOString(),
     exePath: subject.engineExePath ?? "",
     bundlePath: "",
     runToken: "",
@@ -127,6 +145,21 @@ export function takeoverMarker(subject: TakeoverSubject, enginePid: number): Eng
     tokenFile: subject.tokenFile ?? null,
     port: null,
   };
+}
+
+/**
+ * The instant the marker claims the engine was created at.
+ *
+ * `engineStartedAt` wins when it is a usable epoch instant; a malformed one falls
+ * back to the claim time rather than producing `Invalid Date`, which would throw
+ * while building the marker instead of letting the comparison fail closed.
+ */
+function markerInstantOf(subject: TakeoverSubject): number {
+  const engineStartedAt = subject.engineStartedAt;
+
+  return typeof engineStartedAt === "number" && Number.isFinite(engineStartedAt)
+    ? engineStartedAt
+    : subject.startedAt;
 }
 
 /**

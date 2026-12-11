@@ -20,6 +20,8 @@ import type { EngineMarker, ProcessEvidence } from "./types";
 const HOST_PID = 4_242;
 const ENGINE_PID = 5_151;
 const STARTED_AT = Date.parse("2026-01-02T03:04:05.000Z");
+/** The engine appeared shortly after the host claimed the home. */
+const ENGINE_STARTED_AT = STARTED_AT + 1_500;
 const ENGINE_IMAGE = "engine-node";
 
 /** A claim as the engine-home lock would hand it over. */
@@ -154,6 +156,72 @@ describe("decideHomeTakeover", () => {
     expect(decision.evidence.matched).toBe(true);
   });
 
+  it("allows the kill for a claim that records the engine image and spawn instant", async () => {
+    // The shape a current claim hands over: the image the host actually spawned
+    // and the instant it appeared, with no additional caller-supplied fact.
+    const spawnedAt = new Date(ENGINE_STARTED_AT).toISOString();
+    const decision = await decideHomeTakeover(
+      subject({ engineExePath: ENGINE_IMAGE, engineStartedAt: ENGINE_STARTED_AT }),
+      {
+        collect: (marker) =>
+          Promise.resolve(provenEvidence({ pid: marker.pid, createdAt: spawnedAt })),
+      },
+    );
+
+    expect(decision.action).toBe("kill");
+
+    if (decision.action !== "kill") {
+      throw new Error("expected a kill decision");
+    }
+
+    // The marker compares the engine's own spawn instant, not the host's claim
+    // time, and carries the image the claim recorded.
+    expect(decision.marker.startedAt).toBe(spawnedAt);
+    expect(decision.marker.exePath).toBe(ENGINE_IMAGE);
+    expect(decision.evidence.matched).toBe(true);
+  });
+
+  it("refuses a claim that names an engine but records no identity", async () => {
+    // A claim written before the identity fields existed: the pid is there, the
+    // image and spawn instant are not, and a matching creation time alone is not
+    // enough to prove it is that pid.
+    const decision = await decideHomeTakeover(subject({ engineExePath: null }), {
+      collect: () => Promise.resolve(provenEvidence({ imagePath: ENGINE_IMAGE })),
+    });
+
+    expect(decision.action).toBe("refuse");
+
+    if (decision.action !== "refuse") {
+      throw new Error("expected a refusal");
+    }
+
+    expect(decision.code).toBe("identity-not-proven");
+    expect(decision.detail).toContain("imagePath does not match");
+  });
+
+  it("refuses a recorded engine whose measured image is a different program", async () => {
+    const decision = await decideHomeTakeover(
+      subject({ engineExePath: ENGINE_IMAGE, engineStartedAt: ENGINE_STARTED_AT }),
+      {
+        collect: () =>
+          Promise.resolve(
+            provenEvidence({
+              createdAt: new Date(ENGINE_STARTED_AT).toISOString(),
+              imagePath: "some-other-image",
+            }),
+          ),
+      },
+    );
+
+    expect(decision.action).toBe("refuse");
+
+    if (decision.action !== "refuse") {
+      throw new Error("expected a refusal");
+    }
+
+    expect(decision.code).toBe("identity-not-proven");
+  });
+
   it("skips the kill when the recorded engine is already gone", async () => {
     const decision = await decideHomeTakeover(subject(), {
       collect: () => Promise.resolve(evidence({ alive: false })),
@@ -250,5 +318,21 @@ describe("takeoverMarker", () => {
       tokenFile: "/tmp/token",
       port: null,
     });
+  });
+
+  it("uses the engine's own spawn instant when the claim records one", () => {
+    const marker = takeoverMarker(subject({ engineStartedAt: ENGINE_STARTED_AT }), ENGINE_PID);
+
+    expect(marker.startedAt).toBe(new Date(ENGINE_STARTED_AT).toISOString());
+  });
+
+  it("falls back to the claim time when the spawn instant is not usable", () => {
+    // A damaged identity field must not throw while building the marker: the
+    // comparison then fails closed on the less precise fact.
+    for (const engineStartedAt of [null, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const marker = takeoverMarker(subject({ engineStartedAt }), ENGINE_PID);
+
+      expect(marker.startedAt).toBe(new Date(STARTED_AT).toISOString());
+    }
   });
 });
