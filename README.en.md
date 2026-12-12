@@ -34,7 +34,7 @@ Haruyuki is designed around long-term companionship and local ownership—featur
 
 ## 2. Current Status
 
-This section reflects `main@749b4705` on the main branch (version `1.0.1-preview`). Full release details are recorded in [`CHANGELOG.md`](CHANGELOG.md). Every item sits in one of three states:
+This section reflects `main@7e5a60e2` on the main branch (version `1.0.1-preview`). Full release details are recorded in [`CHANGELOG.md`](CHANGELOG.md). Every item sits in one of three states:
 
 - **Available** — implemented, wired, and usable in packaged artifacts or local builds;
 - **Shell only, not wired** — UI or layout scaffold exists without live backing data or entry;
