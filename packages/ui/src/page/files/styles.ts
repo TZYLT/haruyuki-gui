@@ -121,8 +121,9 @@ export const FILES_CSS = `
 
 .hz-files-row[aria-selected="true"] > .hz-files-row-button {
   background: var(--ui-color-surface-2);
-  color: var(--ui-color-accent-3);
+  color: var(--ui-color-neutral-1);
   font-weight: var(--ui-font-weight-2);
+  box-shadow: inset 2px 0 0 var(--ui-color-accent-1);
 }
 
 .hz-files-chevron {

@@ -27,7 +27,9 @@ export function UsageHeatmap({ heatmap }: { readonly heatmap: UsageHeatmapData }
   const weekCount = heatmap.weeks.length;
   const weekLabels = heatmap.weeks.map((_, index) => {
     const offset = weekCount - 1 - index;
-    return offset === 0 ? t("page.context.usage.weekNow") : `-${offset}w`;
+    return offset === 0
+      ? t("page.context.usage.weekNow")
+      : t("page.context.usage.weekOffset", { count: offset });
   });
 
   return (
@@ -57,7 +59,12 @@ export function UsageHeatmap({ heatmap }: { readonly heatmap: UsageHeatmapData }
             {week.map((cell) => {
               const cost = costToShow(cell.cost);
               const costPart = cost === null ? "" : ` · ${costText(cost)}`;
-              const tooltip = `${cell.dateKey}: ${formatCompactCount(cell.tokens)} tokens · ${cell.turns} turns${costPart}`;
+              const tooltip = t("page.context.usage.heatmapTooltip", {
+                date: cell.dateKey,
+                tokens: formatCompactCount(cell.tokens),
+                turns: cell.turns,
+                cost: costPart,
+              });
               return (
                 <span
                   key={cell.dateKey}

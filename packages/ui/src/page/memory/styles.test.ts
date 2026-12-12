@@ -51,6 +51,12 @@ describe("memory page styles", () => {
     expect(MEMORY_PAGE_CSS).not.toMatch(/overflow-y\s*:/);
   });
 
+  it("stacks the file selector above the file viewer vertically", () => {
+    expect(MEMORY_PAGE_CSS).toMatch(
+      /\.hz-memory__layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/,
+    );
+  });
+
   it("injects one style element and reuses it", () => {
     const first = ensureMemoryPageStyles(document);
     const second = ensureMemoryPageStyles(document);

@@ -65,6 +65,7 @@ import type { TerminalPhase } from "./state.js";
 import { reducePhase } from "./state.js";
 import type { TerminalPanelState, TerminalSignal } from "./state.js";
 import { FONT_MAX, FONT_MIN, TerminalToolbar, toolbarAvailability } from "./toolbar.js";
+import { ensureTerminalStyles } from "./styles.js";
 
 export { decisionForStroke } from "./panel-input.js";
 export { initialPanelState } from "./panel-state.js";
@@ -235,6 +236,7 @@ export function TerminalPanel({
   subscribe,
 }: TerminalPanelProps): ReactElement {
   const t = useT();
+  ensureTerminalStyles();
 
   const { state, dispatch, setFontSize } = useTerminalPanelState({
     ...initialPanelState(terminalId, cwd),
@@ -286,6 +288,7 @@ export function TerminalPanel({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<TerminalHost | null>(null);
+  const lastSizeRef = useRef<TerminalDimensions | null>(null);
 
   /**
    * The state as it is right now, for handlers that outlive a render.
@@ -425,10 +428,13 @@ export function TerminalPanel({
     // then refuses a second spawn rather than putting two behind one panel.
     dispatch({ kind: "spawn-requested" });
 
+    const cols = hostRef.current?.terminal.cols ?? DEFAULT_COLS;
+    const rows = hostRef.current?.terminal.rows ?? DEFAULT_ROWS;
+
     void spawnTerminal(send, {
       terminalId,
-      cols: DEFAULT_COLS,
-      rows: DEFAULT_ROWS,
+      cols,
+      rows,
       ...(cwd === undefined ? {} : { cwd }),
     }).then((outcome) => {
       // The phase moved optimistically above, so a refusal has to move it back:
@@ -488,12 +494,41 @@ export function TerminalPanel({
     [transmit],
   );
 
+  /** Measure the terminal container and tell the engine when the grid changes. */
+  const applyMeasuredSize = useCallback((): void => {
+    const host = hostRef.current;
+
+    if (host === null) return;
+
+    const measured = host.measure();
+
+    if (measured === null) return;
+
+    const lastSize = lastSizeRef.current;
+    if (lastSize !== null && lastSize.cols === measured.cols && lastSize.rows === measured.rows) {
+      return;
+    }
+
+    lastSizeRef.current = measured;
+
+    // Not phase-gated on purpose (see `resizeTerminal`): the first measurement
+    // legitimately names a session that may not exist yet, and the engine drops
+    // a resize for an unknown terminal instead of failing it.
+    void resizeTerminal(send, { terminalId, cols: measured.cols, rows: measured.rows }).then(
+      (outcome) => {
+        settleCommand(outcome, stateRef.current.phase);
+      },
+    );
+  }, [send, settleCommand, terminalId]);
+
   /* ---------------------------------------------------------------- mount */
 
   useEffect(() => {
     const container = containerRef.current;
 
     if (container === null) return;
+
+    lastSizeRef.current = null;
 
     // A host owns exactly one instance and refuses to be reused after disposal,
     // so a remount builds a new one. Creating it here rather than in state keeps
@@ -503,7 +538,11 @@ export function TerminalPanel({
     // lands mid-range), measured by the probe at worst 21 ms and 0.57 MB against a
     // 300 ms / 4 MB budget. The library default stays at 1000 because a consumer
     // that did not choose should not pay three times the scrollback.
-    const host = createTerminalHost({ css, scrollback: 3000 });
+    const host = createTerminalHost({
+      css,
+      scrollback: 3000,
+      fontSize: stateRef.current.fontSize,
+    });
     hostRef.current = host;
     host.open(container);
 
@@ -556,41 +595,6 @@ export function TerminalPanel({
     container.addEventListener("compositionend", onCompositionEnd, true);
     container.addEventListener("paste", onPaste as EventListener, true);
 
-    // Tell the engine the new grid whenever the box changes. Without this the PTY
-    // keeps the size `spawnTerminal` was given forever, so a pane the user drags
-    // wider still wraps its long lines at the old width and the shell's idea of
-    // the cursor's column disagrees with where the glyphs land.
-    //
-    // Driven by `ResizeObserver` rather than a window `resize` listener: the panel
-    // can change size because a dock divider moved, which fires no window event at
-    // all. The observer fires once on observe, which is also the first fit -- the
-    // one that replaces the spawn-time guess.
-    //
-    // `lastSize` de-duplicates, because an observer reports more than the grid
-    // moves: a sub-cell pixel change fits to the same cols/rows, and a resize per
-    // pixel dragged is a frame per pixel dragged.
-    let lastSize: TerminalDimensions | null = null;
-
-    const applyMeasuredSize = (): void => {
-      const measured = host.measure();
-
-      if (measured === null) return;
-      if (lastSize !== null && lastSize.cols === measured.cols && lastSize.rows === measured.rows) {
-        return;
-      }
-
-      lastSize = measured;
-
-      // Not phase-gated on purpose (see `resizeTerminal`): the first measurement
-      // legitimately names a session that may not exist yet, and the engine drops
-      // a resize for an unknown terminal instead of failing it.
-      void resizeTerminal(send, { terminalId, cols: measured.cols, rows: measured.rows }).then(
-        (outcome) => {
-          settleCommand(outcome, stateRef.current.phase);
-        },
-      );
-    };
-
     const resizeObserver =
       typeof ResizeObserver === "undefined" ? null : new ResizeObserver(applyMeasuredSize);
 
@@ -633,8 +637,19 @@ export function TerminalPanel({
 
       host.dispose();
       hostRef.current = null;
+      lastSizeRef.current = null;
     };
-  }, [css, offerPaste, transmit, router, terminalId, t]);
+  }, [applyMeasuredSize, css, offerPaste, transmit, router, terminalId, t]);
+
+  // Keep xterm's fontSize synchronized with toolbar changes and refit the grid.
+  useEffect(() => {
+    const host = hostRef.current;
+
+    if (host === null) return;
+
+    host.terminal.options.fontSize = state.fontSize;
+    applyMeasuredSize();
+  }, [state.fontSize, applyMeasuredSize]);
 
   // The keyboard follows the tab. A dock shows one tab and leaves the others
   // mounted, so the terminal of the tab the user just switched to is visible but

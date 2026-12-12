@@ -11,7 +11,7 @@
  * empty store is not an error.
  */
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { createMemoryTranslator } from "./copy.js";
@@ -239,5 +239,70 @@ describe("the graph section", () => {
     renderPanel({ kind: "no-links", graph });
 
     expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("highlights connected nodes and edges on hover", () => {
+    const graph = memoryGraphFixture({
+      nodes: [
+        memoryGraphNodeFixture({ path: "notes/today.md", isSystem: true }),
+        memoryGraphNodeFixture({ path: "notes/plan.md", isSystem: false }),
+        memoryGraphNodeFixture({ path: "notes/other.md", isSystem: false }),
+      ],
+      links: [{ from: "notes/today.md", to: "notes/plan.md" }],
+    });
+
+    renderPanel({ kind: "ready", graph });
+
+    const nodes = screen.getAllByTestId("memory-graph-node");
+    const today = nodes.find((el) => el.getAttribute("data-path") === "notes/today.md")!;
+    const plan = nodes.find((el) => el.getAttribute("data-path") === "notes/plan.md")!;
+    const other = nodes.find((el) => el.getAttribute("data-path") === "notes/other.md")!;
+
+    fireEvent.mouseEnter(today);
+
+    expect(today.getAttribute("data-highlighted")).toBe("true");
+    expect(plan.getAttribute("data-highlighted")).toBe("true");
+    expect(other.getAttribute("data-dimmed")).toBe("true");
+
+    const link = screen
+      .getByTestId("memory-graph-drawing")
+      .querySelector('.hz-memory__graph-link[data-from="notes/today.md"]');
+    expect(link?.getAttribute("data-highlighted")).toBe("true");
+
+    fireEvent.mouseLeave(today);
+    expect(today.getAttribute("data-highlighted")).toBeNull();
+    expect(other.getAttribute("data-dimmed")).toBeNull();
+  });
+
+  it("drags a node without triggering openFile on release", () => {
+    const openFile = vi.fn();
+    const graph = memoryGraphFixture({
+      links: [{ from: "notes/today.md", to: "notes/plan.md" }],
+    });
+
+    render(
+      <MemoryGraphPanel
+        state={{ kind: "ready", graph }}
+        actions={{ openFile }}
+        agentId="agent-a"
+        t={t}
+      />,
+    );
+
+    const drawing = screen.getByTestId("memory-graph-drawing");
+    const today = screen
+      .getAllByTestId("memory-graph-node")
+      .find((el) => el.getAttribute("data-path") === "notes/today.md")!;
+    const circleBefore = today.querySelector("circle")!;
+    const xBefore = Number(circleBefore.getAttribute("cx"));
+
+    fireEvent.pointerDown(today, { clientX: 100, clientY: 100, pointerId: 1 });
+    fireEvent.pointerMove(drawing, { clientX: 140, clientY: 120, pointerId: 1 });
+    fireEvent.pointerUp(drawing, { clientX: 140, clientY: 120, pointerId: 1 });
+    fireEvent.click(today);
+
+    const xAfter = Number(today.querySelector("circle")?.getAttribute("cx"));
+    expect(xAfter).not.toBe(xBefore);
+    expect(openFile).not.toHaveBeenCalled();
   });
 });

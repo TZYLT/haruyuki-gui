@@ -195,6 +195,59 @@ describe("engine user echoes", () => {
   it("keeps a new identical prompt without a shared reply", () => {
     expect(mergeBlocks([prompt, reply], [echo])).toEqual([prompt, reply, echo]);
   });
+
+  it("drops a user echo when history carries an engine recall block and leading whitespace differs", () => {
+    const recall: Block = {
+      id: "ui-msg-1:recall:0",
+      messageId: "ui-msg-1",
+      runId: "run-1",
+      role: "user",
+      type: "recall",
+      items: 2,
+      transcript: 1,
+      memory: 1,
+      text: "Automatic recall body",
+    };
+    const storedPrompt = text("ui-msg-1:text:1", "ui-msg-1", "\nRepeat me", "user");
+    const liveEcho = text("user-msg-uuid:text:0", "user-msg-uuid", "Repeat me ", "user");
+
+    expect(mergeBlocks([recall, storedPrompt, reply], [liveEcho, reply])).toEqual([
+      recall,
+      storedPrompt,
+      reply,
+    ]);
+  });
+
+  it("drops a user echo when both history and live carry the same recall block", () => {
+    const recallHistory: Block = {
+      id: "ui-msg-1:recall:0",
+      messageId: "ui-msg-1",
+      runId: "run-1",
+      role: "user",
+      type: "recall",
+      items: 1,
+      transcript: 1,
+      memory: 0,
+      text: "Recalled note",
+    };
+    const recallLive: Block = {
+      id: "user-msg-uuid:recall:0",
+      messageId: "user-msg-uuid",
+      runId: "run-1",
+      role: "user",
+      type: "recall",
+      items: 1,
+      transcript: 1,
+      memory: 0,
+      text: "Recalled note",
+    };
+
+    expect(mergeBlocks([recallHistory, prompt, reply], [recallLive, echo, reply])).toEqual([
+      recallHistory,
+      prompt,
+      reply,
+    ]);
+  });
 });
 
 describe("the history a commit hands back", () => {

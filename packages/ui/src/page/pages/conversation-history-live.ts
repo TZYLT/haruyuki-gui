@@ -2,11 +2,30 @@ import type { Block } from "@haruyuki/protocol";
 import { groupByMessage } from "../message/grouping.js";
 import { NO_BLOCK_IDS } from "../live-commit-boundary.js";
 
+function isUserAuthoredBlock(block: Block): boolean {
+  return block.type === "text" || block.type === "code" || block.type === "image";
+}
+
 function sameBody(left: Block, right: Block | undefined): boolean {
   if (right === undefined || left.role !== "user" || right.role !== "user") return false;
-  if (left.type === "text" && right.type === "text") return left.text === right.text;
+  if (left.type === "text" && right.type === "text") return left.text.trim() === right.text.trim();
   if (left.type === "code" && right.type === "code") {
     return left.text === right.text && left.info === right.info && left.closed === right.closed;
+  }
+  if (left.type === "recall" && right.type === "recall") {
+    return (
+      left.items === right.items &&
+      left.transcript === right.transcript &&
+      left.memory === right.memory &&
+      left.text.trim() === right.text.trim()
+    );
+  }
+  if (left.type === "notice" && right.type === "notice") {
+    return (
+      left.category === right.category &&
+      left.title === right.title &&
+      left.text.trim() === right.text.trim()
+    );
   }
   if (left.type !== "image" || right.type !== "image") return false;
   const a = left.source;
@@ -35,13 +54,12 @@ export function storedUserEchoes(
     const anchor = storedIndex.get(next.messageId);
     if (anchor === undefined || anchor === 0) continue;
     const copy = stored[anchor - 1];
-    if (
-      copy === undefined ||
-      copy.messageId === echo.messageId ||
-      copy.blocks.length !== echo.blocks.length
-    )
-      continue;
-    if (echo.blocks.every((block, part) => sameBody(block, copy.blocks[part])))
+    if (copy === undefined || copy.messageId === echo.messageId) continue;
+    const copyBlocks = echo.blocks.every(isUserAuthoredBlock)
+      ? copy.blocks.filter(isUserAuthoredBlock)
+      : copy.blocks;
+    if (copyBlocks.length !== echo.blocks.length) continue;
+    if (echo.blocks.every((block, part) => sameBody(block, copyBlocks[part])))
       echoes.add(echo.messageId);
   }
   return echoes;

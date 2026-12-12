@@ -100,7 +100,7 @@ export const MEMORY_PAGE_CSS = `
 
 .hz-memory__layout {
   display: grid;
-  grid-template-columns: minmax(0, 18rem) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ui-space-4);
   align-items: start;
   min-width: var(--ui-space-0);
@@ -380,25 +380,42 @@ export const MEMORY_PAGE_CSS = `
 .hz-memory__graph-drawing {
   display: block;
   width: 100%;
-  max-width: 34rem;
+  max-width: 100%;
   height: auto;
   align-self: flex-start;
   padding: var(--ui-space-2);
   border: 1px solid var(--ui-color-border-subtle);
   border-radius: var(--ui-radius-2);
   background: var(--ui-color-surface-1);
+  touch-action: none;
+  user-select: none;
 }
 
 .hz-memory__graph-link {
   stroke: var(--ui-color-neutral-3);
   stroke-width: 1.5;
+  transition:
+    stroke var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    stroke-width var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    opacity var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-memory__graph-link[data-highlighted="true"] {
+  stroke: var(--ui-color-accent-1);
+  stroke-width: 2.25;
+}
+
+.hz-memory__graph-link[data-dimmed="true"] {
+  opacity: 0.25;
 }
 
 .hz-memory__graph-node-dot {
   fill: var(--ui-color-neutral-2);
   stroke: var(--ui-color-neutral-1);
   stroke-width: 1;
-  transition: stroke-width var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+  transition:
+    stroke var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    stroke-width var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 .hz-memory__graph-node-dot[data-system="true"] {
@@ -408,16 +425,32 @@ export const MEMORY_PAGE_CSS = `
 .hz-memory__graph-node-label {
   fill: var(--ui-color-neutral-2);
   font-family: var(--ui-font-family-code);
+  pointer-events: none;
+  transition: fill var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 .hz-memory__graph-node {
-  cursor: pointer;
+  cursor: grab;
   outline: none;
+  transition: opacity var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
+.hz-memory__graph-node[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.hz-memory__graph-node[data-dimmed="true"] {
+  opacity: 0.35;
+}
+
+.hz-memory__graph-node[data-highlighted="true"] .hz-memory__graph-node-dot,
 .hz-memory__graph-node:not(.hz-memory__graph-node--static):hover .hz-memory__graph-node-dot {
   stroke: var(--ui-color-accent-1);
   stroke-width: 2.5;
+}
+
+.hz-memory__graph-node[data-highlighted="true"] .hz-memory__graph-node-label {
+  fill: var(--ui-color-neutral-1);
 }
 
 .hz-memory__graph-node:focus-visible .hz-memory__graph-node-dot {
@@ -426,7 +459,11 @@ export const MEMORY_PAGE_CSS = `
 }
 
 .hz-memory__graph-node--static {
-  cursor: default;
+  cursor: grab;
+}
+
+.hz-memory__graph-node--static[data-dragging="true"] {
+  cursor: grabbing;
 }
 
 .hz-memory__graph-note-rows {
@@ -457,10 +494,6 @@ export const MEMORY_PAGE_CSS = `
 @media (max-width: 720px) {
   .hz-memory {
     padding: var(--ui-space-4);
-  }
-
-  .hz-memory__layout {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   /* Two columns of a diff need a reading width each; on a narrow window the
@@ -584,7 +617,10 @@ export const MEMORY_PAGE_CSS = `
   .hz-memory > .hz-memory__history,
   .hz-memory__file,
   .hz-memory__editor,
-  .hz-memory__graph-node-dot {
+  .hz-memory__graph-link,
+  .hz-memory__graph-node,
+  .hz-memory__graph-node-dot,
+  .hz-memory__graph-node-label {
     transition: none;
   }
 

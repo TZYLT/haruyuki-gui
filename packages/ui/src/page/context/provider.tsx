@@ -30,8 +30,9 @@
 
 import { createContext, useContext, useMemo, type ReactElement, type ReactNode } from "react";
 
+import { useT, type MessageKey } from "../../i18n/index.js";
 import type { ContextPageInjection } from "./contract.js";
-import { contextTranslator, type ContextTranslator } from "./copy.js";
+import { fillContextTemplate, type ContextTranslator } from "./copy.js";
 
 /**
  * `null` is the "no host above me" sentinel, deliberately distinct from an
@@ -83,17 +84,24 @@ export function useContextPageInjection(): ContextPageInjection {
 /**
  * The translator the page's two injected-copy sections draw with.
  *
- * The sections that draw from the shared catalogue use `useT`; the quota and
- * pending sections draw sentences the catalogue does not carry yet, so the host
- * may hand replacements through the same injection. This hook resolves one
- * translator per override map, so a host that passes the same map to two page
- * instances gets one translator each and neither can edit the other's wording.
+ * Host overrides take precedence when supplied; otherwise keys resolve through
+ * `useT()` against the active locale catalogue.
  *
- * @returns the translator, falling back to the English default per key
+ * @returns the translator, resolving overrides first and then the locale catalogue
  */
 export function useContextCopy(): ContextTranslator {
   const injection = useContextPageInjection();
   const overrides = injection.copy;
+  const t = useT();
 
-  return useMemo(() => contextTranslator(overrides), [overrides]);
+  return useMemo(
+    () => (key, values) => {
+      const override = overrides?.[key];
+      if (override !== undefined) {
+        return fillContextTemplate(override, values);
+      }
+      return values === undefined ? t(key as MessageKey) : t(key as MessageKey, values);
+    },
+    [overrides, t],
+  );
 }

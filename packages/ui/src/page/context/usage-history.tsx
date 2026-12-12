@@ -50,7 +50,18 @@ export function UsageHistory({
                 { key: "prompt", tone: "accent", value: day.prompt },
               ].filter((segment) => segment.value > 0);
               const showLabel = index === 0 || index === chartDays.length - 1 || index % 3 === 0;
-              const tip = `${day.dateKey}: ${formatCompactCount(day.total)} tokens (${promptLabel} ${formatCompactCount(day.prompt)}, ${hitLabel} ${formatCompactCount(day.cachedInput)}, ${writeLabel} ${formatCompactCount(day.cacheWrite)}, ${outLabel} ${formatCompactCount(day.completion)})`;
+              const tip = t("page.context.usage.historyTooltip", {
+                date: day.dateKey,
+                total: formatCompactCount(day.total),
+                promptLabel,
+                prompt: formatCompactCount(day.prompt),
+                hitLabel,
+                hit: formatCompactCount(day.cachedInput),
+                writeLabel,
+                write: formatCompactCount(day.cacheWrite),
+                outLabel,
+                out: formatCompactCount(day.completion),
+              });
 
               return (
                 <div key={day.dateKey} className="hz-context__history-col" title={tip}>

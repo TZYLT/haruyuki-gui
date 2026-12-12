@@ -342,4 +342,18 @@ describe("the quota section across a state switch", () => {
     expect(screen.getByText("Kontingent")).toBeTruthy();
     expect(screen.queryByText("Plan quota")).toBeNull();
   });
+
+  it("renders Chinese copy under LocaleProvider zh-CN", () => {
+    render(
+      <LocaleProvider locale="zh-CN">
+        <ContextPageProvider value={INJECTION}>
+          <QuotaSection quota={{ status: "ready", reading: reading() }} />
+        </ContextPageProvider>
+      </LocaleProvider>,
+    );
+
+    expect(screen.getByText("套餐配额")).toBeTruthy();
+    expect(screen.getByText("5 小时")).toBeTruthy();
+    expect(screen.queryByText("Plan quota")).toBeNull();
+  });
 });

@@ -82,6 +82,10 @@ export const pageContext = {
   "page.context.usage.heatmapLess": "少",
   "page.context.usage.heatmapMore": "多",
   "page.context.usage.weekNow": "本周",
+  "page.context.usage.weekOffset": "-{count}周",
+  "page.context.usage.heatmapTooltip": "{date}：{tokens} tokens · {turns} 轮{cost}",
+  "page.context.usage.historyTooltip":
+    "{date}：{total} tokens（{promptLabel} {prompt}，{hitLabel} {hit}，{writeLabel} {write}，{outLabel} {out}）",
   "page.context.usage.weekdayMon": "一",
   "page.context.usage.weekdayTue": "二",
   "page.context.usage.weekdayWed": "三",

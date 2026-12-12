@@ -280,4 +280,27 @@ describe("the pending section's copy", () => {
     expect(screen.getByText("Wartend")).toBeTruthy();
     expect(screen.queryByText("Pending context changes")).toBeNull();
   });
+
+  it("renders Chinese copy under LocaleProvider zh-CN", () => {
+    render(
+      <LocaleProvider locale="zh-CN">
+        <ContextPageProvider value={INJECTION}>
+          <PendingSection
+            pending={{
+              status: "report",
+              report: report({
+                hasPending: true,
+                tools: { changed: true, added: ["shell"], removed: [] },
+              }),
+            }}
+          />
+        </ContextPageProvider>
+      </LocaleProvider>,
+    );
+
+    expect(screen.getByText("待应用的上下文变更")).toBeTruthy();
+    expect(screen.getByTestId("context-pending-title").textContent).toBe("有变更等待应用");
+    expect(screen.getByText("新增：shell")).toBeTruthy();
+    expect(screen.queryByText("Pending context changes")).toBeNull();
+  });
 });

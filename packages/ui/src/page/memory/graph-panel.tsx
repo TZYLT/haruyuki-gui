@@ -11,12 +11,13 @@
  * `openFile`, so the reader's existing read path and its existing permission
  * check are the only way from a node to a file.
  *
- * ## Why plain SVG
+ * ## Why plain SVG with a bounded force simulation
  *
  * The repository carries no graph library, and adding one is a maintainer's
- * decision rather than a step in this page. A deterministic ring layout needs no
- * dependency, no measurement and no animation: the same answer always draws the
- * same picture, which is what makes it reviewable in a test.
+ * decision rather than a step in this page. Initial positions are placed on a
+ * deterministic ring so first render is predictable, and a lightweight
+ * `requestAnimationFrame` force simulation settles nodes smoothly while
+ * supporting pointer dragging and hover highlighting.
  *
  * ## Why no second scroll axis
  *
@@ -26,28 +27,30 @@
  * none).
  */
 
-import type { ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 
 import { Alert, EmptyState, Tag } from "../../components/index.js";
 import type { MemoryGraphState } from "./graph-state.js";
-import type { MemoryCopyKey, MemoryTranslator } from "./copy.js";
-import type { MemoryGraph, MemoryGraphNode, MemoryReadActions } from "./types.js";
+import type { MemoryTranslator } from "./copy.js";
+import {
+  GRAPH_VIEW_HEIGHT,
+  GRAPH_VIEW_WIDTH,
+  MAX_SIMULATION_TICKS,
+  SETTLE_ENERGY_THRESHOLD,
+  clampGraphCoordinate,
+  createInitialSimulationNodes,
+  stepForceSimulation,
+  type SimulatedNode,
+} from "./graph-simulation.js";
+import type { MemoryGraph, MemoryReadActions } from "./types.js";
 
-/** Drawing surface, in SVG user units. The SVG scales it to its column. */
-const VIEW_WIDTH = 420;
-const VIEW_HEIGHT = 320;
-const CENTER_X = VIEW_WIDTH / 2;
-const CENTER_Y = VIEW_HEIGHT / 2;
-/** Ring radius, in user units, for a small and a large store. */
-const NARROW_RADIUS = 96;
-const WIDE_RADIUS = 132;
-/** How many nodes a ring can hold before it stops being readable. */
-const WIDE_RING_AT = 10;
 /** Node radius and label size, in user units. */
 const NODE_RADIUS = 7;
 const LABEL_SIZE = 9;
 /** Longest label a node draws; the full path is its accessible name. */
 const LABEL_MAX_CHARS = 24;
+/** Pointer movement in client pixels before a click is treated as a drag. */
+const DRAG_THRESHOLD_PX = 4;
 
 /** @param value a path @returns its last segment, which is what a node is called */
 function labelOf(path: string): string {
@@ -57,75 +60,170 @@ function labelOf(path: string): string {
   return name.length <= LABEL_MAX_CHARS ? name : `${name.slice(0, LABEL_MAX_CHARS - 1)}…`;
 }
 
-/** One placed node. */
-interface PlacedNode {
-  readonly node: MemoryGraphNode;
-  readonly x: number;
-  readonly y: number;
+interface DragState {
+  readonly path: string;
+  readonly startClientX: number;
+  readonly startClientY: number;
+  readonly startNodeX: number;
+  readonly startNodeY: number;
+  moved: boolean;
 }
 
 /**
- * Place every node on one ring, in the listing's order.
- *
- * The layout is a function of the node count and the index alone, so an answer
- * always draws the same picture and a test can name a coordinate.
- *
- * @param graph the graph
- * @returns the placed nodes, in the same order as `graph.nodes`
+ * Interactive force-directed SVG drawing for one graph.
  */
-function placeNodes(graph: MemoryGraph): readonly PlacedNode[] {
-  const count = graph.nodes.length;
-  if (count === 0) return [];
+function ForceGraphDrawing({
+  graph,
+  actions,
+  t,
+  label,
+}: {
+  readonly graph: MemoryGraph;
+  readonly actions: MemoryReadActions | undefined;
+  readonly t: MemoryTranslator;
+  readonly label: string;
+}): ReactElement {
+  const [nodes, setNodes] = useState<readonly SimulatedNode[]>(() =>
+    createInitialSimulationNodes(graph),
+  );
+  const [hoveredPath, setHoveredPath] = useState<string | null>(null);
+  const [draggingPath, setDraggingPath] = useState<string | null>(null);
 
-  if (count === 1) {
-    return [{ node: graph.nodes[0] as MemoryGraphNode, x: CENTER_X, y: CENTER_Y }];
-  }
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const nodesRef = useRef<readonly SimulatedNode[]>(nodes);
+  const dragRef = useRef<DragState | null>(null);
+  const suppressClickRef = useRef(false);
+  const rafRef = useRef<number | null>(null);
+  const ticksRef = useRef(0);
 
-  const radius = count >= WIDE_RING_AT ? WIDE_RADIUS : NARROW_RADIUS;
+  const stopSimulation = useCallback((): void => {
+    if (rafRef.current !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
 
-  return graph.nodes.map((node, index) => {
-    const angle = -Math.PI / 2 + (2 * Math.PI * index) / count;
-    return {
-      node,
-      x: CENTER_X + radius * Math.cos(angle),
-      y: CENTER_Y + radius * Math.sin(angle),
+  const scheduleSimulation = useCallback((): void => {
+    if (typeof requestAnimationFrame !== "function") return;
+    if (rafRef.current !== null) return;
+
+    const tick = (): void => {
+      rafRef.current = null;
+      const pinned = dragRef.current?.path ?? null;
+      const result = stepForceSimulation(nodesRef.current, graph.links, pinned);
+      nodesRef.current = result.nodes;
+      setNodes(result.nodes);
+      ticksRef.current += 1;
+
+      const shouldContinue =
+        pinned !== null ||
+        (result.energy >= SETTLE_ENERGY_THRESHOLD && ticksRef.current < MAX_SIMULATION_TICKS);
+
+      if (shouldContinue) {
+        rafRef.current = requestAnimationFrame(tick);
+      }
     };
-  });
-}
 
-/**
- * Draw one graph: its links, then its nodes.
- *
- * @param graph the graph
- * @param actions the read verbs, or `undefined` when the page cannot open a file
- * @param t the injected translator
- * @param label the section's accessible name
- * @returns the drawing
- */
-function graphDrawing(
-  graph: MemoryGraph,
-  actions: MemoryReadActions | undefined,
-  t: MemoryTranslator,
-  label: string,
-): ReactElement {
-  const placed = placeNodes(graph);
-  const byPath = new Map(placed.map((entry) => [entry.node.path, entry]));
+    rafRef.current = requestAnimationFrame(tick);
+  }, [graph.links]);
+
+  useEffect(() => {
+    const initial = createInitialSimulationNodes(graph);
+    nodesRef.current = initial;
+    setNodes(initial);
+    ticksRef.current = 0;
+    dragRef.current = null;
+    setDraggingPath(null);
+    stopSimulation();
+
+    if (initial.length > 1) {
+      scheduleSimulation();
+    }
+
+    return stopSimulation;
+  }, [graph, scheduleSimulation, stopSimulation]);
+
+  const byPath = useMemo(() => new Map(nodes.map((entry) => [entry.node.path, entry])), [nodes]);
+
+  const connectedPaths = useMemo(() => {
+    if (hoveredPath === null) return null;
+    const connected = new Set<string>([hoveredPath]);
+    for (const link of graph.links) {
+      if (link.from === hoveredPath) connected.add(link.to);
+      if (link.to === hoveredPath) connected.add(link.from);
+    }
+    return connected;
+  }, [graph.links, hoveredPath]);
+
+  const handlePointerMove = useCallback(
+    (event: React.PointerEvent<SVGSVGElement>): void => {
+      const drag = dragRef.current;
+      if (drag === null) return;
+
+      const dxClient = event.clientX - drag.startClientX;
+      const dyClient = event.clientY - drag.startClientY;
+      if (!drag.moved && Math.hypot(dxClient, dyClient) > DRAG_THRESHOLD_PX) {
+        drag.moved = true;
+      }
+
+      const rect = svgRef.current?.getBoundingClientRect();
+      const scaleX = rect !== undefined && rect.width > 0 ? GRAPH_VIEW_WIDTH / rect.width : 1;
+      const scaleY = rect !== undefined && rect.height > 0 ? GRAPH_VIEW_HEIGHT / rect.height : 1;
+      const clamped = clampGraphCoordinate(
+        drag.startNodeX + dxClient * scaleX,
+        drag.startNodeY + dyClient * scaleY,
+      );
+
+      const updated = nodesRef.current.map((entry) =>
+        entry.node.path === drag.path
+          ? { ...entry, x: clamped.x, y: clamped.y, vx: 0, vy: 0 }
+          : entry,
+      );
+      nodesRef.current = updated;
+      setNodes(updated);
+      ticksRef.current = 0;
+      scheduleSimulation();
+    },
+    [scheduleSimulation],
+  );
+
+  const finishDrag = useCallback((): void => {
+    const drag = dragRef.current;
+    if (drag === null) return;
+
+    suppressClickRef.current = drag.moved;
+    dragRef.current = null;
+    setDraggingPath(null);
+    ticksRef.current = 0;
+    if (nodesRef.current.length > 1) {
+      scheduleSimulation();
+    }
+  }, [scheduleSimulation]);
+
   const open = actions?.openFile;
 
   return (
     <svg
+      ref={svgRef}
       className="hz-memory__graph-drawing"
-      viewBox={`0 0 ${String(VIEW_WIDTH)} ${String(VIEW_HEIGHT)}`}
+      viewBox={`0 0 ${String(GRAPH_VIEW_WIDTH)} ${String(GRAPH_VIEW_HEIGHT)}`}
       role="group"
       aria-label={label}
       data-testid="memory-graph-drawing"
       data-nodes={String(graph.nodes.length)}
       data-links={String(graph.links.length)}
+      onPointerMove={handlePointerMove}
+      onPointerUp={finishDrag}
+      onPointerCancel={finishDrag}
     >
       {graph.links.map((link) => {
         const from = byPath.get(link.from);
         const to = byPath.get(link.to);
         if (from === undefined || to === undefined) return null;
+
+        const highlighted =
+          hoveredPath !== null && (link.from === hoveredPath || link.to === hoveredPath);
+        const dimmed = hoveredPath !== null && !highlighted;
 
         return (
           <line
@@ -137,13 +235,35 @@ function graphDrawing(
             y2={to.y}
             data-from={link.from}
             data-to={link.to}
+            data-highlighted={highlighted ? "true" : undefined}
+            data-dimmed={dimmed ? "true" : undefined}
           />
         );
       })}
-      {placed.map((entry) => {
+      {nodes.map((entry) => {
         const node = entry.node;
         const system = node.isSystem ? t("page.memory.systemTag") : null;
         const accessible = system === null ? node.path : `${node.path} (${system})`;
+        const highlighted = connectedPaths !== null && connectedPaths.has(node.path);
+        const dimmed = connectedPaths !== null && !highlighted;
+        const dragging = draggingPath === node.path;
+
+        const startDrag = (event: React.PointerEvent<SVGGElement>): void => {
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+          dragRef.current = {
+            path: node.path,
+            startClientX: event.clientX,
+            startClientY: event.clientY,
+            startNodeX: entry.x,
+            startNodeY: entry.y,
+            moved: false,
+          };
+          suppressClickRef.current = false;
+          setDraggingPath(node.path);
+          ticksRef.current = 0;
+          scheduleSimulation();
+        };
+
         const content = (
           <>
             <circle
@@ -171,7 +291,13 @@ function graphDrawing(
             className="hz-memory__graph-node hz-memory__graph-node--static"
             data-testid="memory-graph-node"
             data-path={node.path}
+            data-highlighted={highlighted ? "true" : undefined}
+            data-dimmed={dimmed ? "true" : undefined}
+            data-dragging={dragging ? "true" : undefined}
             aria-label={accessible}
+            onPointerDown={startDrag}
+            onMouseEnter={() => setHoveredPath(node.path)}
+            onMouseLeave={() => setHoveredPath((prev) => (prev === node.path ? null : prev))}
           >
             {content}
           </g>
@@ -184,7 +310,17 @@ function graphDrawing(
             aria-label={accessible}
             data-testid="memory-graph-node"
             data-path={node.path}
+            data-highlighted={highlighted ? "true" : undefined}
+            data-dimmed={dimmed ? "true" : undefined}
+            data-dragging={dragging ? "true" : undefined}
+            onPointerDown={startDrag}
+            onMouseEnter={() => setHoveredPath(node.path)}
+            onMouseLeave={() => setHoveredPath((prev) => (prev === node.path ? null : prev))}
             onClick={() => {
+              if (suppressClickRef.current) {
+                suppressClickRef.current = false;
+                return;
+              }
               open(node.path);
             }}
             onKeyDown={(event) => {
@@ -372,7 +508,12 @@ function graphBody(
               {t("page.memory.graphNoLinks")}
             </p>
           ) : null}
-          {graphDrawing(graph, actions, t, t("page.memory.graphTitle"))}
+          <ForceGraphDrawing
+            graph={graph}
+            actions={actions}
+            t={t}
+            label={t("page.memory.graphTitle")}
+          />
           <p className="hz-memory__working" data-testid="memory-graph-counts">
             <Tag text={t("page.memory.graphFilesLabel")} tone="neutral" />
             <span>{graph.nodes.length}</span>

@@ -97,6 +97,11 @@ export const pageContext = {
   "page.context.usage.heatmapLess": "Less",
   "page.context.usage.heatmapMore": "More",
   "page.context.usage.weekNow": "now",
+  "page.context.usage.weekOffset": "-{count}w",
+  "page.context.usage.heatmapTooltip":
+    "{date}: {tokens} tokens · {turns, plural, one {# turn} other {# turns}}{cost}",
+  "page.context.usage.historyTooltip":
+    "{date}: {total} tokens ({promptLabel} {prompt}, {hitLabel} {hit}, {writeLabel} {write}, {outLabel} {out})",
   "page.context.usage.weekdayMon": "Mon",
   "page.context.usage.weekdayTue": "Tue",
   "page.context.usage.weekdayWed": "Wed",

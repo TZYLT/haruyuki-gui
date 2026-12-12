@@ -696,6 +696,59 @@ describe("TerminalPanel: the keyboard belongs to the front tab", () => {
 
     focus.mockRestore();
   });
+
+  it("passes the terminal's measured cols and rows to terminal.spawn on reopen", async () => {
+    const hostModule = await import("./host.js");
+    const createHost = hostModule.createTerminalHost;
+    let measured = { cols: 120, rows: 42 };
+    const spy = vi.spyOn(hostModule, "createTerminalHost").mockImplementation((options) => {
+      const host = createHost(options);
+      return Object.assign(host, {
+        measure: () => {
+          host.terminal.resize(measured.cols, measured.rows);
+          return measured;
+        },
+      });
+    });
+
+    try {
+      const harness = renderPanel();
+
+      await userEvent.click(screen.getByRole("button", { name: /reopen|start/i }));
+
+      const spawn = harness.commands.find((command) => command.name === "terminal.spawn");
+      expect(spawn?.args).toMatchObject({ terminalId: "t-1", cols: 120, rows: 42 });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("updates terminal fontSize and re-measures when font size changes", async () => {
+    const hostModule = await import("./host.js");
+    const createHost = hostModule.createTerminalHost;
+    let measured = { cols: 80, rows: 24 };
+    let capturedHost: ReturnType<typeof createHost> | null = null;
+    const spy = vi.spyOn(hostModule, "createTerminalHost").mockImplementation((options) => {
+      const host = createHost(options);
+      capturedHost = host;
+      return Object.assign(host, {
+        measure: () => measured,
+      });
+    });
+
+    try {
+      const harness = renderPanel();
+
+      measured = { cols: 72, rows: 20 };
+      await userEvent.click(screen.getByRole("button", { name: /larger terminal text/i }));
+
+      expect(capturedHost?.terminal.options.fontSize).toBe(14);
+      const resizes = harness.commands.filter((command) => command.name === "terminal.resize");
+      expect(resizes.at(-1)?.args).toMatchObject({ terminalId: "t-1", cols: 72, rows: 20 });
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe("initialPanelState: the shape the reducer expects", () => {
