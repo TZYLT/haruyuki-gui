@@ -384,7 +384,7 @@ describe("the domain page entries in the palette and tray", () => {
     expect(tabsOf(newest.root).filter((tab) => tab.pageId === "dream")).toHaveLength(1);
   });
 
-  it("opens search from the tray without pinning any conversation", async () => {
+  it("pins the active conversation when opening search from the tray", async () => {
     publishRuntimeConversation({ agentId: "agent-alpha", conversationId: "conv-42" });
 
     const saved = await mount();
@@ -398,6 +398,6 @@ describe("the domain page entries in the palette and tray", () => {
     const newest = saved.at(-1) as LayoutDoc;
     const tabs = searchTabs(newest);
     expect(tabs).toHaveLength(1);
-    expect(tabs[0]?.props).toBeUndefined();
+    expect(tabs[0]?.props).toEqual({ agentId: "agent-alpha", conversationId: "conv-42" });
   });
 });

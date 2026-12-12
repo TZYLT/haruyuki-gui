@@ -742,7 +742,9 @@ describe("TerminalPanel: the keyboard belongs to the front tab", () => {
       measured = { cols: 72, rows: 20 };
       await userEvent.click(screen.getByRole("button", { name: /larger terminal text/i }));
 
-      expect(capturedHost?.terminal.options.fontSize).toBe(14);
+      expect(
+        (capturedHost as ReturnType<typeof createHost> | null)?.terminal.options.fontSize,
+      ).toBe(14);
       const resizes = harness.commands.filter((command) => command.name === "terminal.resize");
       expect(resizes.at(-1)?.args).toMatchObject({ terminalId: "t-1", cols: 72, rows: 20 });
     } finally {
