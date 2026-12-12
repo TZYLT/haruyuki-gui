@@ -104,8 +104,18 @@ const agentLayouts = createWorkspaceAgentLayoutController({
     layoutView = { doc, revision };
     for (const listener of layoutListeners) listener();
   },
-  onSaveRequest: (doc) => layoutSave?.(doc),
+  onSaveRequest(doc) {
+    if (deferringSaveRequest) {
+      pendingSaveRequest = doc;
+      return;
+    }
+
+    layoutSave?.(doc);
+  },
 });
+
+let deferringSaveRequest = false;
+let pendingSaveRequest: LayoutDoc | null = null;
 
 /**
  * Adopt a document the layout store pushed, then hand the same view to the
@@ -114,17 +124,32 @@ const agentLayouts = createWorkspaceAgentLayoutController({
  * The controller runs first because it is what reads the bundle's own marker: a
  * document loaded at startup names the home and agent its root belongs to, and
  * only after that has been adopted can the writer's revision guard be trusted to
- * compare like with like.
+ * compare like with like. Any home-mismatch save requested during `receive` is
+ * held until `layoutReceiver` has adopted the new revision so the writer never
+ * saves against a stale base revision.
  *
  * @param doc the document the layout channel delivered
  * @param revision its revision
  */
 export function receiveLayout(doc: LayoutDoc, revision: number): void {
-  agentLayouts.receive(doc, revision);
+  deferringSaveRequest = true;
+  pendingSaveRequest = null;
+
+  try {
+    agentLayouts.receive(doc, revision);
+  } finally {
+    deferringSaveRequest = false;
+  }
 
   const view = agentLayouts.view();
 
   layoutReceiver(view.doc, view.revision);
+
+  if (pendingSaveRequest !== null) {
+    const toSave = pendingSaveRequest;
+    pendingSaveRequest = null;
+    layoutSave?.(toSave);
+  }
 }
 
 /**

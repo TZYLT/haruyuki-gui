@@ -202,7 +202,7 @@ function withDomainTab(
   pinPair?: ConversationPair | null,
 ): LayoutDoc | null {
   const pinnedProps: ConversationPair | undefined =
-    pageId !== "search" && pinPair !== undefined && pinPair !== null
+    pinPair !== undefined && pinPair !== null
       ? { agentId: pinPair.agentId, conversationId: pinPair.conversationId }
       : undefined;
 
@@ -299,6 +299,9 @@ export function openDomainPage(
  *
  * @param save the shell's layout save path
  */
-export function openSearchPage(save: (doc: LayoutDoc) => void): void {
-  openDomainPage("search", save);
+export function openSearchPage(
+  save: (doc: LayoutDoc) => void,
+  options?: { readonly pinPair?: ConversationPair | null },
+): void {
+  openDomainPage("search", save, options);
 }

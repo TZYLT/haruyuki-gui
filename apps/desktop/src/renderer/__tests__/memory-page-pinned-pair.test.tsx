@@ -358,7 +358,7 @@ describe("a memory page opened from a conversation", () => {
     ]);
   });
 
-  it("leaves cross-agent search following the window, not pinned tab params", async () => {
+  it("pins the pair for search when tab params carry one", async () => {
     binds.acceptable.add(JSON.stringify([PINNED.agentId, PINNED.conversationId]));
     publishLayout(
       {
@@ -385,7 +385,13 @@ describe("a memory page opened from a conversation", () => {
     render(<SearchPage {...pageProps(PINNED)} />);
 
     expect(await screen.findByLabelText("Search query")).toBeTruthy();
-    expect(claimRequests()).toEqual([]);
+    await waitFor(() => expect(claimRequests().length).toBeGreaterThan(0));
+    expect(claimRequests()).toEqual([
+      expect.objectContaining({
+        agentId: PINNED.agentId,
+        conversationId: PINNED.conversationId,
+      }),
+    ]);
   });
 
   it("draws the reason when the engine refuses to bind the pinned pair", async () => {

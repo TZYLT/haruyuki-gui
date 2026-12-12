@@ -83,7 +83,7 @@ export function createFilesMemoryList(options: FilesMemoryListOptions): FilesMem
 
     const conversationId = options.conversationId();
 
-    if (conversationId === null) return failure("unsupported", null);
+    if (conversationId === null) return failure("not-claimed", null);
 
     const key = `${options.agentId}\u0000${conversationId}`;
     let claim = claims.get(key);

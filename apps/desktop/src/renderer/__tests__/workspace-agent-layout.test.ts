@@ -42,6 +42,7 @@ import {
 import {
   createWorkspaceAgentLayoutController,
   readWorkspaceAgentLayouts,
+  writeWorkspaceAgentLayouts,
   type WorkspaceAgentLayoutController,
 } from "../workspace-agent-layout.js";
 
@@ -373,5 +374,39 @@ describe("the stores' handling of repeated runtime pairs", () => {
     publishRuntimeConversation({ agentId: "start", conversationId: "conversation-2" });
 
     expect(activeWorkspaceAgentId()).toBe("chosen");
+  });
+});
+
+describe("sanitizing recursive empty extras chains", () => {
+  it("strips a 500-deep nested extras.extras chain on read and write", () => {
+    let nested: Record<string, unknown> = {};
+    for (let i = 0; i < 500; i += 1) {
+      nested = { extras: nested };
+    }
+
+    const rawExtras: Record<string, unknown> = {
+      "workspace.agentLayouts": {
+        version: 1,
+        active: null,
+        layouts: {},
+        extras: nested,
+      },
+    };
+
+    const read = readWorkspaceAgentLayouts(rawExtras);
+    expect(read.status).toBe("ok");
+    if (read.status !== "ok") return;
+
+    expect(read.bundle.extras).toEqual({});
+
+    const written = writeWorkspaceAgentLayouts(undefined, {
+      ...read.bundle,
+      extras: { extras: nested },
+    });
+    expect(written.status).toBe("written");
+    if (written.status !== "written") return;
+
+    const stored = written.extras["workspace.agentLayouts"] as Record<string, unknown>;
+    expect("extras" in stored).toBe(false);
   });
 });

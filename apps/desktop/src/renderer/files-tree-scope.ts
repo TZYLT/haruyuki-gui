@@ -32,6 +32,7 @@
  *   source or asks for a fresh scope; the registry is cleared only by a reset.
  */
 
+import type { LayoutNode } from "@haruyuki/protocol";
 import { createFilesTreeStore, type FilesTreeSources, type FilesTreeStore } from "@haruyuki/ui";
 
 import {
@@ -41,6 +42,13 @@ import {
   type FilesMemoryList,
   type FilesWorkspaceRead,
 } from "./files-tree-source.js";
+import {
+  layoutView,
+  runtimeConversationIdentity,
+  subscribeLayout,
+  subscribeRuntimeConversation,
+} from "./stores.js";
+import { readWorkspaceSelection } from "./workspace-selection.js";
 
 /** The rail card's stable id, and the page it promotes to. */
 export const FILES_RAIL_CARD_ID = "files";
@@ -156,6 +164,51 @@ let memoryListOf: ((scope: FilesTreeScope) => FilesMemoryList | null) | null = n
 
 /** The stores already built, by scope key. */
 const stores = new Map<string, FilesTreeStore>();
+
+let memoryRetrySubscribed = false;
+
+function hasVisibleConversationTab(node: LayoutNode): boolean {
+  if (node.type === "panel") {
+    return node.tabs.some(
+      (tab) =>
+        tab.pageId === "conversation" &&
+        tab.hidden !== true &&
+        typeof tab.props?.["conversationId"] === "string" &&
+        tab.props["conversationId"] !== "",
+    );
+  }
+
+  return node.children.some(hasVisibleConversationTab);
+}
+
+function hasAnyConversationAvailable(): boolean {
+  if (readWorkspaceSelection().conversationId !== null) return true;
+  if (runtimeConversationIdentity != null) return true;
+
+  return hasVisibleConversationTab(layoutView.doc.root);
+}
+
+function ensureMemoryRetrySubscription(): void {
+  if (memoryRetrySubscribed) return;
+  memoryRetrySubscribed = true;
+
+  const retryMemoryStores = (): void => {
+    if (stores.size === 0 || !hasAnyConversationAvailable()) return;
+
+    for (const store of stores.values()) {
+      const snapshot = store.getSnapshot();
+      if (snapshot.source !== "memory") continue;
+
+      const root = snapshot.nodes[""];
+      if (root !== undefined && (root.kind === "unavailable" || root.kind === "failed")) {
+        void store.retry("");
+      }
+    }
+  };
+
+  subscribeLayout(retryMemoryStores);
+  subscribeRuntimeConversation(retryMemoryStores);
+}
 
 /**
  * Install the ports new scopes should read through.
@@ -292,6 +345,7 @@ export function filesTreeStoreFor(key: string, ports?: FilesTreePorts): FilesTre
 
   const created = createFilesTreeStore({ sources: createFilesTreeSources(ports ?? installed) });
   stores.set(key, created);
+  ensureMemoryRetrySubscription();
 
   return created;
 }

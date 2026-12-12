@@ -11,6 +11,12 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
 import { createFilesMemoryList, forgetFilesMemoryClaims } from "../files-memory-source.js";
+import {
+  filesTreeScopeKeyOf,
+  filesTreeStoreFor,
+  resetFilesTreeStores,
+} from "../files-tree-scope.js";
+import { publishRuntimeConversation } from "../stores.js";
 
 /** One listing answer the memory route could send. */
 function listing(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -136,7 +142,7 @@ describe("createFilesMemoryList", () => {
     expect(settled.value.total).toBe(10);
   });
 
-  it("answers unsupported when no conversation is bound", async () => {
+  it("answers not-claimed when no conversation is bound", async () => {
     const bridge = fakeBridge();
     const list = createFilesMemoryList({
       bridge,
@@ -149,7 +155,7 @@ describe("createFilesMemoryList", () => {
     expect(settled.ok).toBe(false);
     if (settled.ok) return;
 
-    expect(settled.failure.code).toBe("unsupported");
+    expect(settled.failure.code).toBe("not-claimed");
   });
 
   it("answers unsupported without a preload bridge", async () => {
@@ -187,5 +193,38 @@ describe("createFilesMemoryList", () => {
     expect(
       bridge.calls.filter((channel) => channel === BRIDGE_CHANNEL_NAMES.conversationBind),
     ).toHaveLength(2);
+  });
+
+  it("retries a failed memory root once a conversation becomes available", async () => {
+    resetFilesTreeStores();
+    publishRuntimeConversation(null);
+
+    let currentConversationId: string | null = null;
+    const bridge = fakeBridge();
+    const list = createFilesMemoryList({
+      bridge,
+      agentId: "agent-retry",
+      conversationId: () => currentConversationId,
+    });
+
+    const store = filesTreeStoreFor(
+      filesTreeScopeKeyOf({ home: "home-retry", agentId: "agent-retry" }),
+      {
+        memory: list,
+      },
+    );
+
+    store.setSource("memory");
+    await store.load("");
+    expect(store.getSnapshot().nodes[""]?.kind).toBe("failed");
+
+    currentConversationId = "conv-ready";
+    publishRuntimeConversation({ agentId: "agent-retry", conversationId: "conv-ready" });
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(store.getSnapshot().nodes[""]?.kind).toBe("ready");
+
+    resetFilesTreeStores();
+    publishRuntimeConversation(null);
   });
 });

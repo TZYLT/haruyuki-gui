@@ -19,7 +19,7 @@ import {
 } from "react";
 
 import type { ConversationListPage } from "@haruyuki/core";
-import type { LayoutDoc, LayoutSaveAck, LayoutState } from "@haruyuki/protocol";
+import type { LayoutDoc, LayoutErrorCode, LayoutSaveAck, LayoutState } from "@haruyuki/protocol";
 import { LocaleProvider } from "@haruyuki/ui";
 
 import { BRIDGE_CHANNEL_NAMES, type SettingsScope } from "../shared/bridge.js";
@@ -122,10 +122,17 @@ export function Shell(): ReactElement {
         const result = (await shellBridge?.invoke(BRIDGE_CHANNEL_NAMES.layoutSave, {
           doc,
           baseRevision,
-        })) as LayoutSaveAck | undefined;
-        return typeof result?.revision === "number"
-          ? result
-          : { ok: false, code: "LAYOUT_IO_ERROR", revision: baseRevision };
+        })) as (Partial<LayoutSaveAck> & { readonly code?: string }) | undefined;
+        if (typeof result?.revision === "number") {
+          return result as LayoutSaveAck;
+        }
+        return {
+          ok: false,
+          code: (typeof result?.code === "string"
+            ? result.code
+            : "LAYOUT_IO_ERROR") as LayoutErrorCode,
+          revision: baseRevision,
+        };
       },
     }),
   );

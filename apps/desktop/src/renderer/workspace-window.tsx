@@ -445,9 +445,12 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
 
   const openSettings = () => openSettingsPage((next) => void saveLayout(next));
   // The search page's entry, opened the same way: a tab in the layout document,
-  // published and saved through this window's own save path. The page itself
-  // decides which agents it may search, so the request pins nothing.
-  const openSearch = () => openSearchPage((next) => void saveLayout(next));
+  // published and saved through this window's own save path, pinning the active
+  // conversation pair so Search keeps a valid pane claim from any tab.
+  const openSearch = () =>
+    openSearchPage((next) => void saveLayout(next), {
+      pinPair: resolveActiveConversationPair(),
+    });
   const openDomain = (pageId: PinnedDomainPageId) =>
     openDomainPage(pageId, (next) => void saveLayout(next), {
       pinPair: resolveActiveConversationPair(),

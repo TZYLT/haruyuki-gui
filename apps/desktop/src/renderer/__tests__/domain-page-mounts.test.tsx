@@ -388,7 +388,7 @@ describe("the search mount", () => {
     await user.keyboard("{Enter}");
 
     expect(
-      await screen.findByText("Haruyuki could not connect to restore this conversation."),
+      await screen.findByText("Choose an agent and open a conversation to continue."),
     ).toBeTruthy();
     expect(calls).toHaveLength(0);
   });

@@ -1,6 +1,6 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { layoutPath } from "@haruyuki/core";
 import type { Frame, LayoutDoc, LayoutSnapshotBody, LayoutState } from "@haruyuki/protocol";
@@ -321,5 +321,43 @@ describe("createLayoutWiring", () => {
 
     // Close stays idempotent after the first call.
     await expect(wiring.close()).resolves.toBeUndefined();
+  });
+
+  it("sanitizes a deeply nested empty extras chain in workspace.agentLayouts on load", async () => {
+    tempRoot = await mkdtemp(join(tmpdir(), "haruyuki-layout-sanitize-"));
+
+    let nested: Record<string, unknown> = {};
+    for (let i = 0; i < 500; i += 1) {
+      nested = { extras: nested };
+    }
+
+    const corruptedDoc: LayoutDoc = {
+      ...DEFAULT_DOC,
+      extras: {
+        "workspace.agentLayouts": {
+          version: 1,
+          active: null,
+          layouts: {},
+          extras: nested,
+        },
+      },
+    };
+
+    const targetPath = layoutPath(tempRoot, "desktop");
+    await mkdir(dirname(targetPath), { recursive: true });
+    await writeFile(targetPath, JSON.stringify(corruptedDoc), "utf8");
+
+    const wiring = await createLayoutWiring({
+      userData: tempRoot,
+      host: { send: () => undefined },
+      knownPageIds: new Set(["sample.conversation"]),
+      defaultDoc: DEFAULT_DOC,
+    });
+
+    const state = wiring.channel.handleState();
+    const bundle = state.doc.extras?.["workspace.agentLayouts"] as Record<string, unknown>;
+    expect("extras" in bundle).toBe(false);
+
+    await wiring.close();
   });
 });

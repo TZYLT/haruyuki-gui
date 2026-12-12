@@ -239,10 +239,10 @@ export function registerBridgeIpc(deps: BridgeIpcDeps): () => void {
 
     try {
       return await layoutSave(request);
-    } catch {
-      // The failure is the renderer's answer; the composition root logs the
-      // detail. Throwing here would turn a refused save into an unhandled
-      // rejection in the renderer's invoke().
+    } catch (error) {
+      // The failure is the renderer's answer; log the detail here so an IPC
+      // serialization or handler throw is never silently swallowed.
+      console.error("[bridge] layoutSave failed", error);
       return { ok: false, code: "LAYOUT_SAVE_FAILED" };
     }
   });

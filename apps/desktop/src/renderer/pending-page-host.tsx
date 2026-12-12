@@ -76,6 +76,7 @@ import { pinnedPairOf, type PageParams } from "./page-pins.js";
 import { claimPane, releasePane } from "./reload-command.js";
 import { engineReady } from "./runtime-wiring.js";
 import { createScheduleRunOpen } from "./schedule-run-open.js";
+import { resolveActiveConversationPair } from "./search-page-open.js";
 import { readSettingsContext } from "./settings-actions.js";
 import { readWorkspaceSelection, useWorkspaceSelection } from "./workspace-selection.js";
 import { readConversationHistory } from "./workspace-session-command-transport.js";
@@ -204,9 +205,12 @@ function useDesktopDomainHost(instanceId: string, params?: PageParams): DesktopD
   const ready = useSyncExternalStore(engineReady.subscribe, engineReady.get, engineReady.get);
 
   const pinned = params === undefined ? null : pinnedPairOf(params);
+  const fallback =
+    pinned === null && selection.conversationId === null ? resolveActiveConversationPair() : null;
 
-  const agentId = pinned?.agentId ?? selection.agentId ?? fence.agentId;
-  const conversationId = pinned?.conversationId ?? selection.conversationId;
+  const agentId = pinned?.agentId ?? selection.agentId ?? fallback?.agentId ?? fence.agentId;
+  const conversationId =
+    pinned?.conversationId ?? selection.conversationId ?? fallback?.conversationId ?? null;
 
   const claim = useDesktopDomainClaim({
     instanceId,
@@ -267,7 +271,7 @@ function reasonOf(error: unknown): string | null {
  * @returns the mounted page
  */
 function DesktopSearchPage(props: PageProps): ReactElement {
-  const host = useDesktopDomainHost(props.instanceId);
+  const host = useDesktopDomainHost(props.instanceId, props.params);
   const bridge = host.bridge;
   const pane = host.pane;
   const claimOf = host.claimOf;

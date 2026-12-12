@@ -211,6 +211,59 @@ export async function writeMigratedDoc(
   return options.channel.enqueueWrite(write);
 }
 
+/** @param value any value @returns whether it is a non-array record */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Return whether `value` is an object containing only nested `extras` keys or
+ * empty objects (e.g. a corrupted `extras.extras...` chain).
+ */
+function isEmptyExtrasChain(value: unknown): boolean {
+  let current: unknown = value;
+  const seen = new Set<object>();
+
+  while (isRecord(current)) {
+    if (seen.has(current)) return true;
+    seen.add(current);
+
+    const keys = Object.keys(current);
+    if (keys.length === 0) return true;
+    if (keys.length === 1 && keys[0] === "extras") {
+      current = current["extras"];
+      continue;
+    }
+
+    return false;
+  }
+
+  return false;
+}
+
+/**
+ * Strip any recursive empty `extras` chain under `doc.extras["workspace.agentLayouts"]`
+ * before the document is served over IPC to the renderer.
+ */
+function sanitizeAgentLayoutExtrasOnDoc(doc: LayoutDoc): LayoutDoc | null {
+  const docExtras = doc.extras;
+  if (!isRecord(docExtras)) return null;
+
+  const bundle = docExtras["workspace.agentLayouts"];
+  if (!isRecord(bundle) || !("extras" in bundle)) return null;
+  if (!isEmptyExtrasChain(bundle["extras"])) return null;
+
+  const { extras: _dropped, ...cleanBundle } = bundle;
+
+  return {
+    ...doc,
+    extras: {
+      ...docExtras,
+      "workspace.agentLayouts": cleanBundle,
+    },
+  };
+}
+
 /**
  * Build the layout subsystem.
  *
@@ -238,6 +291,16 @@ export async function createLayoutWiring(options: LayoutWiringOptions): Promise<
     // the real cause at the point the shell can still report it.
     log("LAYOUT_NO_DEFAULT", { phase: "wiring", step: "load" });
     throw new Error("cannot wire the layout subsystem without a valid default document");
+  }
+
+  if (store.isWritable()) {
+    const sanitized = sanitizeAgentLayoutExtrasOnDoc(store.getDoc());
+    if (sanitized !== null) {
+      const saved = await store.save(sanitized);
+      if (saved.ok) {
+        log("LAYOUT_AGENT_EXTRAS_SANITIZED", { phase: "wiring" });
+      }
+    }
   }
 
   const migrationDeps = {

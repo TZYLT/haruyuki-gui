@@ -233,9 +233,47 @@ export function readWorkspaceAgentLayouts(
       version: WORKSPACE_AGENT_LAYOUT_VERSION,
       active,
       layouts,
-      extras: unknownFields(value, BUNDLE_FIELDS),
+      extras: sanitizeBundleExtras(unknownFields(value, BUNDLE_FIELDS)),
     },
   };
+}
+
+/**
+ * Return whether `value` is an object containing only nested `extras` keys or
+ * empty objects (e.g. a corrupted `extras.extras...` chain).
+ */
+function isEmptyExtrasChain(value: unknown): boolean {
+  let current: unknown = value;
+  const seen = new Set<object>();
+
+  while (isRecord(current)) {
+    if (seen.has(current)) return true;
+    seen.add(current);
+
+    const keys = Object.keys(current);
+    if (keys.length === 0) return true;
+    if (keys.length === 1 && keys[0] === "extras") {
+      current = current["extras"];
+      continue;
+    }
+
+    return false;
+  }
+
+  return false;
+}
+
+/**
+ * Strip any recursive empty `extras` key inside `bundle.extras` so a corrupted
+ * nested `extras` chain heals automatically and never re-nests.
+ */
+function sanitizeBundleExtras(raw: Record<string, unknown>): Record<string, unknown> {
+  if (!("extras" in raw)) return raw;
+  if (!isEmptyExtrasChain(raw["extras"])) return raw;
+
+  const { extras: _dropped, ...rest } = raw;
+
+  return rest;
 }
 
 /** @param record a decoded record @param known the fields the reader owns @returns everything else */
@@ -277,7 +315,7 @@ function serializeBundle(bundle: WorkspaceAgentLayoutBundle): Record<string, unk
   }
 
   return {
-    ...bundle.extras,
+    ...sanitizeBundleExtras(bundle.extras),
     version: WORKSPACE_AGENT_LAYOUT_VERSION,
     active: bundle.active,
     layouts,

@@ -311,11 +311,12 @@ export function SearchDomainPageMount(props: SearchDomainPageMountProps): ReactE
   // and the anchor message's own eviction has a sentence of its own.
   const copy = useMemo<SearchPageContainerCopy>(
     () => ({
-      noClaim: t("page.workspace.restore.connection"),
+      noClaim: t("page.workspace.startDescription"),
       answerUnusable: t("common.state.error"),
       openPending: t("common.state.loading"),
       openMissing: t("page.topic.show.evicted"),
       openUnreadable: t("common.state.error"),
+      widenUnavailable: t("page.workspace.sidebar.unavailable"),
     }),
     [t],
   );

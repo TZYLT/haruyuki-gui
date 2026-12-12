@@ -26,6 +26,8 @@
  * missing.
  */
 
+import type { LayoutNode } from "@haruyuki/protocol";
+
 import { shellBridge } from "./boot.js";
 import { createFilesMemoryList } from "./files-memory-source.js";
 import { createWorkspaceDirectoryProbe, createWorkspaceTreeRead } from "./files-tree-port.js";
@@ -34,7 +36,60 @@ import {
   installFilesProjectProbe,
   installFilesProjectRead,
 } from "./files-tree-scope.js";
+import { resolveActiveConversationPair } from "./search-page-open.js";
+import { layoutView, runtimeConversationIdentity } from "./stores.js";
 import { readWorkspaceSelection } from "./workspace-selection.js";
+
+function findVisibleConversationForAgent(node: LayoutNode, agentId: string): string | null {
+  if (node.type === "panel") {
+    for (const tab of node.tabs) {
+      if (tab.pageId !== "conversation" || tab.hidden === true) continue;
+      const props = tab.props;
+      if (
+        props !== undefined &&
+        props["agentId"] === agentId &&
+        typeof props["conversationId"] === "string" &&
+        props["conversationId"] !== ""
+      ) {
+        return props["conversationId"];
+      }
+    }
+
+    return null;
+  }
+
+  for (const child of node.children) {
+    const found = findVisibleConversationForAgent(child, agentId);
+    if (found !== null) return found;
+  }
+
+  return null;
+}
+
+/**
+ * Resolve a conversation id scoped to `agentId` for the memory tree source,
+ * without requiring the currently focused tab to be a conversation tab.
+ */
+export function resolveMemoryConversationId(agentId: string): string | null {
+  const selection = readWorkspaceSelection();
+  if (selection.agentId === agentId && selection.conversationId !== null) {
+    return selection.conversationId;
+  }
+
+  const activePair = resolveActiveConversationPair();
+  if (activePair !== null && activePair.agentId === agentId) {
+    return activePair.conversationId;
+  }
+
+  const visible = findVisibleConversationForAgent(layoutView.doc.root, agentId);
+  if (visible !== null) return visible;
+
+  if (runtimeConversationIdentity != null && runtimeConversationIdentity.agentId === agentId) {
+    return runtimeConversationIdentity.conversationId;
+  }
+
+  return null;
+}
 
 /**
  * Install the workspace reads for the window's lifetime.
@@ -62,17 +117,19 @@ export function installWorkspaceTreeReads(bridge: typeof shellBridge = shellBrid
 
   const project = installFilesProjectRead(createWorkspaceTreeRead(bridge));
   const probe = installFilesProjectProbe(createWorkspaceDirectoryProbe(bridge));
-  const memory = installFilesMemoryList((scope) =>
-    scope.agentId === null
-      ? null
-      : createFilesMemoryList({
-          bridge,
-          agentId: scope.agentId,
-          // Read at call time: a window that has moved on presents the conversation
-          // its reader is looking at now, and the claim follows it.
-          conversationId: () => readWorkspaceSelection().conversationId,
-        }),
-  );
+  const memory = installFilesMemoryList((scope) => {
+    if (scope.agentId === null) return null;
+
+    const agentId = scope.agentId;
+
+    return createFilesMemoryList({
+      bridge,
+      agentId,
+      // Read at call time: resolve a conversation scoped to this agent even
+      // when the currently focused tab is not a conversation tab.
+      conversationId: () => resolveMemoryConversationId(agentId),
+    });
+  });
 
   return () => {
     project();

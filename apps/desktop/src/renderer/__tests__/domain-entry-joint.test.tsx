@@ -559,7 +559,9 @@ describe("a registered page whose bind was refused", () => {
     await user.type(screen.getByLabelText("Search query"), "haru");
     await user.keyboard("{Enter}");
 
-    expect(await screen.findByText(NO_LINK_SENTENCE)).toBeTruthy();
+    expect(
+      await screen.findByText("Choose an agent and open a conversation to continue."),
+    ).toBeTruthy();
     expect(requestsOn(MESSAGE_SEARCH_CHANNEL)).toHaveLength(0);
   });
 });
