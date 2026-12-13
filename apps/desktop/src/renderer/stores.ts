@@ -43,7 +43,11 @@ export let layoutView: { readonly doc: LayoutDoc; readonly revision: number } = 
   revision: 0,
 };
 const layoutListeners = new Set<() => void>();
-let layoutReceiver = publishLayout;
+interface LayoutReceiver {
+  acceptsSnapshot(revision: number): boolean;
+  receive: typeof publishLayout;
+}
+let layoutReceiver: LayoutReceiver | null = null;
 /** The shell's persist verb, once it has one; the controller never reaches the bridge. */
 let layoutSave: ((doc: LayoutDoc) => void) | null = null;
 
@@ -121,17 +125,17 @@ let pendingSaveRequest: LayoutDoc | null = null;
  * Adopt a document the layout store pushed, then hand the same view to the
  * writer that installed a receiver.
  *
- * The controller runs first because it is what reads the bundle's own marker: a
- * document loaded at startup names the home and agent its root belongs to, and
- * only after that has been adopted can the writer's revision guard be trusted to
- * compare like with like. Any home-mismatch save requested during `receive` is
- * held until `layoutReceiver` has adopted the new revision so the writer never
- * saves against a stale base revision.
+ * Reject stale echoes before the controller can wake subscribers. For a
+ * snapshot the writer accepts, resolve the home and agent first, then give
+ * the writer the adopted view. Hold any home-mismatch save until the writer
+ * has the new revision.
  *
  * @param doc the document the layout channel delivered
  * @param revision its revision
  */
 export function receiveLayout(doc: LayoutDoc, revision: number): void {
+  if (layoutReceiver !== null && !layoutReceiver.acceptsSnapshot(revision)) return;
+
   deferringSaveRequest = true;
   pendingSaveRequest = null;
 
@@ -143,7 +147,7 @@ export function receiveLayout(doc: LayoutDoc, revision: number): void {
 
   const view = agentLayouts.view();
 
-  layoutReceiver(view.doc, view.revision);
+  layoutReceiver?.receive(view.doc, view.revision);
 
   if (pendingSaveRequest !== null) {
     const toSave = pendingSaveRequest;
@@ -155,14 +159,14 @@ export function receiveLayout(doc: LayoutDoc, revision: number): void {
 /**
  * Install the layout receiver the channel's pushes go through.
  *
- * @param receiver the writer's receive, or a test's own sink
+ * @param receiver the writer that owns the pending edits
  * @returns a disposer that only removes this receiver
  */
-export function installLayoutReceiver(receiver: typeof publishLayout): () => void {
+export function installLayoutReceiver(receiver: LayoutReceiver): () => void {
   layoutReceiver = receiver;
 
   return () => {
-    if (layoutReceiver === receiver) layoutReceiver = publishLayout;
+    if (layoutReceiver === receiver) layoutReceiver = null;
   };
 }
 

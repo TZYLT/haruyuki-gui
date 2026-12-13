@@ -8,20 +8,8 @@
  * "this renders roughly right", which is the case the token system exists to
  * surface.
  *
- * Three decisions are worth reading before changing a rule:
- *
- * - **One scroll axis.** The page body is drawn inside `PageSurface` with
- *   `scroll="surface"`, which owns the scroll. No rule here declares
- *   `overflow-y`, so neither the file column nor the reader column can become a
- *   second scrollbar beside the page's own. A long file scrolls the page, which
- *   is the position the reader is already holding.
- * - **Two columns that stack.** The folder listing and the reader sit side by
- *   side on a wide window and one above the other on a narrow one. Neither
- *   column is a card: they are sections of one page body, so they carry a
- *   hairline and spacing rather than a border and a fill of their own.
- * - **The engine's text is a plain paragraph.** A failure sentence is relayed
- *   as the engine wrote it; styling it as code would suggest it is a path or a
- *   command.
+ * PageSurface owns the reader's scroll position. The graph and the file list
+ * each have a bounded viewport, so a long listing leaves the reader reachable.
  *
  * The classes are prefixed `hz-memory` so the page layer cannot collide with the
  * component layer's `ui-` namespace.
@@ -149,11 +137,15 @@ export const MEMORY_PAGE_CSS = `
 }
 
 .hz-memory__file-rows {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  max-height: clamp(12rem, 42vh, 32rem);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
   gap: var(--ui-space-2);
   margin: var(--ui-space-0);
-  padding: var(--ui-space-0);
+  padding: var(--ui-space-2);
   list-style: none;
 }
 
@@ -377,62 +369,55 @@ export const MEMORY_PAGE_CSS = `
   line-height: var(--ui-font-lineHeight-2);
 }
 
-.hz-memory__graph-drawing {
-  display: block;
-  width: 100%;
-  max-width: 100%;
-  height: auto;
-  align-self: flex-start;
-  padding: var(--ui-space-2);
+.hz-memory__graph-viewport {
+  box-sizing: border-box;
+  max-height: clamp(12rem, 38vh, 28rem);
+  overflow: auto;
   border: 1px solid var(--ui-color-border-subtle);
   border-radius: var(--ui-radius-2);
-  background: var(--ui-color-surface-1);
-  touch-action: none;
+  background-color: var(--ui-color-surface-1);
+  background-image: radial-gradient(var(--ui-color-border-subtle) 1px, transparent 1px);
+  background-size: var(--ui-space-6) var(--ui-space-6);
+}
+
+.hz-memory__graph-drawing {
+  display: block;
+  max-width: none;
+  margin-inline: auto;
   user-select: none;
 }
 
 .hz-memory__graph-link {
+  fill: none;
+  pointer-events: none;
   stroke: var(--ui-color-neutral-3);
   stroke-width: 1.5;
+  opacity: 0.72;
   transition:
     stroke var(--ui-motion-duration-1) var(--ui-motion-easing-1),
-    stroke-width var(--ui-motion-duration-1) var(--ui-motion-easing-1),
     opacity var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 .hz-memory__graph-link[data-highlighted="true"] {
   stroke: var(--ui-color-accent-1);
   stroke-width: 2.25;
+  opacity: 1;
 }
 
 .hz-memory__graph-link[data-dimmed="true"] {
-  opacity: 0.25;
-}
-
-.hz-memory__graph-node-dot {
-  fill: var(--ui-color-neutral-2);
-  stroke: var(--ui-color-neutral-1);
-  stroke-width: 1;
-  transition:
-    stroke var(--ui-motion-duration-1) var(--ui-motion-easing-1),
-    stroke-width var(--ui-motion-duration-1) var(--ui-motion-easing-1);
-}
-
-.hz-memory__graph-node-dot[data-system="true"] {
-  fill: var(--ui-color-accent-1);
-}
-
-.hz-memory__graph-node-label {
-  fill: var(--ui-color-neutral-2);
-  font-family: var(--ui-font-family-code);
-  pointer-events: none;
-  transition: fill var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+  opacity: 0.15;
 }
 
 .hz-memory__graph-node {
+  color: var(--ui-color-accent-1);
   cursor: grab;
   outline: none;
+  touch-action: none;
   transition: opacity var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-memory__graph-node[data-system="true"] {
+  color: var(--ui-color-success-1);
 }
 
 .hz-memory__graph-node[data-dragging="true"] {
@@ -440,30 +425,53 @@ export const MEMORY_PAGE_CSS = `
 }
 
 .hz-memory__graph-node[data-dimmed="true"] {
-  opacity: 0.35;
+  opacity: 0.45;
 }
 
-.hz-memory__graph-node[data-highlighted="true"] .hz-memory__graph-node-dot,
-.hz-memory__graph-node:not(.hz-memory__graph-node--static):hover .hz-memory__graph-node-dot {
-  stroke: var(--ui-color-accent-1);
-  stroke-width: 2.5;
+.hz-memory__graph-node-halo {
+  fill: currentColor;
+  fill-opacity: 0.15;
+}
+
+.hz-memory__graph-node-dot {
+  fill: currentColor;
+  stroke: var(--ui-color-surface-1);
+  stroke-width: 1.5;
+}
+
+.hz-memory__graph-node-icon {
+  fill: none;
+  stroke: var(--ui-color-surface-1);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hz-memory__graph-node-label {
+  fill: var(--ui-color-neutral-1);
+  font-family: var(--ui-font-family-code);
+  font-size: var(--ui-font-size-1);
+  paint-order: stroke;
+  stroke: var(--ui-color-surface-1);
+  stroke-width: 4;
+  stroke-linejoin: round;
 }
 
 .hz-memory__graph-node[data-highlighted="true"] .hz-memory__graph-node-label {
-  fill: var(--ui-color-neutral-1);
+  fill: currentColor;
+  font-weight: var(--ui-font-weight-3);
 }
 
-.hz-memory__graph-node:focus-visible .hz-memory__graph-node-dot {
-  stroke: var(--ui-color-accent-1);
-  stroke-width: 3;
+.hz-memory__graph-node:focus-visible .hz-memory__graph-node-halo,
+.hz-memory__graph-node:hover .hz-memory__graph-node-halo {
+  stroke: currentColor;
+  stroke-width: 2;
 }
 
-.hz-memory__graph-node--static {
-  cursor: grab;
-}
-
-.hz-memory__graph-node--static[data-dragging="true"] {
-  cursor: grabbing;
+.hz-memory__graph-counts {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
 }
 
 .hz-memory__graph-note-rows {
@@ -618,9 +626,7 @@ export const MEMORY_PAGE_CSS = `
   .hz-memory__file,
   .hz-memory__editor,
   .hz-memory__graph-link,
-  .hz-memory__graph-node,
-  .hz-memory__graph-node-dot,
-  .hz-memory__graph-node-label {
+  .hz-memory__graph-node {
     transition: none;
   }
 

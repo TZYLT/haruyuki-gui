@@ -16,12 +16,6 @@
  *   path passed to it. A folder click stays in the card -- expanding is what the
  *   click means there.
  *
- * Why the path is derived from the store rather than from the click target
- *   The rows are the shared view's own buttons, so the card cannot wrap each one.
- *   It reads the snapshot after the click instead: the view has already selected
- *   the row, and the row's parent folder says whether that row is a file. That is
- *   also why a folder click cannot open the page -- a folder is not a file.
- *
  * Why "locate" is a control as well as a property
  *   A path arrives from outside the card (the file a conversation is showing, a
  *   link that names a location), and revealing it opens its ancestors in the
@@ -51,7 +45,6 @@ import {
   type FilesSurfaceTranslator,
 } from "./files-tree-copy.js";
 import { useFilesReveal } from "./files-tree-reveal.js";
-import { filesTreeEntryTypeOf } from "./files-tree-source.js";
 import {
   FILES_PAGE_ID,
   FILES_RAIL_CARD_ID,
@@ -114,23 +107,6 @@ export function WorkspaceFilesCard(props: WorkspaceFilesCardProps): ReactElement
   const selection = state.selected;
   const locateTarget = target ?? selection;
 
-  /**
-   * Open the page when the row the reader just picked is a file.
-   *
-   * Runs after the view's own click handler, so the store already names the row.
-   */
-  const openSelectedFile = (): void => {
-    const snapshot = store.getSnapshot();
-    const selected = snapshot.selected;
-
-    if (selected === null) return;
-    if (filesTreeEntryTypeOf(snapshot, selected) !== "file") return;
-
-    // A click opens the file viewer, not the tree page: the tree is where the
-    // reader picks a file, and the middle area is where they read it.
-    props.openPage?.(VIEWER_PAGE_ID, { path: selected });
-  };
-
   return (
     <div className="hz-rail-card__stack hz-rail-files" data-testid="workspace-rail-files">
       <div className="hz-rail-card__row">
@@ -160,10 +136,15 @@ export function WorkspaceFilesCard(props: WorkspaceFilesCardProps): ReactElement
         className="hz-rail-files__tree"
         data-testid="rail-files-tree-frame"
         style={{ maxHeight: "var(--hz-rail-files-tree-max-height, 320px)", overflowY: "auto" }}
-        onClick={openSelectedFile}
       >
         <FilesTreeView
           store={store}
+          onOpenFile={(path) =>
+            props.openPage?.(
+              VIEWER_PAGE_ID,
+              state.source === "memory" ? { path, source: "memory", agentId } : { path },
+            )
+          }
           translate={translate}
           density={props.density ?? "compact"}
           data-testid="rail-files-tree"

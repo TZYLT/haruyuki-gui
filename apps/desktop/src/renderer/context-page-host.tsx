@@ -588,8 +588,8 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
     }),
   );
 
-  // One usage store per page instance. It follows the window's agent, not the
-  // tab's conversation, because the engine's aggregate has no conversation cut.
+  // The aggregate is per agent. A pinned tab can use its conversation to prove
+  // that agent's identity when the shell's boot pair names somebody else.
   const [usageStore] = useState(() =>
     createUsageViewStore({
       bridge: shellBridge ?? null,
@@ -680,12 +680,15 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
   }, [conversationId, store]);
 
   useEffect(() => {
-    usageStore.watch(usageAgentId);
+    usageStore.watch(usageAgentId, {
+      tabId: `${props.instanceId}:usage`,
+      conversationId: conversationId ?? IMPLICIT_CONVERSATION_ID,
+    });
 
     return () => {
       usageStore.unwatch();
     };
-  }, [usageAgentId, usageStore]);
+  }, [usageAgentId, usageStore, props.instanceId, conversationId]);
 
   // The pair can move under a mounted tab -- the window switches agent while a
   // follows-the-window tab stays put -- and a reading drawn under the old pair

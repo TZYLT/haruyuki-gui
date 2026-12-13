@@ -1,207 +1,139 @@
 /**
- * Pure force-directed layout simulation for the memory knowledge graph.
- *
- * Initial positions are deterministic (a ring ordered by `graph.nodes`), so
- * first render and SSR always produce the same coordinates. Each simulation step
- * applies node-node repulsion, edge spring attraction, center gravity, and
- * velocity damping, then reports total kinetic energy so the caller can stop
- * animating once the graph settles.
+ * Layout for the memory graph. Every file gets a label-sized cell. Neighbours
+ * occupy consecutive cells and tug on one another without pulling a whole
+ * group into the same spot. Both placement and one frame take linear time in
+ * the size of the graph, including when none of the files are linked.
  */
 
 import type { MemoryGraph, MemoryGraphLink, MemoryGraphNode } from "./types.js";
 
-/** Drawing surface width, in SVG user units. */
-export const GRAPH_VIEW_WIDTH = 420;
-/** Drawing surface height, in SVG user units. */
-export const GRAPH_VIEW_HEIGHT = 320;
-const CENTER_X = GRAPH_VIEW_WIDTH / 2;
-const CENTER_Y = GRAPH_VIEW_HEIGHT / 2;
-
-/** Ring radius, in user units, for a small and a large store. */
-const NARROW_RADIUS = 96;
-const WIDE_RADIUS = 132;
-/** How many nodes a ring can hold before switching to the wider radius. */
-const WIDE_RING_AT = 10;
-
-/** Padding from SVG edges so node circles and labels stay inside the viewBox. */
-const BOUNDARY_PADDING_X = 28;
-const BOUNDARY_PADDING_Y = 28;
-
-/** Simulation tuning constants. */
-const REPULSION_STRENGTH = 1800;
-const MIN_DISTANCE_SQ = 16;
-const SPRING_REST_LENGTH = 84;
-const SPRING_STRENGTH = 0.045;
-const CENTER_GRAVITY = 0.018;
-const VELOCITY_DAMPING = 0.82;
-const MAX_SPEED = 14;
-/** Kinetic energy threshold below which the simulation is considered settled. */
+const CELL_WIDTH = 160;
+const CELL_HEIGHT = 90;
+const DEFAULT_COLUMNS = 3;
 export const SETTLE_ENERGY_THRESHOLD = 0.04;
-/** Upper bound on ticks per settle run so a dense graph cannot loop forever. */
-export const MAX_SIMULATION_TICKS = 240;
+export const MAX_SIMULATION_TICKS = 100;
 
-/** A simulated node with position and velocity in SVG user units. */
+export interface GraphSize {
+  readonly columns: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** A resize can fit more cells across, but never stretches their contents. */
+export function graphColumns(width: number): number {
+  return Math.max(1, Math.floor(width / CELL_WIDTH));
+}
+
+export function graphSize(count: number, available = DEFAULT_COLUMNS): GraphSize {
+  const columns = Math.max(1, Math.min(count, available));
+  return {
+    columns,
+    width: columns * CELL_WIDTH,
+    height: Math.max(1, Math.ceil(count / columns)) * CELL_HEIGHT,
+  };
+}
+
 export interface SimulatedNode {
   readonly node: MemoryGraphNode;
   readonly x: number;
   readonly y: number;
+  readonly anchorX: number;
+  readonly anchorY: number;
   readonly vx: number;
   readonly vy: number;
 }
 
-/** Clamp a coordinate within the padded SVG viewBox. */
+/** Leave room for the complete label when dragging against a boundary. */
 export function clampGraphCoordinate(
   x: number,
   y: number,
-): { readonly x: number; readonly y: number } {
+  size: GraphSize,
+): {
+  readonly x: number;
+  readonly y: number;
+} {
   return {
-    x: Math.max(BOUNDARY_PADDING_X, Math.min(GRAPH_VIEW_WIDTH - BOUNDARY_PADDING_X, x)),
-    y: Math.max(BOUNDARY_PADDING_Y, Math.min(GRAPH_VIEW_HEIGHT - BOUNDARY_PADDING_Y, y)),
+    x: Math.max(64, Math.min(size.width - 64, x)),
+    y: Math.max(20, Math.min(size.height - 36, y)),
   };
 }
 
-/**
- * Create deterministic initial node positions on a ring.
- *
- * @param graph the memory graph
- * @returns initial simulated nodes with zero velocity
- */
-export function createInitialSimulationNodes(graph: MemoryGraph): readonly SimulatedNode[] {
-  const count = graph.nodes.length;
-  if (count === 0) return [];
-
-  if (count === 1) {
-    return [
-      {
-        node: graph.nodes[0] as MemoryGraphNode,
-        x: CENTER_X,
-        y: CENTER_Y,
-        vx: 0,
-        vy: 0,
-      },
-    ];
+/** Visit each connected component before starting the next, retaining isolated files. */
+function groupedNodes(graph: MemoryGraph): MemoryGraphNode[] {
+  const pending = new Map(graph.nodes.map((node) => [node.path, node]));
+  const neighbours = new Map<string, string[]>();
+  for (const node of graph.nodes) neighbours.set(node.path, []);
+  for (const { from, to } of graph.links) {
+    neighbours.get(from)?.push(to);
+    neighbours.get(to)?.push(from);
   }
 
-  const radius = count >= WIDE_RING_AT ? WIDE_RADIUS : NARROW_RADIUS;
+  const ordered: MemoryGraphNode[] = [];
+  function visit(path: string): void {
+    const node = pending.get(path);
+    if (!node) return;
+    ordered.push(node);
+    pending.delete(path);
+  }
 
-  return graph.nodes.map((node, index) => {
-    const angle = -Math.PI / 2 + (2 * Math.PI * index) / count;
-    return {
-      node,
-      x: CENTER_X + radius * Math.cos(angle),
-      y: CENTER_Y + radius * Math.sin(angle),
-      vx: 0,
-      vy: 0,
-    };
+  for (const [path, links] of neighbours) {
+    if (!links.length || !pending.has(path)) continue;
+    const start = ordered.length;
+    visit(path);
+    for (let i = start; i < ordered.length; i++) {
+      const node = ordered[i]!;
+      for (const neighbour of neighbours.get(node.path) ?? []) visit(neighbour);
+    }
+  }
+  return ordered.concat([...pending.values()]);
+}
+
+/** Turn at row ends so a reference chain doesn't jump back across the graph. */
+export function createInitialSimulationNodes(
+  graph: MemoryGraph,
+  size = graphSize(graph.nodes.length),
+): readonly SimulatedNode[] {
+  return groupedNodes(graph).map((node, index) => {
+    const row = Math.floor(index / size.columns);
+    const slot = index % size.columns;
+    const column = row % 2 === 0 ? slot : size.columns - 1 - slot;
+    const x = (column + 0.5) * CELL_WIDTH;
+    const y = row * CELL_HEIGHT + 36;
+    return { node, x, y, anchorX: x, anchorY: y, vx: 0, vy: 0 };
   });
 }
 
-/**
- * Advance the force-directed simulation by one step.
- *
- * @param nodes current simulated nodes
- * @param links graph links
- * @param pinnedPath path of a node currently pinned by pointer drag, or `null`
- * @returns updated nodes and total kinetic energy after the step
- */
+/** Balance link attraction against the anchor for each label, even on high-degree hubs. */
 export function stepForceSimulation(
   nodes: readonly SimulatedNode[],
   links: readonly MemoryGraphLink[],
   pinnedPath: string | null = null,
 ): { readonly nodes: readonly SimulatedNode[]; readonly energy: number } {
-  const count = nodes.length;
-  if (count === 0) return { nodes, energy: 0 };
-
-  const fx = new Float64Array(count);
-  const fy = new Float64Array(count);
-  const indexByPath = new Map<string, number>();
-
-  for (let i = 0; i < count; i++) {
-    const entry = nodes[i] as SimulatedNode;
-    indexByPath.set(entry.node.path, i);
+  const forces = new Map(nodes.map((entry) => [entry.node.path, { entry, x: 0, y: 0 }]));
+  for (const { from, to } of links) {
+    const a = forces.get(from);
+    const b = forces.get(to);
+    if (!a || !b) continue;
+    const dx = b.entry.x - a.entry.x;
+    const dy = b.entry.y - a.entry.y;
+    const distance = Math.hypot(dx, dy) || 1;
+    a.x += dx / distance;
+    a.y += dy / distance;
+    b.x -= dx / distance;
+    b.y -= dy / distance;
   }
 
-  // 1. Pairwise node-node repulsion.
-  for (let i = 0; i < count; i++) {
-    const a = nodes[i] as SimulatedNode;
-    for (let j = i + 1; j < count; j++) {
-      const b = nodes[j] as SimulatedNode;
-      let dx = b.x - a.x;
-      let dy = b.y - a.y;
-      if (dx === 0 && dy === 0) {
-        dx = 1;
-        dy = 0;
-      }
-      const distSq = Math.max(dx * dx + dy * dy, MIN_DISTANCE_SQ);
-      const dist = Math.sqrt(distSq);
-      const force = REPULSION_STRENGTH / distSq;
-      const pushX = (dx / dist) * force;
-      const pushY = (dy / dist) * force;
-
-      fx[i] = (fx[i] ?? 0) - pushX;
-      fy[i] = (fy[i] ?? 0) - pushY;
-      fx[j] = (fx[j] ?? 0) + pushX;
-      fy[j] = (fy[j] ?? 0) + pushY;
-    }
-  }
-
-  // 2. Edge spring attraction.
-  for (const link of links) {
-    const fromIdx = indexByPath.get(link.from);
-    const toIdx = indexByPath.get(link.to);
-    if (fromIdx === undefined || toIdx === undefined || fromIdx === toIdx) continue;
-
-    const from = nodes[fromIdx] as SimulatedNode;
-    const to = nodes[toIdx] as SimulatedNode;
-    const dx = to.x - from.x;
-    const dy = to.y - from.y;
-    const dist = Math.hypot(dx, dy) || 1;
-    const displacement = dist - SPRING_REST_LENGTH;
-    const force = SPRING_STRENGTH * displacement;
-    const pullX = (dx / dist) * force;
-    const pullY = (dy / dist) * force;
-
-    fx[fromIdx] = (fx[fromIdx] ?? 0) + pullX;
-    fy[fromIdx] = (fy[fromIdx] ?? 0) + pullY;
-    fx[toIdx] = (fx[toIdx] ?? 0) - pullX;
-    fy[toIdx] = (fy[toIdx] ?? 0) - pullY;
-  }
-
-  // 3. Center gravity + velocity integration with damping.
   let energy = 0;
-  const nextNodes: SimulatedNode[] = new Array(count);
-
-  for (let i = 0; i < count; i++) {
-    const entry = nodes[i] as SimulatedNode;
-    if (entry.node.path === pinnedPath) {
-      nextNodes[i] = { ...entry, vx: 0, vy: 0 };
-      continue;
-    }
-
-    const gx = (CENTER_X - entry.x) * CENTER_GRAVITY;
-    const gy = (CENTER_Y - entry.y) * CENTER_GRAVITY;
-
-    let vx = (entry.vx + (fx[i] ?? 0) + gx) * VELOCITY_DAMPING;
-    let vy = (entry.vy + (fy[i] ?? 0) + gy) * VELOCITY_DAMPING;
-
-    const speed = Math.hypot(vx, vy);
-    if (speed > MAX_SPEED) {
-      const scale = MAX_SPEED / speed;
-      vx *= scale;
-      vy *= scale;
-    }
-
-    const clamped = clampGraphCoordinate(entry.x + vx, entry.y + vy);
+  const next = nodes.map((entry) => {
+    if (entry.node.path === pinnedPath) return { ...entry, vx: 0, vy: 0 };
+    const force = forces.get(entry.node.path)!;
+    const strength = Math.max(1, Math.hypot(force.x, force.y));
+    const targetX = entry.anchorX + (12 * force.x) / strength;
+    const targetY = entry.anchorY + (10 * force.y) / strength;
+    const vx = entry.vx * 0.5 + (targetX - entry.x) * 0.12;
+    const vy = entry.vy * 0.5 + (targetY - entry.y) * 0.12;
     energy += vx * vx + vy * vy;
-
-    nextNodes[i] = {
-      node: entry.node,
-      x: clamped.x,
-      y: clamped.y,
-      vx,
-      vy,
-    };
-  }
-
-  return { nodes: nextNodes, energy };
+    return { ...entry, x: entry.x + vx, y: entry.y + vy, vx, vy };
+  });
+  return { nodes: next, energy };
 }

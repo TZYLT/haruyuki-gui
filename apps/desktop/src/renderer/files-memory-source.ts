@@ -26,12 +26,15 @@
  * a state for "this host cannot reach the source", and this module says that.
  */
 
+import type { ViewerFileReader } from "@haruyuki/ui";
+import { viewerFailureKindOf } from "./workspace-file-open.js";
 import { claimPane } from "./reload-command.js";
-import { memoryListReadingOf } from "./memory-page-state.js";
+import { memoryFileContentOf, memoryListReadingOf } from "./memory-page-state.js";
 import {
   createMemoryTransport,
   type MemoryBridgeSurface,
   type MemoryPaneClaim,
+  type MemoryTransportReply,
 } from "./memory-transport.js";
 import type {
   FilesMemoryFailure,
@@ -54,11 +57,6 @@ export interface FilesMemoryListOptions {
   readonly log?: (code: string, detail?: Record<string, unknown>) => void;
 }
 
-/** One failure the tree explains. */
-function failure(code: string, message: string | null): FilesMemorySettled {
-  return { ok: false, failure: { code, message } satisfies FilesMemoryFailure };
-}
-
 /** The claims this module has verified, by agent and conversation. */
 const claims = new Map<string, MemoryPaneClaim>();
 
@@ -67,64 +65,94 @@ export function forgetFilesMemoryClaims(): void {
   claims.clear();
 }
 
-/**
- * Read one memory listing, claiming the presented conversation when needed.
- *
- * @param options the bridge, the agent and the conversation lookup
- * @returns the listing port the tree's memory source calls
- */
-export function createFilesMemoryList(options: FilesMemoryListOptions): FilesMemoryList {
+/** Both the tree and viewer address relative paths through the same authorized pane. */
+async function readMemory(
+  options: FilesMemoryListOptions,
+  path?: string,
+): Promise<MemoryTransportReply<"list" | "read">> {
   const log = options.log ?? ((): void => undefined);
+  const unclaimed = { ok: false, code: "not-claimed", detail: "", engineText: null } as const;
+  const bridge = options.bridge;
 
-  return async (): Promise<FilesMemorySettled> => {
-    const bridge = options.bridge;
+  if (bridge === null) return { ...unclaimed, code: "unsupported" };
 
-    if (bridge === null) return failure("unsupported", null);
+  const conversationId = options.conversationId();
 
-    const conversationId = options.conversationId();
+  if (conversationId === null) return unclaimed;
 
-    if (conversationId === null) return failure("not-claimed", null);
+  const key = `${options.agentId}\u0000${conversationId}`;
+  let claim = claims.get(key);
 
-    const key = `${options.agentId}\u0000${conversationId}`;
-    let claim = claims.get(key);
+  if (claim === undefined) {
+    const outcome = await claimPane(bridge, {
+      // One claim per agent: two levels of one expansion then present one pane,
+      // and a conversation change replaces the record rather than adding one.
+      tabId: `files-memory-${options.agentId}`,
+      agentId: options.agentId,
+      conversationId,
+    });
 
-    if (claim === undefined) {
-      const outcome = await claimPane(bridge, {
-        // One claim per agent: two levels of one expansion then present one pane,
-        // and a conversation change replaces the record rather than adding one.
-        tabId: `files-memory-${options.agentId}`,
-        agentId: options.agentId,
-        conversationId,
-      });
+    if (outcome.kind !== "claimed") {
+      log("files.memory.claim-refused");
 
-      if (outcome.kind !== "claimed") {
-        log("files.memory.claim-refused");
-
-        return failure("not-claimed", null);
-      }
-
-      claim = { token: outcome.token, agentId: options.agentId, conversationId };
-      claims.set(key, claim);
+      return unclaimed;
     }
 
-    const transport = createMemoryTransport({ bridge, claim, log });
-    const reply = await transport.list();
+    claim = { token: outcome.token, agentId: options.agentId, conversationId };
+    claims.set(key, claim);
+  }
 
-    if (!reply.ok) {
-      if (
-        reply.code === "not-claimed" ||
-        reply.code === "claim-mismatch" ||
-        reply.code === "stale"
-      ) {
-        claims.delete(key);
+  const transport = createMemoryTransport({ bridge, claim, log });
+  const reply = path === undefined ? await transport.list() : await transport.read({ path });
+
+  if (
+    !reply.ok &&
+    (reply.code === "not-claimed" || reply.code === "claim-mismatch" || reply.code === "stale") &&
+    claims.get(key) === claim
+  ) {
+    claims.delete(key);
+  }
+
+  return reply;
+}
+
+/** Open a memory file without treating its path as relative to the workspace. */
+export function createFilesMemoryReader(options: FilesMemoryListOptions): ViewerFileReader {
+  return {
+    async read(path) {
+      const reply = await readMemory(options, path);
+      if (!reply.ok) {
+        const message = reply.engineText ?? reply.detail;
+        const kind =
+          reply.code === "permission-denied" || reply.code === "outside-root"
+            ? "permission"
+            : viewerFailureKindOf(reply.code, message);
+        return { ok: false, failure: { kind, message } };
       }
+      const file = memoryFileContentOf(reply.reading);
+      return file === null
+        ? { ok: false, failure: { kind: "transport", message: "" } }
+        : { ok: true, file: { ...file, mediaType: null } };
+    },
+  };
+}
 
-      return failure(reply.code, reply.engineText ?? reply.detail);
+/** List one agent's memory repository through its current conversation. */
+export function createFilesMemoryList(options: FilesMemoryListOptions): FilesMemoryList {
+  return async (): Promise<FilesMemorySettled> => {
+    const reply = await readMemory(options);
+    if (!reply.ok) {
+      const failure: FilesMemoryFailure = {
+        code: reply.code,
+        message: reply.engineText ?? (reply.detail || null),
+      };
+      return { ok: false, failure };
     }
 
     const reading = memoryListReadingOf(reply.reading);
 
-    if (reading === null) return failure("unreadable-answer", null);
+    if (reading === null)
+      return { ok: false, failure: { code: "unreadable-answer", message: null } };
 
     return {
       ok: true,

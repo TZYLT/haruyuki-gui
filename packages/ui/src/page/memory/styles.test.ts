@@ -4,7 +4,7 @@
  *
  * jsdom applies no CSS, so the decisions that only exist in rules -- every
  * reference naming a declared slot, no fallback turning an absent slot into a
- * near-miss, no second scrollbar declared by this module, and one injected style
+ * near-miss, bounded scrolling for collections, and one injected style
  * element -- are asserted against the emitted string and the document.
  */
 
@@ -47,8 +47,14 @@ describe("memory page styles", () => {
     expect(MEMORY_PAGE_CSS).not.toMatch(/var\(\s*--ui-[^)]+,/);
   });
 
-  it("declares no second scroll axis", () => {
-    expect(MEMORY_PAGE_CSS).not.toMatch(/overflow-y\s*:/);
+  it("bounds the graph and file list independently without shrinking their contents", () => {
+    expect(MEMORY_PAGE_CSS).toMatch(
+      /\.hz-memory__file-rows\s*\{[^}]*max-height:[^}]*overflow-y: auto/,
+    );
+    expect(MEMORY_PAGE_CSS).toMatch(
+      /\.hz-memory__graph-viewport\s*\{[^}]*max-height:[^}]*overflow: auto/,
+    );
+    expect(MEMORY_PAGE_CSS).not.toMatch(/\.hz-memory__graph-drawing\s*\{[^}]*width: 100%/);
   });
 
   it("stacks the file selector above the file viewer vertically", () => {

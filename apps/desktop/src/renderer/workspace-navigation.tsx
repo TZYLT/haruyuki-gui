@@ -63,7 +63,7 @@ export function createFailureMessage(t: (key: MessageKey) => string, code: unkno
   return t("page.workspace.createFailed");
 }
 
-export function useWorkspaceNavigation(initialAgentId: string | null) {
+export function useWorkspaceNavigation(initialAgentId: string | null, ready = true) {
   const t = useT();
   const [directory, setDirectory] = useState(NO_AGENT);
   const [reading, setReading] = useState<ConversationListReading>(IDLE);
@@ -84,6 +84,7 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
   const instanceId = useId();
 
   useEffect(() => {
+    if (!ready) return;
     const settings = createDesktopSettingsActions(shellBridge, () => undefined);
     const agents = createAgentSelectionStore({
       readAgents: settings.main.readAgents,
@@ -143,7 +144,7 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
       commands.current = null;
     };
     // A later settings generation refreshes the directory without replacing the user's explicit choice.
-  }, [instanceId]);
+  }, [instanceId, ready]);
 
   useEffect(() => {
     if (!userSelectedRef.current && initialAgentId !== null) {

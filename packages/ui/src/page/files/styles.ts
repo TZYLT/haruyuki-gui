@@ -14,10 +14,9 @@
  *   the middle-area page's: the same rows with room to breathe. Neither changes
  *   what is drawn, only the space it takes, so a row that fits in one fits in the
  *   other and a test can assert the same DOM at both.
- * - **Indentation is a padding step, not nesting margins.** A row's depth is drawn
- *   by one additive padding, which the view computes from the row's level, so a
- *   deep tree does not accumulate fractional offsets and the step stays a token
- *   multiple rather than a pixel literal.
+ * - **Nesting follows the folder groups.** Each group offsets the next column
+ *   and draws a vertical guide under its parent's disclosure control, including
+ *   when the only child is a status message.
  * - **The notice is a paragraph block, not a card.** Empty, permission, truncated
  *   and failed all say something about the folder; drawing each as a bordered box
  *   inside the tree would read as nested alerts. The tree keeps one left hairline
@@ -85,13 +84,23 @@ export const FILES_CSS = `
   flex-direction: column;
   box-sizing: border-box;
   min-width: var(--ui-space-0);
-  border-left: 1px solid var(--ui-color-border-subtle);
+  overflow-x: auto;
 }
 
 .hz-files-group {
   display: flex;
   flex-direction: column;
   min-width: var(--ui-space-0);
+}
+
+.hz-files-row > .hz-files-group {
+  margin-inline-start: var(--ui-space-5);
+  padding-inline-start: var(--ui-space-2);
+  border-inline-start: 1px solid var(--ui-color-border-subtle);
+}
+
+.hz-files-row > .hz-files-group:hover {
+  border-inline-start-color: var(--ui-color-neutral-3);
 }
 
 .hz-files-row {
@@ -101,18 +110,21 @@ export const FILES_CSS = `
 }
 
 .hz-files-row-button {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: var(--ui-space-1);
   width: 100%;
   appearance: none;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
-  padding-right: var(--ui-space-2);
+  padding: var(--ui-space-1) var(--ui-space-3);
+  min-width: calc(var(--ui-space-12) + var(--ui-space-10));
+  border-radius: var(--ui-radius-1);
+  gap: var(--ui-space-2);
 }
 
 .hz-files-row-button:hover {
@@ -127,10 +139,48 @@ export const FILES_CSS = `
 }
 
 .hz-files-chevron {
+  display: flex;
   flex: none;
-  width: 1em;
-  color: var(--ui-color-neutral-3);
-  font-size: var(--ui-font-size-1);
+  width: var(--ui-space-5);
+  color: var(--ui-color-neutral-2);
+}
+
+.hz-files-chevron svg,
+.hz-files-icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hz-files-chevron svg {
+  width: 100%;
+  height: var(--ui-space-5);
+}
+
+.hz-files-row[aria-expanded="true"] > .hz-files-row-button .hz-files-chevron svg {
+  transform: rotate(90deg);
+}
+
+.hz-files-icon {
+  flex: none;
+  width: var(--ui-space-6);
+  height: var(--ui-space-6);
+  color: var(--ui-color-neutral-2);
+}
+
+.hz-files-row[data-kind="dir"] > .hz-files-row-button {
+  font-weight: var(--ui-font-weight-2);
+}
+
+.hz-files-row[data-kind="dir"] > .hz-files-row-button .hz-files-icon {
+  color: var(--ui-color-accent-1);
+  fill: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.hz-files-row[aria-expanded="true"] > .hz-files-row-button .hz-files-icon {
+  fill: color-mix(in srgb, currentColor 30%, transparent);
 }
 
 .hz-files-name {
@@ -178,12 +228,12 @@ export const FILES_CSS = `
 }
 
 .hz-files-compact .hz-files-row-button {
-  min-height: calc(var(--ui-space-3) + var(--ui-space-1));
+  min-height: var(--ui-space-8);
   font-size: var(--ui-font-size-1);
 }
 
 .hz-files-comfortable .hz-files-row-button {
-  min-height: calc(var(--ui-space-4) + var(--ui-space-1));
+  min-height: calc(var(--ui-space-8) + var(--ui-space-2));
   font-size: var(--ui-font-size-2);
   gap: var(--ui-space-2);
 }

@@ -24,6 +24,7 @@
  */
 
 import { act, render } from "@testing-library/react";
+import { engineReady } from "../runtime-wiring.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider } from "@haruyuki/ui";
@@ -178,6 +179,8 @@ function mount(request: WorkspaceStartRequest | null) {
 }
 
 beforeEach(() => {
+  engineReady.setBridgeAccepted();
+  engineReady.setRuntimeReady(true);
   wire.calls.length = 0;
   publishRuntimeConversation(null);
   publishLayout(DEFAULT_LAYOUT, 1);

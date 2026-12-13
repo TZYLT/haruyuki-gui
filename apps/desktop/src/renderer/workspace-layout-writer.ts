@@ -65,6 +65,9 @@ export function createWorkspaceLayoutWriter(
 
   return {
     save,
+    // A pushed snapshot also mutates the agent controller. Filter it before
+    // either store can notify the frame about a superseded document.
+    acceptsSnapshot: (incoming: number) => !busy && !failed && incoming >= revision,
     receive(doc: LayoutDoc, incomingRevision: number) {
       if (incomingRevision < revision) return;
       revision = incomingRevision;

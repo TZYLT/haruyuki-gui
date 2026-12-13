@@ -11,30 +11,18 @@
  * `openFile`, so the reader's existing read path and its existing permission
  * check are the only way from a node to a file.
  *
- * ## Why plain SVG with a bounded force simulation
- *
- * The repository carries no graph library, and adding one is a maintainer's
- * decision rather than a step in this page. Initial positions are placed on a
- * deterministic ring so first render is predictable, and a lightweight
- * `requestAnimationFrame` force simulation settles nodes smoothly while
- * supporting pointer dragging and hover highlighting.
- *
- * ## Why no second scroll axis
- *
- * The page owns one scroll surface. The drawing scales to its column through the
- * SVG's own `viewBox`, so a large store makes the picture smaller rather than
- * introducing another `overflow-y` (`styles.test.ts` asserts this module declares
- * none).
+ * The viewport scrolls over a pixel-sized SVG. Reflowing cells at column
+ * boundaries keeps the same type size in narrow panes and large collections.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
 
 import { Alert, EmptyState, Tag } from "../../components/index.js";
 import type { MemoryGraphState } from "./graph-state.js";
 import type { MemoryTranslator } from "./copy.js";
 import {
-  GRAPH_VIEW_HEIGHT,
-  GRAPH_VIEW_WIDTH,
+  graphColumns,
+  graphSize,
   MAX_SIMULATION_TICKS,
   SETTLE_ENERGY_THRESHOLD,
   clampGraphCoordinate,
@@ -45,10 +33,9 @@ import {
 import type { MemoryGraph, MemoryReadActions } from "./types.js";
 
 /** Node radius and label size, in user units. */
-const NODE_RADIUS = 7;
-const LABEL_SIZE = 9;
+const NODE_RADIUS = 12;
 /** Longest label a node draws; the full path is its accessible name. */
-const LABEL_MAX_CHARS = 24;
+const LABEL_MAX_CHARS = 15;
 /** Pointer movement in client pixels before a click is treated as a drag. */
 const DRAG_THRESHOLD_PX = 4;
 
@@ -57,7 +44,28 @@ function labelOf(path: string): string {
   const segments = path.split("/");
   const last = segments[segments.length - 1];
   const name = last === undefined || last === "" ? path : last;
-  return name.length <= LABEL_MAX_CHARS ? name : `${name.slice(0, LABEL_MAX_CHARS - 1)}…`;
+  // Count wide characters twice and keep surrogate pairs intact.
+  let label = "";
+  let width = 0;
+  for (const char of name) {
+    width += char.charCodeAt(0) > 127 ? 2 : 1;
+    if (width > LABEL_MAX_CHARS) return label + "…";
+    label += char;
+  }
+  return label;
+}
+
+/** A small bend separates reciprocal references. A self-reference draws a loop. */
+function linkPath(from: SimulatedNode, to: SimulatedNode): string {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const start = `M ${from.x} ${from.y}`;
+  const length = Math.hypot(dx, dy);
+  if (length === 0) return start + " c -44 -30 44 -30 0 0";
+  const bend = Math.min(42, length / 7) / length;
+  const x = from.x + dx / 2 - dy * bend;
+  const y = from.y + dy / 2 + dx * bend;
+  return `${start} Q ${x} ${y} ${to.x} ${to.y}`;
 }
 
 interface DragState {
@@ -83,13 +91,26 @@ function ForceGraphDrawing({
   readonly t: MemoryTranslator;
   readonly label: string;
 }): ReactElement {
+  const arrowId = useId();
+  const viewport = useRef<HTMLDivElement>(null);
+  const [columns, setColumns] = useState(3);
+  const size = useMemo(() => graphSize(graph.nodes.length, columns), [graph.nodes.length, columns]);
+  useEffect(() => {
+    const element = viewport.current;
+    if (element === null || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry && entry.contentRect.width > 0) setColumns(graphColumns(entry.contentRect.width));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
   const [nodes, setNodes] = useState<readonly SimulatedNode[]>(() =>
-    createInitialSimulationNodes(graph),
+    createInitialSimulationNodes(graph, size),
   );
   const [hoveredPath, setHoveredPath] = useState<string | null>(null);
   const [draggingPath, setDraggingPath] = useState<string | null>(null);
 
-  const svgRef = useRef<SVGSVGElement | null>(null);
   const nodesRef = useRef<readonly SimulatedNode[]>(nodes);
   const dragRef = useRef<DragState | null>(null);
   const suppressClickRef = useRef(false);
@@ -104,6 +125,8 @@ function ForceGraphDrawing({
   }, []);
 
   const scheduleSimulation = useCallback((): void => {
+    if (graph.links.length === 0 || nodesRef.current.length > 64) return;
+    if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     if (typeof requestAnimationFrame !== "function") return;
     if (rafRef.current !== null) return;
 
@@ -116,8 +139,7 @@ function ForceGraphDrawing({
       ticksRef.current += 1;
 
       const shouldContinue =
-        pinned !== null ||
-        (result.energy >= SETTLE_ENERGY_THRESHOLD && ticksRef.current < MAX_SIMULATION_TICKS);
+        result.energy >= SETTLE_ENERGY_THRESHOLD && ticksRef.current < MAX_SIMULATION_TICKS;
 
       if (shouldContinue) {
         rafRef.current = requestAnimationFrame(tick);
@@ -128,7 +150,7 @@ function ForceGraphDrawing({
   }, [graph.links]);
 
   useEffect(() => {
-    const initial = createInitialSimulationNodes(graph);
+    const initial = createInitialSimulationNodes(graph, size);
     nodesRef.current = initial;
     setNodes(initial);
     ticksRef.current = 0;
@@ -141,7 +163,7 @@ function ForceGraphDrawing({
     }
 
     return stopSimulation;
-  }, [graph, scheduleSimulation, stopSimulation]);
+  }, [graph, size, scheduleSimulation, stopSimulation]);
 
   const byPath = useMemo(() => new Map(nodes.map((entry) => [entry.node.path, entry])), [nodes]);
 
@@ -166,17 +188,16 @@ function ForceGraphDrawing({
         drag.moved = true;
       }
 
-      const rect = svgRef.current?.getBoundingClientRect();
-      const scaleX = rect !== undefined && rect.width > 0 ? GRAPH_VIEW_WIDTH / rect.width : 1;
-      const scaleY = rect !== undefined && rect.height > 0 ? GRAPH_VIEW_HEIGHT / rect.height : 1;
+      if (!drag.moved) return;
       const clamped = clampGraphCoordinate(
-        drag.startNodeX + dxClient * scaleX,
-        drag.startNodeY + dyClient * scaleY,
+        drag.startNodeX + dxClient,
+        drag.startNodeY + dyClient,
+        size,
       );
 
       const updated = nodesRef.current.map((entry) =>
         entry.node.path === drag.path
-          ? { ...entry, x: clamped.x, y: clamped.y, vx: 0, vy: 0 }
+          ? { ...entry, ...clamped, anchorX: clamped.x, anchorY: clamped.y, vx: 0, vy: 0 }
           : entry,
       );
       nodesRef.current = updated;
@@ -184,7 +205,7 @@ function ForceGraphDrawing({
       ticksRef.current = 0;
       scheduleSimulation();
     },
-    [scheduleSimulation],
+    [scheduleSimulation, size],
   );
 
   const finishDrag = useCallback((): void => {
@@ -203,137 +224,146 @@ function ForceGraphDrawing({
   const open = actions?.openFile;
 
   return (
-    <svg
-      ref={svgRef}
-      className="hz-memory__graph-drawing"
-      viewBox={`0 0 ${String(GRAPH_VIEW_WIDTH)} ${String(GRAPH_VIEW_HEIGHT)}`}
-      role="group"
-      aria-label={label}
-      data-testid="memory-graph-drawing"
-      data-nodes={String(graph.nodes.length)}
-      data-links={String(graph.links.length)}
-      onPointerMove={handlePointerMove}
-      onPointerUp={finishDrag}
-      onPointerCancel={finishDrag}
-    >
-      {graph.links.map((link) => {
-        const from = byPath.get(link.from);
-        const to = byPath.get(link.to);
-        if (from === undefined || to === undefined) return null;
+    <div ref={viewport} className="hz-memory__graph-viewport">
+      <svg
+        className="hz-memory__graph-drawing"
+        width={size.width}
+        height={size.height}
+        role="group"
+        aria-label={label}
+        data-testid="memory-graph-drawing"
+        data-nodes={String(graph.nodes.length)}
+        data-links={String(graph.links.length)}
+        onPointerMove={handlePointerMove}
+        onPointerUp={finishDrag}
+        onPointerCancel={finishDrag}
+      >
+        <defs>
+          <marker
+            id={arrowId}
+            markerWidth="8"
+            markerHeight="8"
+            refX="24"
+            refY="4"
+            markerUnits="userSpaceOnUse"
+            orient="auto"
+          >
+            <path d="M0 0 L8 4 L0 8 Z" fill="context-stroke" />
+          </marker>
+        </defs>
+        {graph.links.map((link) => {
+          const from = byPath.get(link.from);
+          const to = byPath.get(link.to);
+          if (from === undefined || to === undefined) return null;
 
-        const highlighted =
-          hoveredPath !== null && (link.from === hoveredPath || link.to === hoveredPath);
-        const dimmed = hoveredPath !== null && !highlighted;
+          const highlighted =
+            hoveredPath !== null && (link.from === hoveredPath || link.to === hoveredPath);
+          const dimmed = hoveredPath !== null && !highlighted;
 
-        return (
-          <line
-            key={`${link.from}\u0000${link.to}`}
-            className="hz-memory__graph-link"
-            x1={from.x}
-            y1={from.y}
-            x2={to.x}
-            y2={to.y}
-            data-from={link.from}
-            data-to={link.to}
-            data-highlighted={highlighted ? "true" : undefined}
-            data-dimmed={dimmed ? "true" : undefined}
-          />
-        );
-      })}
-      {nodes.map((entry) => {
-        const node = entry.node;
-        const system = node.isSystem ? t("page.memory.systemTag") : null;
-        const accessible = system === null ? node.path : `${node.path} (${system})`;
-        const highlighted = connectedPaths !== null && connectedPaths.has(node.path);
-        const dimmed = connectedPaths !== null && !highlighted;
-        const dragging = draggingPath === node.path;
-
-        const startDrag = (event: React.PointerEvent<SVGGElement>): void => {
-          event.currentTarget.setPointerCapture?.(event.pointerId);
-          dragRef.current = {
-            path: node.path,
-            startClientX: event.clientX,
-            startClientY: event.clientY,
-            startNodeX: entry.x,
-            startNodeY: entry.y,
-            moved: false,
-          };
-          suppressClickRef.current = false;
-          setDraggingPath(node.path);
-          ticksRef.current = 0;
-          scheduleSimulation();
-        };
-
-        const content = (
-          <>
-            <circle
-              className="hz-memory__graph-node-dot"
-              cx={entry.x}
-              cy={entry.y}
-              r={NODE_RADIUS}
-              data-system={node.isSystem ? "true" : undefined}
+          return (
+            <path
+              key={`${link.from}\u0000${link.to}`}
+              className="hz-memory__graph-link"
+              d={linkPath(from, to)}
+              markerEnd={`url(#${arrowId})`}
+              data-from={link.from}
+              data-to={link.to}
+              data-highlighted={highlighted ? "true" : undefined}
+              data-dimmed={dimmed ? "true" : undefined}
             />
-            <text
-              className="hz-memory__graph-node-label"
-              x={entry.x}
-              y={entry.y + NODE_RADIUS + LABEL_SIZE}
-              fontSize={LABEL_SIZE}
-              textAnchor="middle"
-            >
-              {labelOf(node.path)}
-            </text>
-          </>
-        );
+          );
+        })}
+        {nodes.map((entry) => {
+          const node = entry.node;
+          const system = node.isSystem ? t("page.memory.systemTag") : null;
+          const accessible = system === null ? node.path : `${node.path} (${system})`;
+          const highlighted = connectedPaths !== null && connectedPaths.has(node.path);
+          const dimmed = connectedPaths !== null && !highlighted;
+          const dragging = draggingPath === node.path;
 
-        return open === undefined ? (
-          <g
-            key={node.path}
-            className="hz-memory__graph-node hz-memory__graph-node--static"
-            data-testid="memory-graph-node"
-            data-path={node.path}
-            data-highlighted={highlighted ? "true" : undefined}
-            data-dimmed={dimmed ? "true" : undefined}
-            data-dragging={dragging ? "true" : undefined}
-            aria-label={accessible}
-            onPointerDown={startDrag}
-            onMouseEnter={() => setHoveredPath(node.path)}
-            onMouseLeave={() => setHoveredPath((prev) => (prev === node.path ? null : prev))}
-          >
-            {content}
-          </g>
-        ) : (
-          <g
-            key={node.path}
-            className="hz-memory__graph-node"
-            role="button"
-            tabIndex={0}
-            aria-label={accessible}
-            data-testid="memory-graph-node"
-            data-path={node.path}
-            data-highlighted={highlighted ? "true" : undefined}
-            data-dimmed={dimmed ? "true" : undefined}
-            data-dragging={dragging ? "true" : undefined}
-            onPointerDown={startDrag}
-            onMouseEnter={() => setHoveredPath(node.path)}
-            onMouseLeave={() => setHoveredPath((prev) => (prev === node.path ? null : prev))}
-            onClick={() => {
-              if (suppressClickRef.current) {
-                suppressClickRef.current = false;
-                return;
-              }
-              open(node.path);
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" && event.key !== " ") return;
-              event.preventDefault();
-              open(node.path);
-            }}
-          >
-            {content}
-          </g>
-        );
-      })}
-    </svg>
+          const startDrag = (event: React.PointerEvent<SVGGElement>): void => {
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+            dragRef.current = {
+              path: node.path,
+              startClientX: event.clientX,
+              startClientY: event.clientY,
+              startNodeX: entry.x,
+              startNodeY: entry.y,
+              moved: false,
+            };
+            suppressClickRef.current = false;
+            setDraggingPath(node.path);
+            ticksRef.current = 0;
+            scheduleSimulation();
+          };
+
+          const content = (
+            <>
+              <title>{node.description ? `${accessible} — ${node.description}` : accessible}</title>
+              <circle className="hz-memory__graph-node-halo" cx={entry.x} cy={entry.y} r={16} />
+              <circle
+                className="hz-memory__graph-node-dot"
+                cx={entry.x}
+                cy={entry.y}
+                r={NODE_RADIUS}
+              />
+              <path
+                className="hz-memory__graph-node-icon"
+                transform={`translate(${entry.x} ${entry.y})`}
+                d={
+                  node.kind === "image"
+                    ? "M-6 -5h12v10h-12z M-6 3l4 -4 3 3 2 -2 3 3 M2 -3h1"
+                    : "M-5 -6h6l4 4v8h-10z M1 -6v4h4 M-2 1h4 M-2 3.5h3"
+                }
+              />
+              <text
+                className="hz-memory__graph-node-label"
+                x={entry.x}
+                y={entry.y + NODE_RADIUS + 15}
+                textAnchor="middle"
+              >
+                {labelOf(node.path)}
+              </text>
+            </>
+          );
+
+          return (
+            <g
+              key={node.path}
+              className="hz-memory__graph-node"
+              role={open ? "button" : undefined}
+              tabIndex={open ? 0 : undefined}
+              onFocus={() => setHoveredPath(node.path)}
+              onBlur={() => setHoveredPath(null)}
+              aria-label={accessible}
+              data-testid="memory-graph-node"
+              data-system={node.isSystem ? "true" : undefined}
+              data-path={node.path}
+              data-highlighted={highlighted ? "true" : undefined}
+              data-dimmed={dimmed ? "true" : undefined}
+              data-dragging={dragging ? "true" : undefined}
+              onPointerDown={startDrag}
+              onMouseEnter={() => setHoveredPath(node.path)}
+              onMouseLeave={() => setHoveredPath((prev) => (prev === node.path ? null : prev))}
+              onClick={() => {
+                if (suppressClickRef.current) {
+                  suppressClickRef.current = false;
+                  return;
+                }
+                open?.(node.path);
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                open?.(node.path);
+              }}
+            >
+              {content}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
   );
 }
 
@@ -514,7 +544,10 @@ function graphBody(
             t={t}
             label={t("page.memory.graphTitle")}
           />
-          <p className="hz-memory__working" data-testid="memory-graph-counts">
+          <p
+            className="hz-memory__working hz-memory__graph-counts"
+            data-testid="memory-graph-counts"
+          >
             <Tag text={t("page.memory.graphFilesLabel")} tone="neutral" />
             <span>{graph.nodes.length}</span>
             <Tag text={t("page.memory.graphLinksLabel")} tone="neutral" />

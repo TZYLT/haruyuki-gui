@@ -50,11 +50,8 @@
  * agent or a cleared scope has no answer to draw a graph from, and those states
  * already name themselves in place of the folder.
  *
- * ## One scroll axis
- *
- * The body is drawn inside `PageSurface` with `scroll="surface"`, and no rule in
- * this module declares `overflow-y`. A long file scrolls the page rather than
- * growing a second scrollbar inside the reader column.
+ * The graph and file list have their own bounded scroll areas. A long file
+ * continues to scroll with the page.
  */
 
 import type { ReactElement } from "react";
@@ -332,7 +329,12 @@ function listReading(
 
   return (
     <>
-      <ul className="hz-memory__file-rows" data-testid="memory-list">
+      <ul
+        className="hz-memory__file-rows"
+        data-testid="memory-list"
+        tabIndex={0}
+        aria-label={t("page.memory.filesTitle")}
+      >
         {reading.entries.map((entry) =>
           fileRow(entry, entry.path === selectedPath, actions?.openFile, t),
         )}

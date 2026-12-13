@@ -56,6 +56,7 @@ import {
   filesTreeScopeKeyOf,
   filesTreeStoreFor,
 } from "./files-tree-scope.js";
+import { VIEWER_PAGE_ID } from "./page-ids.js";
 import { activeWorkspaceAgentHome, activeWorkspaceAgentId } from "./stores.js";
 
 /** What the page body needs; a test can hand it a literal store. */
@@ -68,6 +69,8 @@ export interface FilesPageBodyProps {
   readonly copy?: FilesSurfaceTranslator;
   /** A path to show, from the page's params; omitted shows the shared selection. */
   readonly revealPath?: string | null;
+  readonly revealSource?: "memory" | "project" | undefined;
+  readonly onOpenFile?: ((path: string) => void) | undefined;
 }
 
 /**
@@ -82,7 +85,7 @@ export function FilesPageBody(props: FilesPageBodyProps): ReactElement {
 
   const state = useFilesTree(props.store);
   const target = props.revealPath ?? null;
-  const reveal = useFilesReveal(props.store, target);
+  const reveal = useFilesReveal(props.store, target, props.revealSource);
   const selection = state.selected;
   const locateTarget = target ?? selection;
 
@@ -132,6 +135,7 @@ export function FilesPageBody(props: FilesPageBodyProps): ReactElement {
       >
         <FilesTreeView
           store={props.store}
+          onOpenFile={props.onOpenFile}
           translate={translate}
           density="comfortable"
           data-testid="files-page-tree"
@@ -155,9 +159,12 @@ export function FilesPageBody(props: FilesPageBodyProps): ReactElement {
  */
 function DesktopFilesPage(props: PageProps): ReactElement {
   const locale = useLocale();
+  const source = props.params["source"];
+  const agentId = props.params["agentId"];
   const scope = {
     home: activeWorkspaceAgentHome(),
-    agentId: activeWorkspaceAgentId(),
+    agentId:
+      source === "memory" && typeof agentId === "string" ? agentId : activeWorkspaceAgentId(),
   };
   const key = filesTreeScopeKeyOf(scope);
   // The rail card resolves the same ports for the same scope, so both surfaces
@@ -175,7 +182,23 @@ function DesktopFilesPage(props: PageProps): ReactElement {
   const path = props.params["path"];
   const revealPath = typeof path === "string" ? path : null;
 
-  return <FilesPageBody store={store} translate={translate} copy={copy} revealPath={revealPath} />;
+  return (
+    <FilesPageBody
+      store={store}
+      translate={translate}
+      copy={copy}
+      revealPath={revealPath}
+      revealSource={source === "memory" || source === "project" ? source : undefined}
+      onOpenFile={(file) =>
+        props.openPage(
+          VIEWER_PAGE_ID,
+          store.getSnapshot().source === "memory"
+            ? { path: file, source: "memory", agentId: scope.agentId }
+            : { path: file },
+        )
+      }
+    />
+  );
 }
 
 /**

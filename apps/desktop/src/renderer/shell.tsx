@@ -136,7 +136,7 @@ export function Shell(): ReactElement {
       },
     }),
   );
-  useEffect(() => installLayoutReceiver(layoutWriter.receive), [layoutWriter]);
+  useEffect(() => installLayoutReceiver(layoutWriter), [layoutWriter]);
   // An activation or a legacy adoption is a document write of its own: the
   // layout it moved away from has to reach the file before the window can crash,
   // or the next launch would show the agent it switched *to* twice.

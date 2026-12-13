@@ -15,7 +15,7 @@
  */
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   createDockPageRegistry,
@@ -84,6 +84,35 @@ describe("the page definition", () => {
 });
 
 describe("the page body", () => {
+  it("locates a nested memory file, only opening the viewer on an explicit file click", async () => {
+    const store = createFilesTreeStore({
+      sources: {
+        project: sourceOf(LEVELS),
+        memory: sourceOf({ "": ready(["notes", "dir"]), notes: ready(["onboarding.md", "file"]) }),
+      },
+    });
+    const open = vi.fn();
+    render(
+      <FilesPageBody
+        store={store}
+        revealPath="notes/onboarding.md"
+        revealSource="memory"
+        onOpenFile={open}
+      />,
+    );
+    const file = await screen.findByTestId("files-row-button-notes/onboarding.md");
+    const group = file.closest('[role="group"]');
+    expect(group?.parentElement?.getAttribute("aria-expanded")).toBe("true");
+    expect(file.title).toBe("notes/onboarding.md");
+    expect(file.querySelector(".hz-files-icon")).toBeTruthy();
+    expect(store.getSnapshot().source).toBe("memory");
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(file);
+    expect(open).toHaveBeenCalledWith("notes/onboarding.md");
+    fireEvent.click(screen.getByTestId("files-row-button-notes"));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
   it("draws the comfortable density the middle area is for", () => {
     const store = createFilesTreeStore({ sources: { project: sourceOf(LEVELS) } });
 

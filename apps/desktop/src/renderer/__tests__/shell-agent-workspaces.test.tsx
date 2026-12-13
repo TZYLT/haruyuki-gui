@@ -23,6 +23,7 @@
  */
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { engineReady } from "../runtime-wiring.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LayoutDoc } from "@haruyuki/protocol";
@@ -195,6 +196,8 @@ async function mountShell(): Promise<ReturnType<typeof render>> {
 }
 
 beforeEach(() => {
+  engineReady.setBridgeAccepted();
+  engineReady.setRuntimeReady(true);
   publishRuntimeConversation(null);
   publishRuntimeDraftHome(null);
   publishLayout(DEFAULT_LAYOUT, 0);

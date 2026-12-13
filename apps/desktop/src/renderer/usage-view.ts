@@ -61,6 +61,7 @@ import {
 } from "@haruyuki/ui";
 
 import { USAGE_CHANNELS } from "../shared/bridge.js";
+import { claimPane, releasePane } from "./reload-command.js";
 
 /**
  * The refusal code one reply carries, or `null` when it is not a refusal.
@@ -166,6 +167,11 @@ export interface UsageViewStoreOptions {
   readonly log?: (code: string, detail?: Record<string, unknown>) => void;
 }
 
+interface UsagePane {
+  readonly tabId: string;
+  readonly conversationId: string;
+}
+
 /** The store the context page host reads and mounts. */
 export interface UsageViewStore {
   /** The arm the page draws; `hidden` only before the first ask and with no channel. */
@@ -173,7 +179,7 @@ export interface UsageViewStore {
   /** Subscribe to changes of that arm. */
   subscribe(listener: () => void): () => void;
   /** Follow one agent; `null` hides the section and releases the agent. */
-  watch(agentId: string | null): void;
+  watch(agentId: string | null, pane?: UsagePane): void;
   /** Forget the current agent and hide the section. */
   unwatch(): void;
   /** Ask the main process to read the engine again, after a failure. */
@@ -194,6 +200,8 @@ export function createUsageViewStore(options: UsageViewStoreOptions): UsageViewS
 
   let presentation = usagePresentationOf(null);
   let agentId: string | null = null;
+  let pane: UsagePane | undefined;
+  let claim: string | null = null;
   let generation = 0;
   let disposed = false;
 
@@ -256,12 +264,44 @@ export function createUsageViewStore(options: UsageViewStoreOptions): UsageViewS
   /** The channel is usable only when the push subscription was installed. */
   const available = (): boolean => bridge !== null && offPush !== null;
 
+  const release = (): void => {
+    if (claim !== null && bridge !== null) releasePane(bridge, claim);
+    claim = null;
+  };
+
+  // A pinned tab may outlive the conversation pane that opened it. Prove its
+  // pair independently on a scope mismatch, without changing the boot pair.
+  const request = async (channel: string, target: string, attempt: number): Promise<unknown> => {
+    if (bridge === null) return null;
+    const payload = claim === null ? { agentId: target } : { agentId: target, claim };
+    const reply = await bridge.invoke(channel, payload);
+    if (
+      disposed ||
+      generation !== attempt ||
+      pane === undefined ||
+      refusalCodeOf(reply) !== "usage-not-bound"
+    )
+      return reply;
+
+    release();
+    const outcome = await claimPane(bridge, { ...pane, agentId: target });
+    if (outcome.kind !== "claimed") return reply;
+    if (disposed || generation !== attempt) {
+      releasePane(bridge, outcome.token);
+      return reply;
+    }
+    claim = outcome.token;
+    // Claiming primes a fresh read in main. Subscribe to that reading instead
+    // of scheduling another refresh that would supersede the first.
+    return bridge.invoke(USAGE_CHANNELS.state, { agentId: target, claim });
+  };
+
   /** Ask for the held state; a generation guard drops an answer for another agent. */
   const load = async (target: string, attempt: number): Promise<void> => {
     if (bridge === null || !available()) return;
 
     try {
-      const reply: unknown = await bridge.invoke(USAGE_CHANNELS.state, { agentId: target });
+      const reply = await request(USAGE_CHANNELS.state, target, attempt);
 
       if (disposed || generation !== attempt) return;
 
@@ -308,11 +348,18 @@ export function createUsageViewStore(options: UsageViewStoreOptions): UsageViewS
       };
     },
 
-    watch(next) {
+    watch(next, nextPane) {
       if (disposed) return;
 
-      if (next === agentId) return;
+      if (
+        next === agentId &&
+        pane?.tabId === nextPane?.tabId &&
+        pane?.conversationId === nextPane?.conversationId
+      )
+        return;
 
+      release();
+      pane = nextPane;
       agentId = next;
       generation += 1;
 
@@ -328,6 +375,8 @@ export function createUsageViewStore(options: UsageViewStoreOptions): UsageViewS
     unwatch() {
       if (disposed) return;
 
+      release();
+      pane = undefined;
       agentId = null;
       generation += 1;
       set(null);
@@ -341,7 +390,7 @@ export function createUsageViewStore(options: UsageViewStoreOptions): UsageViewS
 
       void (async (): Promise<void> => {
         try {
-          const reply: unknown = await bridge.invoke(USAGE_CHANNELS.refresh, { agentId: target });
+          const reply = await request(USAGE_CHANNELS.refresh, target, attempt);
 
           if (disposed || generation !== attempt) return;
 
@@ -381,6 +430,7 @@ export function createUsageViewStore(options: UsageViewStoreOptions): UsageViewS
       if (disposed) return;
 
       disposed = true;
+      release();
       agentId = null;
 
       try {

@@ -117,6 +117,7 @@ const FAILED: UsageAggregateState = {
 function setup(
   contact: UsageAggregateContact | null,
   currentAgent: string | null = "agent-a",
+  resolveClaim?: (sender: unknown, key: string, token: string) => { agentId: string } | null,
 ): {
   readonly ipc: FakeIpc;
   readonly pushed: UsageAggregateState[];
@@ -129,6 +130,7 @@ function setup(
     ipc,
     contact: () => contact,
     currentAgent: () => currentAgent,
+    ...(resolveClaim === undefined ? {} : { resolveClaim }),
     ledger: {
       keyOf: (sender) =>
         typeof sender === "object" &&
@@ -144,6 +146,27 @@ function setup(
 }
 
 describe("the usage read channel", () => {
+  it("accepts the sender's verified pane on both channels and refuses revoked or mismatched claims", async () => {
+    const contact = fakeContact(READ);
+    const resolve = vi.fn((): { agentId: string } | null => ({ agentId: "agent-a" }));
+    const { ipc } = setup(contact, "agent-b", resolve);
+    const pinned = { agentId: "agent-a", claim: "tab-token" };
+    for (const channel of [USAGE_CHANNELS.state, USAGE_CHANNELS.refresh]) {
+      expect(await ipc.invoke(channel, pinned)).toEqual({ ok: true, state: READ });
+      expect(resolve).toHaveBeenCalledWith({ id: TRACKED }, String(TRACKED), "tab-token");
+      expect(await ipc.invoke(channel, { ...pinned, agentId: "agent-b" })).toEqual({
+        ok: false,
+        code: "usage-not-bound",
+      });
+    }
+    resolve.mockReturnValue(null);
+    expect(await ipc.invoke(USAGE_CHANNELS.refresh, pinned)).toEqual({
+      ok: false,
+      code: "usage-not-bound",
+    });
+    expect(contact.refresh).toHaveBeenCalledTimes(1);
+  });
+
   it("answers the held state and subscribes the agent the window shows", async () => {
     const contact = fakeContact(NEVER_READ);
     const { ipc, pushed } = setup(contact);

@@ -28,6 +28,7 @@
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
+import { engineReady } from "../runtime-wiring.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { en, LocaleProvider } from "@haruyuki/ui";
@@ -73,7 +74,23 @@ const answers = vi.hoisted(() => ({
     next: null,
   } as unknown,
   /** The legacy probe's answer: one block, so the direct conversation exists. */
-  legacy: { blocks: [{}], hasMore: false, cursor: null, error: null } as unknown,
+  legacy: {
+    blocks: [
+      {
+        id: "block",
+        messageId: "message",
+        runId: null,
+        role: "user",
+        type: "text",
+        text: "Hello",
+        flavor: "markdown",
+        status: "complete",
+      },
+    ],
+    hasMore: false,
+    cursor: null,
+    error: null,
+  } as unknown,
 }));
 
 /** The bridge the window would install, recorded instead of spoken to. */
@@ -377,13 +394,31 @@ function prepares(): unknown[] {
 }
 
 beforeEach(() => {
+  engineReady.setBridgeAccepted();
+  engineReady.setRuntimeReady(true);
   wire.calls.length = 0;
   answers.page = {
     ok: true,
     rows: [{ conversationId: "conversation-1", title: "Release notes" }],
     next: null,
   };
-  answers.legacy = { blocks: [{}], hasMore: false, cursor: null, error: null };
+  answers.legacy = {
+    blocks: [
+      {
+        id: "block",
+        messageId: "message",
+        runId: null,
+        role: "user",
+        type: "text",
+        text: "Hello",
+        flavor: "markdown",
+        status: "complete",
+      },
+    ],
+    hasMore: false,
+    cursor: null,
+    error: null,
+  };
   publishRuntimeConversation(null);
   // Every case runs inside one activated engine home, the way the shell does
   // once the runtime reports one: the per-agent layout keys only exist beside a

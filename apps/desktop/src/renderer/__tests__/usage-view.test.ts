@@ -9,7 +9,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import { USAGE_CHANNELS } from "../../shared/bridge.js";
+import { BRIDGE_CHANNEL_NAMES, USAGE_CHANNELS } from "../../shared/bridge.js";
 import type { UsageCounterReading } from "@haruyuki/ui";
 import { createUsageViewStore, type UsageBridgeSurface } from "../usage-view.js";
 
@@ -135,6 +135,34 @@ function storeOf(bridge: FakeBridge | null): ReturnType<typeof createUsageViewSt
 }
 
 describe("the usage view store", () => {
+  it("recovers a pinned agent's cost with a page claim and releases it on unwatch", async () => {
+    const bridge = new FakeBridge();
+    const invoke = vi.spyOn(bridge, "invoke");
+    invoke
+      .mockResolvedValueOnce({ ok: false, code: "usage-not-bound" })
+      .mockResolvedValueOnce({ ok: true, token: "verified" })
+      .mockResolvedValue({ ok: true, state: readState() });
+    const store = storeOf(bridge);
+    const pane = { tabId: "usage-tab", conversationId: "named-conversation" };
+    store.watch("agent-a", pane);
+    await vi.waitFor(() => expect(store.get()).toEqual(READY));
+    expect(invoke).toHaveBeenCalledWith(BRIDGE_CHANNEL_NAMES.conversationBind, {
+      ...pane,
+      kind: "claim",
+      agentId: "agent-a",
+    });
+    const payload = { agentId: "agent-a", claim: "verified" };
+    expect(invoke).toHaveBeenCalledWith(USAGE_CHANNELS.state, payload);
+    store.retry();
+    expect(invoke).toHaveBeenCalledWith(USAGE_CHANNELS.refresh, payload);
+    store.unwatch();
+    expect(invoke).toHaveBeenCalledWith(BRIDGE_CHANNEL_NAMES.conversationBind, {
+      kind: "release",
+      token: "verified",
+    });
+    expect(store.get()).toEqual({ status: "hidden" });
+  });
+
   it("starts hidden and sends nothing before an agent is watched", () => {
     const bridge = new FakeBridge();
     const store = storeOf(bridge);

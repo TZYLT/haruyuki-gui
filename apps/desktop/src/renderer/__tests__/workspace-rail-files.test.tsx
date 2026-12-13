@@ -108,7 +108,8 @@ describe("two sources, one card", () => {
       },
     });
 
-    render(<WorkspaceFilesCard store={store} />);
+    const openPage = vi.fn();
+    render(<WorkspaceFilesCard store={store} openPage={openPage} agentId="alice" />);
 
     expect(await screen.findByTestId("files-row-src")).toBeTruthy();
     expect(screen.getByTestId("files-source-project").getAttribute("aria-pressed")).toBe("true");
@@ -118,6 +119,12 @@ describe("two sources, one card", () => {
     expect(await screen.findByTestId("files-row-MEMORY.md")).toBeTruthy();
     expect(screen.queryByTestId("files-row-src")).toBeNull();
     expect(screen.getByTestId("files-source-memory").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByTestId("files-row-button-MEMORY.md"));
+    expect(openPage).toHaveBeenCalledWith("viewer", {
+      path: "MEMORY.md",
+      source: "memory",
+      agentId: "alice",
+    });
   });
 });
 

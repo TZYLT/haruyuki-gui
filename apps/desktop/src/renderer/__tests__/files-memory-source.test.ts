@@ -10,7 +10,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
-import { createFilesMemoryList, forgetFilesMemoryClaims } from "../files-memory-source.js";
+import {
+  createFilesMemoryReader,
+  createFilesMemoryList,
+  forgetFilesMemoryClaims,
+} from "../files-memory-source.js";
 import {
   filesTreeScopeKeyOf,
   filesTreeStoreFor,
@@ -78,6 +82,18 @@ function fakeBridge(
         // A claim the next request does not honour is the reconnect case.
         if (!granted) return { ok: false, code: "not-claimed", detail: "gone", engineText: null };
 
+        if (operation === "read") {
+          return {
+            ok: true,
+            operation,
+            reading: {
+              path: (payload as { path: string }).path,
+              content: "# Welcome",
+              encoding: "utf8",
+            },
+          };
+        }
+
         return operation === "list"
           ? { ok: true, operation: "list", reading: options.reading ?? listing() }
           : { ok: false, code: "unreadable-answer", detail: "wrong operation", engineText: null };
@@ -90,6 +106,27 @@ function fakeBridge(
 
 beforeEach(() => {
   forgetFilesMemoryClaims();
+});
+
+it("opens the listed memory path with the same pane claim and no project read", async () => {
+  const bridge = fakeBridge();
+  const options = { bridge, agentId: "alice", conversationId: () => "conv" };
+  await createFilesMemoryList(options)();
+  const reader = createFilesMemoryReader(options);
+  expect(await reader.read("onboarding.md")).toMatchObject({
+    ok: true,
+    file: { path: "onboarding.md", content: "# Welcome", encoding: "utf8" },
+  });
+  expect(bridge.calls).toEqual([
+    BRIDGE_CHANNEL_NAMES.conversationBind,
+    "bridge:control.memory.run",
+    "bridge:control.memory.run",
+  ]);
+  bridge.setClaim(false);
+  expect(await reader.read("onboarding.md")).toMatchObject({ ok: false });
+  bridge.setClaim(true);
+  expect(await reader.read("onboarding.md")).toMatchObject({ ok: true });
+  expect(bridge.calls.at(-2)).toBe(BRIDGE_CHANNEL_NAMES.conversationBind);
 });
 
 describe("createFilesMemoryList", () => {

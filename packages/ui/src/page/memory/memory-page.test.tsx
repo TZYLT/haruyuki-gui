@@ -69,7 +69,7 @@ function writeSpies(ack: MemoryAck = ACCEPTED): {
 }
 
 describe("memory page", () => {
-  it("draws inside the surface that owns the single scroll axis", () => {
+  it("lets the page surface scroll the reader", () => {
     const { container } = draw(memoryInjectionFixture());
 
     expect(container.querySelector(".hz-surface")?.getAttribute("data-scroll")).toBe("surface");

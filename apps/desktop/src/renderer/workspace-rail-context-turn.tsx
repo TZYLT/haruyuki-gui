@@ -12,7 +12,7 @@ import {
   type ReactElement,
 } from "react";
 import type { TurnEntity } from "@haruyuki/protocol";
-import { useT } from "@haruyuki/ui";
+import { shareToShow, useT } from "@haruyuki/ui";
 
 import { shellBridge } from "./boot.js";
 import { createAgentDirectoryStore, createContextViewStore } from "./context-view.js";
@@ -148,30 +148,15 @@ export function WorkspaceContextTurnCard({
   const view = reading.status === "ready" ? reading.view : null;
   const used = view?.tokens ?? null;
   const limit = view?.limit ?? null;
-  const pct =
-    view?.percentage !== null && view?.percentage !== undefined
-      ? Math.round(view.percentage)
-      : used !== null && limit !== null && limit > 0
-        ? Math.min(100, Math.round((used / limit) * 100))
-        : null;
+  const occupancy = view === null ? null : shareToShow(view);
+  const pct = occupancy === null ? null : Math.round(occupancy);
 
   const parts = view?.parts ?? null;
-  const denominator =
-    used !== null && used > 0
-      ? used
-      : parts !== null
-        ? (parts.system ?? 0) + (parts.tools ?? 0) + (parts.messages ?? 0)
-        : 0;
+  const denominator = (parts?.system ?? 0) + (parts?.tools ?? 0) + (parts?.messages ?? 0);
 
   const sharePctOf = (part: number | undefined): string | null => {
     if (part === undefined || denominator <= 0) return null;
     return `${Math.round((part / denominator) * 100)}%`;
-  };
-
-  const partBarShare = (part: number | undefined): number => {
-    if (part === undefined || part <= 0) return 0;
-    const barDenom = limit !== null && limit > 0 ? limit : denominator;
-    return barDenom > 0 ? Math.min(100, (part / barDenom) * 100) : 0;
   };
 
   const reasoningTokens =
@@ -232,24 +217,23 @@ export function WorkspaceContextTurnCard({
       </div>
 
       <div className="hz-rail-ctx__bar" aria-hidden="true">
-        {parts !== null && (
-          <>
-            <span
-              className="hz-rail-ctx__bar-seg"
-              data-tone="accent"
-              style={{ width: `${partBarShare(parts.system)}%` }}
-            />
-            <span
-              className="hz-rail-ctx__bar-seg"
-              data-tone="info"
-              style={{ width: `${partBarShare(parts.tools)}%` }}
-            />
-            <span
-              className="hz-rail-ctx__bar-seg"
-              data-tone="warning"
-              style={{ width: `${partBarShare(parts.messages)}%` }}
-            />
-          </>
+        {occupancy !== null && (
+          <span className="hz-rail-ctx__fill" style={{ width: `${Math.min(100, occupancy)}%` }}>
+            {denominator > 0 ? (
+              breakdownRows.map((row) =>
+                row.value === undefined || row.value <= 0 ? null : (
+                  <span
+                    key={row.key}
+                    className="hz-rail-ctx__bar-seg"
+                    data-tone={row.tone}
+                    style={{ width: `${(row.value / denominator) * 100}%` }}
+                  />
+                ),
+              )
+            ) : (
+              <span className="hz-rail-ctx__bar-seg" data-tone="accent" style={{ width: "100%" }} />
+            )}
+          </span>
         )}
       </div>
 

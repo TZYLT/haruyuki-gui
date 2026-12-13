@@ -67,6 +67,8 @@ export interface FilesTreeViewProps {
   readonly translate?: FilesTranslator;
   /** Space per row; both densities draw the same rows. */
   readonly density?: FilesTreeViewDensity;
+  /** Run only for a file row, after the selection has been committed. */
+  readonly onOpenFile?: ((path: string) => void) | undefined;
   readonly className?: string;
   readonly "data-testid"?: string;
 }
@@ -81,6 +83,7 @@ export function FilesTreeView({
   store,
   translate = createFilesTranslator(),
   density = "comfortable",
+  onOpenFile,
   className,
   "data-testid": testId,
 }: FilesTreeViewProps): ReactElement {
@@ -121,7 +124,7 @@ export function FilesTreeView({
         {/* A group even at the root: the explanation a level may draw is not a
             tree item, and a tree's children are items or groups. */}
         <div className="hz-files-group" role="group">
-          {renderContents(state, store, translate, FILES_TREE_ROOT, 1)}
+          {renderContents(state, store, translate, FILES_TREE_ROOT, 1, onOpenFile)}
         </div>
       </div>
     </div>
@@ -135,6 +138,7 @@ function renderContents(
   translate: FilesTranslator,
   directory: string,
   level: number,
+  onOpenFile: FilesTreeViewProps["onOpenFile"],
 ): ReactNode {
   const node = filesNodeOf(state, directory);
   const notice = filesNodeNoticeOf(node);
@@ -176,7 +180,9 @@ function renderContents(
 
   const rows =
     node.kind === "ready"
-      ? node.entries.map((entry) => renderRow(state, store, translate, directory, entry, level))
+      ? node.entries.map((entry) =>
+          renderRow(state, store, translate, directory, entry, level, onOpenFile),
+        )
       : null;
 
   return (
@@ -195,6 +201,7 @@ function renderRow(
   directory: string,
   entry: FilesTreeEntry,
   level: number,
+  onOpenFile: FilesTreeViewProps["onOpenFile"],
 ): ReactElement {
   const path = directory === FILES_TREE_ROOT ? entry.path : `${directory}/${entry.path}`;
   const name = entry.path;
@@ -217,22 +224,32 @@ function renderRow(
         type="button"
         className="hz-files-row-button"
         data-testid={`files-row-button-${path}`}
-        style={{
-          paddingLeft: `calc(var(--ui-space-2) * ${String(level - 1)} + var(--ui-space-2))`,
-        }}
+        title={path}
         onClick={() => {
           store.select(path);
           if (isDirectory) void store.toggle(path);
+          else onOpenFile?.(path);
         }}
       >
         <span className="hz-files-chevron" aria-hidden="true">
-          {isDirectory ? (open ? "\u25be" : "\u25b8") : "\u00b7"}
+          {isDirectory ? (
+            <svg viewBox="0 0 16 16">
+              <path d="m6 3 5 5-5 5" />
+            </svg>
+          ) : null}
         </span>
+        <svg className="hz-files-icon" viewBox="0 0 20 20" aria-hidden="true">
+          {isDirectory ? (
+            <path d="M2 5a1.5 1.5 0 0 1 1.5-1.5H8L10 6h6.5A1.5 1.5 0 0 1 18 7.5v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z" />
+          ) : (
+            <path d="M4 3a1 1 0 0 1 1-1h6l5 5v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1ZM11 2v5h5M7 10h6M7 13h4" />
+          )}
+        </svg>
         <span className="hz-files-name">{name}</span>
       </button>
       {open ? (
         <div className="hz-files-group" role="group">
-          {renderContents(state, store, translate, path, level + 1)}
+          {renderContents(state, store, translate, path, level + 1, onOpenFile)}
         </div>
       ) : null}
     </div>

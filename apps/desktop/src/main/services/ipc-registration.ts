@@ -111,6 +111,7 @@ export function registerShellIpc(options: ShellIpcOptions): ShellIpcSurface {
     ipc: options.ipc,
     contact: () => usageCell.current,
     currentAgent: () => currentShellConversation()?.agentId ?? null,
+    resolveClaim: (sender, key, token) => bindings.resolve(key, ledger.generationOf(sender), token),
     ledger,
     broadcast: (state) => {
       for (const window of BrowserWindow.getAllWindows()) {

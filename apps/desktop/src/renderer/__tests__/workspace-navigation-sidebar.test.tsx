@@ -163,6 +163,7 @@ function readCount(): number {
 
 /** The rail as the window mounts it: the container plus the frame's actions. */
 interface SidebarProps {
+  readonly ready?: boolean;
   /** Receives every conversation the rail opens. */
   readonly opened: ConversationOpenTarget[];
   /** What the frame reports as open; defaults to no tab being open. */
@@ -175,8 +176,8 @@ interface SidebarProps {
  * @param props the list opened targets land in, and the frame's open set
  * @returns the rail
  */
-function Sidebar({ opened, isOpen }: SidebarProps): ReactElement {
-  const navigation = useWorkspaceNavigation("agent-alpha");
+function Sidebar({ opened, isOpen, ready = true }: SidebarProps): ReactElement {
+  const navigation = useWorkspaceNavigation("agent-alpha", ready);
 
   return (
     <div data-testid="rail">
@@ -237,6 +238,17 @@ beforeEach(() => {
 });
 
 describe("workspace navigation sidebar", () => {
+  it("waits for the command channel before reading agents and automatically loads on readiness", async () => {
+    wireUp(() => Promise.resolve({ ok: true, value: [ALPHA] }));
+    const view = render(<Sidebar opened={[]} ready={false} />);
+    await settle();
+    expect(readCount()).toBe(0);
+    view.rerender(<Sidebar opened={[]} ready />);
+    await settle();
+    expect(readCount()).toBe(1);
+    expect(screen.getByText("Alpha")).toBeTruthy();
+  });
+
   it("draws the current agent, then the conversation list, and no other agent", async () => {
     wireUp(() => Promise.resolve({ ok: true, value: [ALPHA, BETA] }));
     await mount();

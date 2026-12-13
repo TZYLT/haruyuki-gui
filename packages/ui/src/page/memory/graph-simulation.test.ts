@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  GRAPH_VIEW_HEIGHT,
-  GRAPH_VIEW_WIDTH,
+  graphSize,
+  graphColumns,
   MAX_SIMULATION_TICKS,
   SETTLE_ENERGY_THRESHOLD,
   createInitialSimulationNodes,
@@ -52,10 +52,31 @@ describe("memory graph force simulation", () => {
     expect(energy).toBeLessThan(SETTLE_ENERGY_THRESHOLD);
     for (const node of current) {
       expect(node.x).toBeGreaterThanOrEqual(0);
-      expect(node.x).toBeLessThanOrEqual(GRAPH_VIEW_WIDTH);
+      expect(node.x).toBeLessThanOrEqual(graphSize(current.length).width);
       expect(node.y).toBeGreaterThanOrEqual(0);
-      expect(node.y).toBeLessThanOrEqual(GRAPH_VIEW_HEIGHT);
+      expect(node.y).toBeLessThanOrEqual(graphSize(current.length).height);
     }
+  });
+
+  it("reflows a dense hub without shrinking cells or leaving labels on top of one another", () => {
+    const nodes = Array.from({ length: 100 }, (_, i) =>
+      memoryGraphNodeFixture({ path: `note-${i}.md` }),
+    );
+    const links = nodes.slice(1).map(({ path }) => ({ from: "note-0.md", to: path }));
+    const graph = memoryGraphFixture({ nodes, links });
+    const narrow = graphSize(nodes.length, graphColumns(200));
+    const wide = graphSize(nodes.length, graphColumns(810));
+    expect(narrow.columns).toBe(1);
+    expect(wide.columns).toBe(5);
+    expect(wide.height * wide.columns).toBe(narrow.height);
+    expect(wide.width).toBe(narrow.width * wide.columns);
+    let current = createInitialSimulationNodes(graph, wide);
+    for (let i = 0; i < 40; i++) current = stepForceSimulation(current, links).nodes;
+    const cells = current.map(
+      ({ x, y }) =>
+        Math.floor(x / narrow.width) + wide.columns * Math.floor((y * 20) / wide.height),
+    );
+    expect(new Set(cells).size).toBe(nodes.length);
   });
 
   it("keeps a pinned node fixed while neighbors react", () => {

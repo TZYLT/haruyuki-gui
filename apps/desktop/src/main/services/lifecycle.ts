@@ -103,11 +103,10 @@ export function createShellCommandLifecycle(options: ShellLifecycleOptions): She
       // short grace, because the engine files the row at about the same instant
       // it publishes this frame and the immediate read can otherwise keep the
       // previous aggregate. The scheduler replaces a pending follow-up rather
-      // than stacking one. The aggregate is per agent and this process serves one
-      // window, so the window's agent is the one to ask; an agent with no held
-      // conversation is no request at all.
+      // than stacking one. The runtime that ended the turn can belong to a
+      // pinned tab whose agent differs from the boot conversation.
       if (isTurnEnd(change)) {
-        const agentId = currentShellConversation()?.agentId ?? null;
+        const agentId = change.runtimeAgentId || currentShellConversation()?.agentId || null;
 
         if (agentId !== null) turnRefresh.afterTurn(agentId);
       }

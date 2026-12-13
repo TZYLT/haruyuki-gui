@@ -21,9 +21,8 @@
  *
  * The aggregate is per agent, and the renderer names the agent it wants to draw.
  * Answering any id would let one pane ask about an agent the window is not
- * showing. The request is therefore compared with the pair the shell currently
- * shows, and a mismatch is refused as `usage-not-bound` rather than answered
- * about a stranger.
+ * showing. A pinned tab can belong to a different agent from the shell's boot
+ * pair. It must present its own verified pane claim in that case.
  *
  * ## Why the sender is checked too
  *
@@ -70,6 +69,12 @@ export interface UsageIpcDeps {
   readonly contact: () => UsageAggregateContact | null;
   /** The agent the window currently shows, or `null` before one is bound. */
   readonly currentAgent: () => string | null;
+  /** Resolve a pinned page's claim in its sender's current document. */
+  readonly resolveClaim?: (
+    sender: unknown,
+    key: string,
+    token: string,
+  ) => { readonly agentId: string } | null;
   /** The sender ledger: a window this process does not track gets no reading. */
   readonly ledger: { keyOf(sender: unknown): string | null };
   /** Deliver one state change to every window that may be drawing this section. */
@@ -106,40 +111,34 @@ interface ResolvedRequest {
 }
 
 /**
- * The tracked sender's key, or `null` when this process does not track it.
- *
- * Structurally the same read every other page-facing channel performs: the
- * sender comes from the IPC event, never from the payload, so a renderer cannot
- * name its own identity.
- *
- * @param deps the handlers' dependencies
- * @param event the IPC event
- * @returns the key, or `null`
+ * Resolve a request against the sender and the contact. An explicit claim must
+ * remain valid even if the shell has since switched to the requested agent.
  */
-function senderKeyOf(deps: UsageIpcDeps, event: unknown): string | null {
+function resolve(
+  event: unknown,
+  raw: unknown,
+  deps: UsageIpcDeps,
+): ResolvedRequest | UsageStateReply {
   const sender =
     typeof event === "object" && event !== null
       ? (event as { readonly sender?: unknown }).sender
       : null;
 
-  return deps.ledger.keyOf(sender);
-}
-
-/**
- * Check one request against the window and the contact.
- *
- * @param raw the untrusted payload
- * @param deps the handlers' dependencies
- * @returns the request, or the refusal to answer with
- */
-function resolve(raw: unknown, deps: UsageIpcDeps): ResolvedRequest | UsageStateReply {
+  const key = deps.ledger.keyOf(sender);
+  if (key === null) {
+    deps.log?.("usage.sender-refused");
+    return refusal("usage-untrusted-sender");
+  }
   const agentId = agentIdOf(raw);
 
   if (agentId === null) return refusal("usage-bad-payload");
 
-  const current = deps.currentAgent();
-
-  if (current === null || current !== agentId) return refusal("usage-not-bound");
+  const claim = (raw as Record<string, unknown>)["claim"];
+  if (claim !== undefined && (typeof claim !== "string" || claim === ""))
+    return refusal("usage-bad-payload");
+  const current =
+    claim === undefined ? deps.currentAgent() : deps.resolveClaim?.(sender, key, claim)?.agentId;
+  if (current !== agentId) return refusal("usage-not-bound");
 
   const contact = deps.contact();
 
@@ -216,12 +215,7 @@ export function registerUsageIpc(deps: UsageIpcDeps): () => void {
   };
 
   deps.ipc.handle(USAGE_CHANNELS.state, (event, raw): UsageStateReply => {
-    if (senderKeyOf(deps, event) === null) {
-      log("usage.sender-refused");
-      return refusal("usage-untrusted-sender");
-    }
-
-    const resolved = resolve(raw, deps);
+    const resolved = resolve(event, raw, deps);
 
     if (isRefusal(resolved)) return resolved;
 
@@ -231,12 +225,7 @@ export function registerUsageIpc(deps: UsageIpcDeps): () => void {
   });
 
   deps.ipc.handle(USAGE_CHANNELS.refresh, async (event, raw): Promise<UsageStateReply> => {
-    if (senderKeyOf(deps, event) === null) {
-      log("usage.sender-refused");
-      return refusal("usage-untrusted-sender");
-    }
-
-    const resolved = resolve(raw, deps);
+    const resolved = resolve(event, raw, deps);
 
     if (isRefusal(resolved)) return resolved;
 

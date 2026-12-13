@@ -74,9 +74,14 @@ export function filesRevealNoticeKeyOf(
  *
  * @param store the shared store both surfaces read
  * @param path the host's path to locate, or `null` for none
+ * @param source the viewer's original source, when locating a file from its tab
  * @returns the last answer, the verb and the sentence key
  */
-export function useFilesReveal(store: FilesTreeStore, path: string | null): FilesRevealState {
+export function useFilesReveal(
+  store: FilesTreeStore,
+  path: string | null,
+  source?: "memory" | "project",
+): FilesRevealState {
   const [result, setResult] = useState<FilesRevealResult | null>(null);
 
   useEffect(() => {
@@ -85,6 +90,7 @@ export function useFilesReveal(store: FilesTreeStore, path: string | null): File
       return undefined;
     }
 
+    if (source !== undefined) store.setSource(source);
     let live = true;
     void store.revealPath(path).then((answer) => {
       if (live) setResult(answer);
@@ -93,7 +99,7 @@ export function useFilesReveal(store: FilesTreeStore, path: string | null): File
     return () => {
       live = false;
     };
-  }, [store, path]);
+  }, [store, path, source]);
 
   const locate = useCallback(
     (next: string): void => {

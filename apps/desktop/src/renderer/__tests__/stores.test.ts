@@ -30,7 +30,16 @@ vi.mock("../boot.js", () => ({
   shellBridge: undefined,
 }));
 
-import { fillConversationParams, stripDerivedConversationParams } from "../stores.js";
+import { createWorkspaceLayoutWriter } from "../workspace-layout-writer.js";
+import {
+  fillConversationParams,
+  stripDerivedConversationParams,
+  installLayoutReceiver,
+  receiveLayout,
+  publishLayout,
+  layoutView,
+  subscribeLayout,
+} from "../stores.js";
 
 /** The pair a ready runtime resolves. */
 const PAIR = { agentId: "agent-a", conversationId: "conv-a" };
@@ -281,4 +290,30 @@ describe("stripDerivedConversationParams", () => {
 
     expect(root.children[1]).toBe(otherPanel);
   });
+});
+
+it("never paints a closed tab from an earlier save echo during rapid closes", async () => {
+  const first = layout([tab("settings"), tab("memory")]);
+  const last = layout([tab("settings")]);
+  const writer = createWorkspaceLayoutWriter(layoutView, {
+    save: async (_doc, base) => ({ ok: true, revision: base + 1 }),
+    show: publishLayout,
+    onFailure: vi.fn(),
+  });
+  const remove = installLayoutReceiver(writer);
+  const seen: LayoutDoc[] = [];
+  const off = subscribeLayout(() => seen.push(layoutView.doc));
+  try {
+    const a = writer.save(first);
+    const b = writer.save(last);
+    seen.length = 0;
+    receiveLayout(first, 1);
+    await Promise.all([a, b]);
+    expect(seen).not.toContainEqual(first);
+    expect(layoutView.doc).toEqual(last);
+    expect(layoutView.revision).toBe(2);
+  } finally {
+    off();
+    remove();
+  }
 });

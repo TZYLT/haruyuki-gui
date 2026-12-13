@@ -274,6 +274,20 @@ describe("the graph section", () => {
     expect(other.getAttribute("data-dimmed")).toBeNull();
   });
 
+  it("keeps fixed-size text in a scrollable canvas for large collections", () => {
+    const nodes = Array.from({ length: 90 }, (_, i) =>
+      memoryGraphNodeFixture({ path: `notes/项目开发中的测试记录文件-${i}.md` }),
+    );
+    renderPanel({ kind: "no-links", graph: memoryGraphFixture({ nodes }) });
+    const drawing = screen.getByTestId("memory-graph-drawing");
+    expect(drawing.parentElement?.classList.contains("hz-memory__graph-viewport")).toBe(true);
+    expect(drawing.hasAttribute("viewBox")).toBe(false);
+    expect(Number(drawing.getAttribute("height"))).toBeGreaterThan(1000);
+    const last = screen.getAllByTestId("memory-graph-node").at(-1)!;
+    expect(last.querySelector("text")?.textContent).toContain("…");
+    expect(last.querySelector("title")?.textContent).toContain(nodes[89]!.path);
+  });
+
   it("drags a node without triggering openFile on release", () => {
     const openFile = vi.fn();
     const graph = memoryGraphFixture({

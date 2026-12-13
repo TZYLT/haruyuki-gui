@@ -33,7 +33,7 @@ import { shellBridge } from "./boot.js";
 import { DEFAULT_LAYOUT } from "./default-layout.js";
 import { frameRegistry } from "./frame-registry.js";
 import { promoteRailCard } from "./rail-promotion.js";
-import { runtimeGate } from "./runtime-wiring.js";
+import { engineReady, runtimeGate } from "./runtime-wiring.js";
 import {
   openDomainPage,
   openSearchPage,
@@ -219,7 +219,8 @@ function isPinnedDomainPageId(pageId: string): pageId is PinnedDomainPageId {
 export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
   const t = useT();
   const { doc, revision, startRequest, save, saveFailed, retrySave, loadConversations } = props;
-  const nav = useWorkspaceNavigation(props.initialAgentId);
+  const ready = useSyncExternalStore(engineReady.subscribe, engineReady.get, engineReady.get);
+  const nav = useWorkspaceNavigation(props.initialAgentId, ready);
   const agentId = nav.agentId;
   // The fence this render's frame writes against. It is read as a value, not a
   // ref: a write produced by this frame's instance must be dropped when the

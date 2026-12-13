@@ -108,7 +108,10 @@ const host = vi.hoisted(() => ({
 }));
 
 vi.mock("../boot.js", () => ({ shellBridge: wire.bridge }));
-vi.mock("../runtime-wiring.js", () => ({ runtimeGate: gate.runtimeGate }));
+vi.mock("../runtime-wiring.js", () => ({
+  runtimeGate: gate.runtimeGate,
+  engineReady: { subscribe: () => () => undefined, get: () => true },
+}));
 vi.mock("../workspace-navigation.js", () => ({ useWorkspaceNavigation: () => nav }));
 vi.mock("../workspace-agent-header.js", () => ({ WorkspaceAgentSwitcher: () => null }));
 vi.mock("../settings-page-host.js", () => pages);

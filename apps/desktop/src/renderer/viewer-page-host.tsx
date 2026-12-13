@@ -36,6 +36,8 @@ import { shellBridge } from "./boot.js";
 import { catalogueCopyOf } from "./copy-from-catalogue.js";
 import { FILES_PAGE_ID } from "./files-tree-scope.js";
 import { VIEWER_PAGE_ID } from "./page-ids.js";
+import { createFilesMemoryReader } from "./files-memory-source.js";
+import { resolveMemoryConversationId } from "./workspace-tree-wiring.js";
 import { createWorkspaceFileReader } from "./workspace-file-open.js";
 
 /** The page's stable id; the frame's catalogue already lists it. */
@@ -61,10 +63,18 @@ function DesktopViewerPage(props: PageProps): ReactElement {
     () => createViewerTranslator(catalogueCopyOf(VIEWER_COPY_KEYS, locale)),
     [locale],
   );
-  const reader = useMemo(
-    () => (bridge === undefined ? undefined : createWorkspaceFileReader(bridge)),
-    [bridge],
-  );
+  const memory = props.params["source"] === "memory";
+  const agentId = props.params["agentId"];
+  const reader = useMemo(() => {
+    if (bridge === undefined) return undefined;
+    if (!memory) return createWorkspaceFileReader(bridge);
+    if (typeof agentId !== "string" || !agentId) return undefined;
+    return createFilesMemoryReader({
+      bridge,
+      agentId,
+      conversationId: () => resolveMemoryConversationId(agentId),
+    });
+  }, [bridge, memory, agentId]);
   const openPage = props.openPage;
   const path = viewerPathOf(props.params);
 
@@ -76,7 +86,11 @@ function DesktopViewerPage(props: PageProps): ReactElement {
       // The tree is this shell's own store; locating a file is opening its page
       // with the path, which is the same param the card uses.
       onLocateInTree={(target) => {
-        openPage(FILES_PAGE_ID, { path: target });
+        openPage(FILES_PAGE_ID, {
+          path: target,
+          source: memory ? "memory" : "project",
+          ...(memory ? { agentId } : {}),
+        });
       }}
     />
   );
