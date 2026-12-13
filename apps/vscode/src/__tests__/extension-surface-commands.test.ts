@@ -379,7 +379,7 @@ describe("the manual update check: one click, one answer", () => {
 
     expect(result).toMatchObject({ state: "available", latest: "99.0.0" });
     expect(editor.messages).toEqual([
-      { level: "info", text: "Haruyuki 99.0.0 is available; this build is 1.0.1-preview." },
+      { level: "info", text: "Haruyuki 99.0.0 is available; this build is 1.1.0." },
     ]);
   });
 });

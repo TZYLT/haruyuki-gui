@@ -34,7 +34,7 @@ Haruyuki 面向长期相处与本地自持设计，具备前缀冻结、话题�
 
 ## 2. 当前状态
 
-本段对应主分支 `main@d03bab87`（版本 `1.0.1-preview`），完整变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。每条能力严格归入以下三档之一：
+本段对应主分支 `main@65276803`（版本 `1.1.0`），完整变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。每条能力严格归入以下三档之一：
 
 - **已可用**——在打包产物或开发构建中可直接打开并使用；
 - **有壳未接线**——界面或代码存在，但尚未接到真实数据或入口；
@@ -45,6 +45,7 @@ Haruyuki 面向长期相处与本地自持设计，具备前缀冻结、话题�
 - **Electron 桌面工作区与 VS Code 扩展**：支持从空目录选择或创建引擎主目录、配置模型供应商（如 DeepSeek 等）、创建/切换 Agent 与多会话管理；支持拖拽或粘贴图片与 UTF-8 文本预览附带发送；支持按 Agent 独立持久化工作区布局（标签、分栏、侧轨卡片、滚动位置与草稿）。
 - **完整日常对话与命令体系**：支持 Enter 发送 / Shift+Enter 换行（中文输入法选字不误发）、生成中止、历史分页回溯（含压缩前历史与自动滚顶加载）、话题分隔线、审批交互，以及以 `/` 浏览与执行的完整斜杠命令集（`/compact`、`/context`、`/usage`、`/topic`、`/search`、`/memory`、`/recall`、`/schedule`、`/dream`、`/config`、`/cd`、`/reload`、`/maintenance` 等）。
 - **可视化领域页面与侧轨状态卡**：Search、Schedule、Memory（Desktop 另有记忆图谱与带备份保护的重置；VS Code 的 Memory 页是只读的、没有重置控件）、Topics（预览与全文导出）、Dream、Context & Cost 与分组式 Settings（含向量索引设置、MCP 服务器与 hooks 管理、主目录排程自启）已在双端接线；Terminal 只有 Desktop 有页面（VS Code 对应的是「Open Terminal in Session Directory」原生命令）；Desktop 左右侧轨集成「上下文与回合」及「MemFS」信息卡。
+- **桌面文件树与记忆**：可从分层文件树直接打开当前 Agent 的记忆文件。记忆图谱在调整窗口大小时保持缩放比例，下方文件列表可独立滚动。
 - **独立打包与自检**：Windows 可通过一条命令产出桌面目录包与 `.zip`（含随包引擎与完整性锁），并可构建 VS Code `.vsix` 扩展包；应用内置离线「关于」窗口、本地法务入口与按需检查更新。
 - **搜索页的日期范围与条件复述**：Search 页可用「起始日期」与「结束日期」限定检索，任一端留空即半开区间；无法解析的日期与「起始晚于结束」在发送前被拒并就地提示，「清除日期」一键去掉两端日期，再次搜索便回到不带日期的条件。无命中与失败时，页面用一行复述本次的搜索词、范围与日期条件；结果行可按 Enter 打开该消息所在的会话并定位到该消息，消息已不存在时明确报错而不跳转。
 - **话题在会话中的定位打开**：Topics 页每条话题都有「打开」，切到对应会话并滚到该话题的消息处；标记锚点已不在当前页时退到引擎给出的话题边界并说明原因，话题已无法打开时报错且不移动读者。
@@ -72,9 +73,9 @@ Haruyuki 面向长期相处与本地自持设计，具备前缀冻结、话题�
 
 ### 如果你只想直接使用（使用者路径）
 
-- **Desktop（Windows）**：下载 Release 中的 `Haruyuki-<版本>-win-x64.zip`，解压到一个空目录后双击 `Haruyuki.exe` 启动。首次运行若触发 Windows SmartScreen，点击「更多信息 → 仍要运行」即可。
-- **Desktop（Linux）**：下载 `Haruyuki-<版本>-linux-x86_64.AppImage`，赋予执行权限（`chmod +x`）后运行（无 `libfuse2` 时的说明见第 7 节）。
-- **VS Code 扩展**：下载 `haruyuki-<版本>.vsix`，在 VS Code 扩展视图选择「从 VSIX 安装...」或运行 `code --install-extension haruyuki-<版本>.vsix`；若引擎未自动在 `PATH` 中发现，请在 VS Code 设置中配置 `haruyuki.enginePath`。
+- **Desktop（Windows）**：下载 Release 中的 `Haruyuki-1.1.0-win-x64.zip`，解压到一个空目录后双击 `Haruyuki.exe` 启动。首次运行若触发 Windows SmartScreen，点击「更多信息 → 仍要运行」即可。
+- **Desktop（Linux）**：v1.1.0 未提供 AppImage，可参照下方构建说明自行打包。
+- **VS Code 扩展**：下载 `haruyuki-1.1.0.vsix`，在 VS Code 扩展视图选择「从 VSIX 安装...」或运行 `code --install-extension haruyuki-1.1.0.vsix`；若引擎未自动在 `PATH` 中发现，请在 VS Code 设置中配置 `haruyuki.enginePath`。
 
 **首次上手三步**：
 
@@ -134,7 +135,7 @@ Haruyuki 面向长期相处与本地自持设计，具备前缀冻结、话题�
 
 ## 6. 产物、校验与已知限制
 
-- **产物命名**：Windows 为 `Haruyuki-<版本>-win-x64.zip`（根含 `Haruyuki.exe`），Linux 为 `Haruyuki-<版本>-linux-x86_64.AppImage`，VS Code 扩展为 `haruyuki-<版本>.vsix`。
+- **产物命名**：Windows 为 `Haruyuki-1.1.0-win-x64.zip`（根含 `Haruyuki.exe`），Linux 为 `Haruyuki-1.1.0-linux-x86_64.AppImage`，VS Code 扩展为 `haruyuki-1.1.0.vsix`。
 - **校验下载文件**：使用发布页的 `SHA256SUMS` 逐一核对文件哈希（Windows 可用 `Get-FileHash .\Haruyuki-<版本>-win-x64.zip -Algorithm SHA256`，Linux 可用 `sha256sum -c SHA256SUMS`）。本项目产物未进行代码签名，哈希仅用于校验下载完整性。
 - **Windows SmartScreen 与 Linux `libfuse2`**：Windows 首次启动未签名包时点击「更多信息 → 仍要运行」；Linux 若缺少 `libfuse2`，可安装 `libfuse2` 或使用 `--appimage-extract` 解开后运行 `./squashfs-root/AppRun`。
 - **已知限制**：

@@ -25,7 +25,7 @@
 import type { CoreStatusSnapshot } from "../core/ipc.js";
 
 /** Version of the extension package; must equal `package.json`. */
-export const APP_VERSION = "1.0.1-preview";
+export const APP_VERSION = "1.1.0";
 
 /** The engine build this shell targets. Must equal the contract snapshot pin. */
 export const TESTED_ENGINE_VERSION = "0.7.0";

@@ -494,7 +494,7 @@ describe("extension entry: activation", () => {
     const lines = editor.channels[0]?.lines.join("\n") ?? "";
 
     expect(lines).toContain("EXTENSION_ACTIVATED");
-    expect(lines).toContain("1.0.1-preview");
+    expect(lines).toContain("1.1.0");
   });
 
   it("builds the maintenance channel beside the agent and session paths", () => {

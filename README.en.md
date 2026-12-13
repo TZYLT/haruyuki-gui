@@ -34,7 +34,7 @@ Haruyuki is designed around long-term companionship and local ownership—featur
 
 ## 2. Current Status
 
-This section reflects `main@d03bab87` on the main branch (version `1.0.1-preview`). Full release details are recorded in [`CHANGELOG.md`](CHANGELOG.md). Every item sits in one of three states:
+This section reflects `main@65276803` on the main branch (version `1.1.0`). Full release details are recorded in [`CHANGELOG.md`](CHANGELOG.md). Every item sits in one of three states:
 
 - **Available** — implemented, wired, and usable in packaged artifacts or local builds;
 - **Shell only, not wired** — UI or layout scaffold exists without live backing data or entry;
@@ -45,6 +45,7 @@ This section reflects `main@d03bab87` on the main branch (version `1.0.1-preview
 - **Electron Desktop workspace & VS Code extension**: choose or create an engine home directory, connect model providers (e.g., DeepSeek) in Settings, create/switch agents, manage conversations, attach images or previewed UTF-8 files, and retain per-agent tabs, splits, rail layouts, scroll positions, and drafts.
 - **Full conversation & slash-command workflow**: Enter-to-send / Shift+Enter newline (IME-safe), stream cancellation, pre-compaction history paging with auto-load on scroll-to-top, topic dividers, tool approval confirmation, and the full `/` command tree (`/compact`, `/context`, `/usage`, `/topic`, `/search`, `/memory`, `/recall`, `/schedule`, `/dream`, `/config`, `/cd`, `/reload`, `/maintenance`, etc.).
 - **Domain pages & side-rail cards**: Search, Schedule, Memory (Desktop adds the palace graph and the backup-guarded reset; the VS Code Memory page is read-only and draws no reset control), Topics (with preview and export), Dream, Context & Cost, and grouped Settings (recall, vector index, MCP servers, hooks, and scheduled-tick autostart) are wired in both shells; a Terminal page exists in Desktop only (VS Code offers the native **Open Terminal in Session Directory** command instead), and Desktop side rails include live **Context & Turn** and **MemFS** cards.
+- **Desktop file tree and memory** — open memory files for the current agent directly from the folder tree. The graph keeps its scale when the pane resizes, and the file list below scrolls independently.
 - **Reproducible packaging & offline diagnostics**: single-command Windows Desktop `.zip` packaging (with bundled verified engine) and VS Code `.vsix` build, offline About dialog with local legal documents, and on-demand update checking.
 - **Search date range and the conditions an empty result restates**: the Search page narrows a search with a start and an end date, either of which may stay empty for a half-open range; a date it cannot read and a start that falls after the end are refused before sending with an inline message, Clear dates drops both, and searching again returns to the conditions without dates. An empty or failed search repeats the query, scope and dates in one line; a result opens its conversation at that message with Enter, and a message that no longer exists is reported instead of moving the reader.
 - **Opening a topic where it sits in the conversation**: every Topics row offers Open, which switches to that conversation and lands on the topic's message; when the marker's anchor is no longer on the current page the shell falls back to the engine's topic boundary and says so, and a topic that can no longer be opened is reported without moving the reader.
@@ -72,9 +73,9 @@ This section reflects `main@d03bab87` on the main branch (version `1.0.1-preview
 
 ### End Users
 
-- **Desktop (Windows)**: download `Haruyuki-<version>-win-x64.zip` from Releases, extract it to an empty folder, and double-click `Haruyuki.exe`. If Windows SmartScreen prompts on first launch, choose **More info → Run anyway**.
-- **Desktop (Linux)**: download `Haruyuki-<version>-linux-x86_64.AppImage`, mark it executable (`chmod +x`), and launch it (see section 7 if `libfuse2` is absent).
-- **VS Code Extension**: install `haruyuki-<version>.vsix` via **Extensions → Install from VSIX...** or `code --install-extension haruyuki-<version>.vsix`. Set `haruyuki.enginePath` in VS Code settings if the engine is not on `PATH`.
+- **Desktop (Windows)**: download `Haruyuki-1.1.0-win-x64.zip` from Releases, extract it to an empty folder, and double-click `Haruyuki.exe`. If Windows SmartScreen prompts on first launch, choose **More info → Run anyway**.
+- **Desktop (Linux)**: No AppImage is included in v1.1.0. See the build instructions below.
+- **VS Code Extension**: install `haruyuki-1.1.0.vsix` via **Extensions → Install from VSIX...** or `code --install-extension haruyuki-1.1.0.vsix`. Set `haruyuki.enginePath` in VS Code settings if the engine is not on `PATH`.
 
 **First-time setup in 3 steps**:
 
@@ -134,7 +135,7 @@ Build and release artifacts (`apps/desktop/dist/`, `apps/desktop/runtime/`, `app
 
 ## 6. Artifacts, Verification, and Known Limits
 
-- **Artifact names**: Windows `Haruyuki-<version>-win-x64.zip` (`Haruyuki.exe` at archive root), Linux `Haruyuki-<version>-linux-x86_64.AppImage`, and VS Code `haruyuki-<version>.vsix`.
+- **Artifact names**: Windows `Haruyuki-1.1.0-win-x64.zip` (`Haruyuki.exe` at archive root), Linux `Haruyuki-1.1.0-linux-x86_64.AppImage`, and VS Code `haruyuki-1.1.0.vsix`.
 - **Checksum verification**: match downloaded archives against `SHA256SUMS` (`Get-FileHash .\Haruyuki-<version>-win-x64.zip -Algorithm SHA256` on Windows, `sha256sum -c SHA256SUMS` on Linux). Binaries are unsigned; checksums verify byte integrity only.
 - **Platform notes**: click **More info → Run anyway** on the initial Windows SmartScreen prompt; on Linux systems without `libfuse2`, install `libfuse2` or run `--appimage-extract` followed by `./squashfs-root/AppRun`.
 - **Known limits**:
